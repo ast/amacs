@@ -4,7 +4,7 @@
 use std::io::Write;
 use std::ops::Range;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use amacs_proto::Key;
 use amacs_text::Text;
@@ -14,7 +14,6 @@ use crate::completion::{Candidate, Completion};
 use crate::display::{first_text, row_at, rows_back, rows_forward};
 use crate::editor::Editor;
 use crate::editor::KeyMeaning;
-use crate::env::EnvState;
 use crate::error::{CmdError, CmdResult};
 use crate::files::{abbreviate_path, expand_typed_path};
 
@@ -656,22 +655,15 @@ pub fn bookmark_delete(ed: &mut Editor) -> CmdResult {
 /// it wrote, to standard output and then standard error, and whether it
 /// succeeded.
 fn run_shell(ed: &mut Editor, command: &str, input: String) -> CmdResult<(String, bool)> {
-    let directory = ed.local_directory()?;
-    let environment = match ed.environment(&directory) {
-        Some(EnvState::Ready(environment)) => environment,
-        _ => Vec::new(),
-    };
-    let mut shell = Command::new("sh");
-    shell.arg("-c").arg(command);
-    if directory.is_dir() {
-        shell.current_dir(&directory);
-    }
-    for (name, value) in &environment {
-        match value {
-            Some(value) => shell.env(name, value),
-            None => shell.env_remove(name),
-        };
-    }
+    let mut shell = ed
+        .launch(
+            None,
+            "sh",
+            &["-c".to_owned(), command.to_owned()],
+            &[],
+            false,
+        )?
+        .command();
     let mut child = shell
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

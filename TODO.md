@@ -365,9 +365,10 @@ three of its six steps and part of the fifth.
       there, with copying and moving between hosts; `sudo`, several
       hops and containers where nothing is asked, as methods that Scheme
       defines (`define-remote-method`), with a prompt that offers each
-      next step of a name and says it in words, and `sudo-edit`. Left:
-      programs and the terminal on the host, a password for `sudo`,
-      git and language servers. `ssh` asks its questions in the
+      next step of a name and says it in words, and `sudo-edit`;
+      programs, the terminal and git on the host since 2026-11-28, tried
+      on `evo`. Left: a password for `sudo`, language servers and
+      formatters on the host. `ssh` asks its questions in the
       minibuffer since 2026-11-26. Still to be tried by hand, since no test can:
       `C-x C-f //sudo::/etc/hosts`, `/ssh:host|sudo::/etc/hosts` and
       `/ssh:a|ssh:b:/etc/hostname`.

@@ -1033,13 +1033,13 @@ impl Editor {
             .unwrap_or(&self.default_directory)
     }
 
-    /// The working directory, for running a program in: an error if it
-    /// is on another host, where programs are not run yet.
+    /// The working directory, for what runs only on this machine, as a
+    /// formatter does: an error if it is on another host.
     pub fn local_directory(&self) -> CmdResult<PathBuf> {
         let directory = self.working_directory();
         if file_system::is_remote(directory) {
             return Err(CmdError::msg(format!(
-                "Programs are not run on other hosts yet, and this buffer is in {}",
+                "This is not done on other hosts yet, and this buffer is in {}",
                 directory.display()
             )));
         }

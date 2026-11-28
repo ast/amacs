@@ -276,14 +276,25 @@ name already."
   "Waits, while the editor goes on working."
   (await (%timer milliseconds)))
 
+(define (%reach-host directory)
+  ;; Makes the connection to the host of a directory, if there is none, so
+  ;; that a program can be run there with nothing to ask: ssh goes through
+  ;; the connection that is there. What is asked on the way, a password
+  ;; say, is asked as for a file.
+  (when (and (file-remote? directory) (not (file-connected? directory)))
+    (%file-job 'directory directory)))
+
 (define (run-process program arguments . more)
   "Runs a program with a list of arguments, in the working directory and
 with the environment of the project, and waits for it while the editor
-goes on working. The first optional argument is text for its standard
+goes on working. Where the working directory is on another host, the
+program runs there, through ssh or the other methods of its name, and the
+environment of the project here is not taken along. The first optional argument is text for its standard
 input. The second is environment variables to set for it, as a list of
 lists of a name and a value. Returns a list of the exit status, what it
 wrote to standard output and what it wrote to standard error. The status
 is #f if the program could not be run."
+  (%reach-host (working-directory))
   (await (%run-process program arguments
                        (if (null? more) "" (car more))
                        (if (or (null? more) (null? (cdr more))) '() (cadr more)))))

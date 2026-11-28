@@ -36,8 +36,10 @@ is replaced. After the name come keys and values:
             if a part that it names is not there: (\"-l\" user). A
             list that starts with the symbol unasked holds words that
             are there only if nobody can answer what the program asks:
-            (unasked \"-o\" \"BatchMode=yes\"). The command to run in
-            the place is added at the end.
+            (unasked \"-o\" \"BatchMode=yes\"). A list that starts with
+            the symbol terminal holds words that are there only if what
+            runs in the place has a terminal: (terminal \"-t\"). The
+            command to run in the place is added at the end.
   'line     #t if the command to run in the place is one argument, a line
             for a shell there, as ssh takes it. Else it is added as words.
   'sftp     The full command for the last step of a name, if the method
@@ -153,7 +155,8 @@ is replaced. After the name come keys and values:
                        [else (string-append parts ".")]))))
        (ssh-hosts)))
 
-(let ((ssh (append '("ssh") %ssh-options '(("-J" jumps) ("-l" user) ("-p" port)))))
+(let ((ssh (append '("ssh") %ssh-options
+                   '(("-J" jumps) ("-l" user) ("-p" port) (terminal "-t")))))
   (define-remote-method "ssh"
     'command (append ssh '("--" host))
     'sftp (append ssh '("-s" "--" host "sftp"))
@@ -181,7 +184,7 @@ is replaced. After the name come keys and values:
 ;; A container holds the files only if it has the sftp-server program.
 (define (%define-container-method name)
   (define-remote-method name
-    'command (list name "exec" "-i" '("-u" user) 'host)
+    'command (list name "exec" "-i" '(terminal "-t") '("-u" user) 'host)
     'here (string-append "Open a container with " name ".")
     'there (string-append "Open a container on that host with " name ".")
     'usage (string-append "Type " name ":NAME: and put a colon after the name.")

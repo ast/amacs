@@ -16,7 +16,7 @@
 
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
 
@@ -119,6 +119,97 @@ struct Spawned {
 }
 
 type Variables = [(String, Option<String>)];
+
+/// What to run on this machine for a program that is to run in a
+/// directory, which may be on another host.
+pub(crate) struct Launch {
+    pub program: String,
+    pub args: Vec<String>,
+    /// Where it starts here: the directory if it is on this machine.
+    pub directory: Option<PathBuf>,
+    pub variables: Vec<(String, Option<String>)>,
+}
+
+impl Launch {
+    /// A command that runs it, with its directory and environment.
+    pub(crate) fn command(&self) -> Command {
+        let mut command = Command::new(&self.program);
+        command.args(&self.args);
+        if let Some(directory) = &self.directory {
+            command.current_dir(directory);
+        }
+        for (name, value) in &self.variables {
+            match value {
+                Some(value) => command.env(name, value),
+                None => command.env_remove(name),
+            };
+        }
+        command
+    }
+}
+
+impl Editor {
+    /// How to run a program with arguments in a directory (default the
+    /// working directory). Here, it runs there with the environment of the
+    /// directory's project and `variables` over it. On another host, what
+    /// runs here is the command of the methods of the name, `ssh` say,
+    /// which runs the program there, in the directory, with `variables`
+    /// set: what the project has here is not taken along. `terminal` says
+    /// that the program is to have a terminal, which methods such as
+    /// `ssh` must be told. Nothing is asked for on the way: a host is
+    /// reached through a connection that is there already, which the
+    /// Scheme of `make-process` and `run-process` makes first.
+    pub(crate) fn launch(
+        &mut self,
+        directory: Option<&Path>,
+        program: &str,
+        args: &[String],
+        variables: &[(String, String)],
+        terminal: bool,
+    ) -> CmdResult<Launch> {
+        let directory =
+            directory.map_or_else(|| self.working_directory().to_owned(), Path::to_owned);
+        match crate::file_system::remote(&directory) {
+            Ok(None) => {
+                let mut all: Vec<(String, Option<String>)> = match self.environment(&directory) {
+                    Some(EnvState::Ready(environment)) => environment,
+                    _ => Vec::new(),
+                };
+                all.extend(
+                    variables
+                        .iter()
+                        .map(|(name, value)| (name.clone(), Some(value.clone()))),
+                );
+                Ok(Launch {
+                    program: program.to_owned(),
+                    args: args.to_vec(),
+                    directory: directory.is_dir().then_some(directory),
+                    variables: all,
+                })
+            }
+            Ok(Some(remote)) => {
+                let inner = amacs_remote::program_in(remote.host_path(), variables, program, args);
+                let line = amacs_remote::program_line(&remote.hops, false, terminal, inner)
+                    .map_err(|error| {
+                        CmdError::msg(format!(
+                            "cannot run {program} in {}: {error}",
+                            directory.display()
+                        ))
+                    })?;
+                let (first, rest) = line
+                    .split_first()
+                    .ok_or_else(|| CmdError::msg(format!("cannot run {program} there")))?;
+                Ok(Launch {
+                    program: first.clone(),
+                    args: rest.to_vec(),
+                    directory: None,
+                    variables: Vec::new(),
+                })
+            }
+            Err(error) => Err(CmdError::msg(error.to_string())),
+        }
+    }
+}
 
 fn spawn_on_pipes(
     program: &str,
@@ -305,23 +396,28 @@ impl Editor {
         sentinel: Option<ScriptFn>,
         pty: Option<(u16, u16)>,
     ) -> CmdResult<u64> {
-        let directory = match directory {
-            Some(directory) if !crate::file_system::is_remote(&directory) => directory,
-            Some(_) | None => self.local_directory()?,
-        };
-        let mut variables: Vec<(String, Option<String>)> = match self.environment(&directory) {
-            Some(EnvState::Ready(environment)) => environment,
-            _ => Vec::new(),
-        };
-        variables.extend(
-            environment
-                .iter()
-                .map(|(name, value)| (name.clone(), Some(value.clone()))),
-        );
-        let directory = directory.is_dir().then_some(directory);
+        let launch = self.launch(
+            directory.as_deref(),
+            program,
+            args,
+            environment,
+            pty.is_some(),
+        )?;
         let spawned = match pty {
-            Some((cols, rows)) => spawn_on_pty(program, args, directory, &variables, cols, rows),
-            None => spawn_on_pipes(program, args, directory, &variables),
+            Some((cols, rows)) => spawn_on_pty(
+                &launch.program,
+                &launch.args,
+                launch.directory,
+                &launch.variables,
+                cols,
+                rows,
+            ),
+            None => spawn_on_pipes(
+                &launch.program,
+                &launch.args,
+                launch.directory,
+                &launch.variables,
+            ),
         }
         .map_err(|error| CmdError::msg(format!("cannot run {program}: {error}")))?;
         self.processes.next_id += 1;

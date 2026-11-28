@@ -22,5 +22,6 @@ pub use location::{Hop, Location, ParseError, Remote};
 pub use metadata::{DirEntry, FileType, Metadata};
 pub use methods::{
     MethodDef, Piece, command_line, define_fixtures, define_method, method, method_names,
+    program_in, program_line,
 };
 pub use sftp::{FileReader, Sftp, sftp_server, with_patience};

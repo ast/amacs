@@ -313,22 +313,59 @@ fn names_on_a_host_are_completed() {
 }
 
 #[test]
-fn programs_are_not_run_for_a_remote_buffer_yet() {
+fn programs_run_in_the_directory_of_a_remote_buffer() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("notes.txt");
     fs::write(&path, "there\n").unwrap();
+    let here = fs::canonicalize(dir.path()).unwrap();
 
     let mut h = Harness::new(120, 12);
     visit(&mut h, &there(&path));
     h.wait_until(|h| h.text() == "there\n");
-    h.eval("(define ran #f) (run-later (lambda () (set! ran (run-process \"true\" '()))))");
-    h.wait_until(|h| h.eval("ran") != "#f");
-    assert!(
-        h.eval("ran")
-            .starts_with("(#f \"\" \"Programs are not run on other hosts yet"),
-        "{}",
-        h.eval("ran")
+    // run-process runs in the directory there, with what it is given.
+    h.eval(
+        "(define ran #f) (run-later (lambda () (set! ran (run-process \"sh\" '(\"-c\" \"pwd; echo $GREETING; cat\") \"in\" '((\"GREETING\" \"hello\"))))))",
     );
+    h.wait_until(|h| h.eval("ran") != "#f");
+    assert_eq!(
+        h.eval("ran"),
+        format!("(0 \"{}\\nhello\\nin\" \"\")", here.display())
+    );
+    h.eval("(define lines #f) (run-later (lambda () (set! lines (process-lines \"cat\" \"notes.txt\"))))");
+    h.wait_until(|h| h.eval("lines") != "#f");
+    assert_eq!(h.eval("lines"), "(\"there\")");
+
+    // A process that goes on, with a buffer.
+    h.eval(&format!(
+        "(switch-to-buffer \"*remote*\") \
+         (define p (make-process \"remote-cat\" '(\"sh\" \"-c\" \"pwd; cat\") 'buffer \"*remote*\" 'directory {:?}))",
+        there(dir.path())
+    ));
+    assert_eq!(h.eval("(number? p)"), "#t");
+    h.eval("(process-send-string p \"more\\n\")");
+    h.wait_until(|h| {
+        h.eval("(buffer-string \"*remote*\")") == format!("\"{}\\nmore\\n\"", here.display())
+    });
+    h.eval("(kill-buffer \"*remote*\") (switch-to-buffer \"notes.txt\")");
+
+    // On a terminal, the program has one.
+    h.eval(
+        "(define tty #f) (make-process \"tty\" '(\"sh\" \"-c\" \"test -t 0 && echo terminal\") 'pty #t 'filter (lambda (p text) (set! tty text)))",
+    );
+    h.wait_until(|h| h.eval("tty") != "#f");
+    assert!(h.eval("tty").contains("terminal"), "{}", h.eval("tty"));
+
+    // M-! runs its line there too.
+    h.keys("M-!").type_text("pwd").keys("RET");
+    assert_eq!(h.echo(), here.display().to_string());
+
+    // A directory that is not there says so.
+    h.eval(&format!(
+        "(define gone #f) (run-later (lambda () (set! gone (with-current-buffer \"notes.txt\" (let ((p (make-process \"gone\" '(\"true\") 'directory {:?} 'sentinel (lambda (p status) (set! gone status)))))  #f)))))",
+        there(&dir.path().join("missing"))
+    ));
+    h.wait_until(|h| h.eval("gone") != "#f");
+    assert_eq!(h.eval("gone"), "1");
 }
 
 #[test]
@@ -711,4 +748,39 @@ fn the_configuration_of_the_user_wins_over_that_of_the_editor() {
     );
     assert!(other.contains("serveraliveinterval 10"), "{other}");
     assert!(other.contains("compression no"), "{other}");
+}
+
+#[test]
+fn git_works_on_a_repository_there() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = fs::canonicalize(dir.path()).unwrap();
+    let git = |args: &[&str]| {
+        let status = std::process::Command::new("git")
+            .arg("-C")
+            .arg(&root)
+            .args(args)
+            .status()
+            .unwrap();
+        assert!(status.success(), "git {args:?}");
+    };
+    git(&["init", "--quiet", "--initial-branch=main"]);
+    git(&["config", "user.name", "Tester"]);
+    git(&["config", "user.email", "tester@example.org"]);
+    git(&["config", "commit.gpgsign", "false"]);
+    fs::write(root.join("notes.txt"), "one\n").unwrap();
+    git(&["add", "notes.txt"]);
+    git(&["commit", "--quiet", "-m", "Start the notes"]);
+    fs::write(root.join("new.txt"), "new\n").unwrap();
+
+    let mut h = Harness::new(100, 20);
+    visit(&mut h, &there(&root.join("notes.txt")));
+    h.wait_until(|h| h.text() == "one\n");
+    h.keys("C-x g");
+    h.wait_until(|h| h.text().contains("Recent commits"));
+    // The repository is named by its host, and its files are there.
+    let name = there(&root);
+    assert!(h.mode_line().contains("/sftp-test:"), "{}", h.mode_line());
+    assert_eq!(h.eval("(git-root)"), format!("{name:?}"));
+    assert!(h.text().contains("new.txt"), "{}", h.text());
+    assert!(h.text().contains("Start the notes"), "{}", h.text());
 }

@@ -34,7 +34,7 @@ Files:
   password, read or change it, add and generate entries
 - A file manager (`C-x d`) and a buffer list grouped by project (`C-x C-b`)
 - Files on other hosts over `ssh`, named as tramp names them:
-  `/ssh:host:/path`
+  `/ssh:host:/path`, with programs, the terminal and git run there
 - A file that is not text is refused, and the editor asks before it reads
   a very large one
 
@@ -84,8 +84,8 @@ The sections below describe each of these.
 The larger things that the editor cannot do yet:
 
 - More of Org: export, clocks, and searches in the agenda
-- On other hosts: programs, language servers and git. Passwords are not
-  asked for, so a host must let you in with a key
+- On other hosts: language servers and formatters, and a password for
+  `sudo`
 - `repeat`, and regular expressions in `C-s`
 - Drag and drop with other programs
 - The mouse in a terminal
@@ -765,6 +765,17 @@ What the prompt offers is Scheme too (`remote-name-offers`), and so is
 the row that says a name in words: any prompt can be given such a row,
 by a function on `prompt-change-hook` that calls `set-prompt-hint!`. `(remote-hosts)` lists the connections and
 `(remote-disconnect "/ssh:evo:")` ends one.
+
+**Programs on other hosts.** In a buffer whose directory is on another
+host, programs run there, in that directory: `M-!`, `run-process`,
+`make-process`, and so git (`C-x g`) and the terminal (`C-c v`), which
+starts the shell of the user there. They go through the methods of the
+name, as `ssh evo -- sh -c 'cd /srv; exec ...'`, over the connection that
+the editor has to the host, which is made first if there is none, and
+asks what it has to ask as for a file. A method gives a program a terminal
+with the words of its `(terminal ...)` list: `-t` for `ssh`, `podman` and
+`docker`. What the project has in `.envrc` here is not taken along; the
+variables that a program is given are set there.
 
 **Git**: `C-x g` shows the status of the repository of the current buffer,
 in sections that `TAB` folds. `s` and `u` stage and unstage the file or hunk

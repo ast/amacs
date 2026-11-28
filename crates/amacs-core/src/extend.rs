@@ -6,7 +6,7 @@
 //! the Scheme side waits for with `await`.
 
 use std::io::Write;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -16,7 +16,6 @@ use slotmap::{Key as _, KeyData};
 use crate::buffer::BufferId;
 use crate::decorate::{Label, Labels};
 use crate::editor::Editor;
-use crate::env::EnvState;
 use crate::error::{CmdError, CmdResult};
 use crate::frame::FrameId;
 use crate::script::Value;
@@ -313,22 +312,8 @@ impl Editor {
     /// not done to it.
     pub fn start_process(&mut self, program: &str, args: &[String]) -> CmdResult {
         use std::os::unix::process::CommandExt;
-        let directory = self.local_directory()?;
-        let environment = match self.environment(&directory) {
-            Some(EnvState::Ready(environment)) => environment,
-            _ => Vec::new(),
-        };
-        let mut command = Command::new(program);
-        command.args(args).process_group(0);
-        if directory.is_dir() {
-            command.current_dir(&directory);
-        }
-        for (name, value) in &environment {
-            match value {
-                Some(value) => command.env(name, value),
-                None => command.env_remove(name),
-            };
-        }
+        let mut command = self.launch(None, program, args, &[], false)?.command();
+        command.process_group(0);
         command
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -357,8 +342,8 @@ impl Editor {
     ) -> u64 {
         let id = self.new_promise();
         self.await_program(id);
-        let directory = match self.local_directory() {
-            Ok(directory) => directory,
+        let mut command = match self.launch(None, program, args, variables, false) {
+            Ok(launch) => launch.command(),
             // A program that could not be run, to those who wait for it.
             Err(error) => {
                 let _ = self.extend.sender.send(Finished {
@@ -371,25 +356,6 @@ impl Editor {
                 return id;
             }
         };
-        let environment = match self.environment(&directory) {
-            Some(EnvState::Ready(environment)) => environment,
-            _ => Vec::new(),
-        };
-        let mut command = Command::new(program);
-        command.args(args);
-        if directory.is_dir() {
-            command.current_dir(&directory);
-        }
-        for (name, value) in &environment {
-            match value {
-                Some(value) => command.env(name, value),
-                None => command.env_remove(name),
-            };
-        }
-        // What the caller asks for comes over what the project has.
-        for (name, value) in variables {
-            command.env(name, value);
-        }
         command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

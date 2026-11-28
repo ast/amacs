@@ -488,7 +488,27 @@ harness. ssh and sudo themselves are tried by hand on `evo`.
    part now, and `file-remote-prefix` and `file-local-name` give the
    parts. The prompts of Scheme for file names did not start anew at
    `//`; they do.
-4. Locations for `run-process`, `make-process`, `M-!`, the terminal.
+4. Locations for `run-process`, `make-process`, `M-!`, the terminal. Done
+   2026-11-28. `Editor::launch` in `process.rs` is the one place that
+   says how a program runs in a directory: here as before, or on the
+   host of the name through `amacs_remote::program_line`, which builds
+   the command from the same table of methods as for SFTP, with a line
+   of `sh` at the far end that goes to the directory and runs the
+   program (`program_in`), and with the words of `(terminal ...)` for a
+   program on a pseudo-terminal (`ssh -t`, `podman exec -t`). The
+   command asks nothing (`BatchMode`): `make-process` and `run-process`
+   in Scheme make the connection first if there is none
+   (`%reach-host`, a file job), so a password is asked as for a file
+   and `ssh` goes through the control connection. `C-c v` in a remote
+   buffer starts the login shell of the user there. git works there:
+   the root that git names is given the host's prefix, `-C` and the
+   names of files are given as the host knows them, and the buffers of
+   a repository on a host say the host. Tried by hand on `evo`: a
+   program, a terminal with the prompt of the host, and `C-x g`. Left:
+   the environment of `.envrc` is not taken along, a formatter still
+   runs only here, OSC 7 from a remote shell names a directory of the
+   host without the host, and a terminal's buffer is not given the
+   directory of the host.
 5. Askpass, `read-passwd`, `pass.scm`; sudo and multi-hop. Of this,
    sudo and several hops are in since 2026-11-26, where nothing is
    asked: `/ssh:a|ssh:b:` is `ssh -J`, `/sudo::` is `sudo -n` on the

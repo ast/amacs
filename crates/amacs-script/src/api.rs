@@ -493,6 +493,11 @@ pub const API: &[ApiFn] = api! {
             let hosts = amacs_core::file_system::hosts();
             Ok(Value::List(hosts.into_iter().map(|(host, how)| Value::List(vec![host.into(), how.into()])).collect()))
         };
+    "file-connected?" (1, Some(1)) "Whether a name is that of a file on a host that there is a working connection to, as far as is known without asking the host. A local name is not." =>
+        |ed, args| {
+            let path = expand_path(string(args, 0)?, ed.working_directory());
+            Ok(amacs_core::file_system::is_connected(&path).into())
+        };
     "remote-disconnect" (1, Some(1)) "End the connection to a host, named as remote-hosts names it. What is under way there fails, and the next file asked for connects again. Returns whether the host was known." =>
         |_, args| Ok(amacs_core::file_system::disconnect(string(args, 0)?).into());
     "%find-file" (1, Some(2)) "Visit a file in the selected window, as find-file does. A file on another host is shown when it has been read, after this returns." =>
@@ -1302,6 +1307,9 @@ pub const API: &[ApiFn] = api! {
                     },
                     Value::List(inner) if matches!(inner.first(), Some(Value::Sym(name)) if name == "unasked") => {
                         Piece::Unasked(pieces(&Value::List(inner[1..].to_vec()))?)
+                    }
+                    Value::List(inner) if matches!(inner.first(), Some(Value::Sym(name)) if name == "terminal") => {
+                        Piece::Terminal(pieces(&Value::List(inner[1..].to_vec()))?)
                     }
                     group @ Value::List(_) => Piece::Group(pieces(group)?),
                     _ => return Err(CmdError::msg("a command is a list of strings, symbols and lists")),

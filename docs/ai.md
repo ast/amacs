@@ -73,8 +73,11 @@ first, and `(remote-hosts)` those connected now, with why not for those
 that failed. What `ssh` asks on the way to a host, a password for one, is
 asked of the user in a frame of theirs, never in yours: a host that wants
 an answer waits for the user, and says `waiting for your answer` in
-`(remote-hosts)` meanwhile. Programs are not
-run on other hosts yet: `run-process` in a remote buffer is refused.
+`(remote-hosts)` meanwhile. A program runs where the directory of the
+current buffer is: `(run-process ...)`, `(make-process ...)` and `M-!` in
+a remote buffer run on that host, in that directory, through `ssh` or
+the other methods of the name, and so do git and the terminal. A
+process's `'directory` can name a place on a host too.
 
 ## Secrets
 

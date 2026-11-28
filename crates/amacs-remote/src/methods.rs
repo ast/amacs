@@ -41,6 +41,10 @@ pub enum Piece {
     /// Words that are there only if nobody can answer what the program
     /// asks: those that tell it to ask nothing.
     Unasked(Vec<Piece>),
+    /// Words that are there only if what runs in the place has a
+    /// terminal: `-t` for `ssh`, which gives the program at the far end a
+    /// terminal of its own.
+    Terminal(Vec<Piece>),
 }
 
 /// A way to reach a place.
@@ -120,6 +124,7 @@ pub fn fixtures() -> Vec<MethodDef> {
         Piece::Group(vec![text("-J"), Piece::Jumps]),
         Piece::Group(vec![text("-l"), Piece::User]),
         Piece::Group(vec![text("-p"), Piece::Port]),
+        Piece::Terminal(vec![text("-t")]),
     ];
     let with = |end: &[Piece]| ssh.iter().chain(end).cloned().collect::<Vec<_>>();
     vec![
@@ -155,6 +160,7 @@ pub fn fixtures() -> Vec<MethodDef> {
                 text("podman"),
                 text("exec"),
                 text("-i"),
+                Piece::Terminal(vec![text("-t")]),
                 Piece::Group(vec![text("-u"), Piece::User]),
                 Piece::Host,
             ],
@@ -195,6 +201,8 @@ struct Step<'a> {
     jumps: Vec<String>,
     /// Somebody answers what the program asks.
     asked: bool,
+    /// What runs at the far end has a terminal.
+    terminal: bool,
 }
 
 impl Step<'_> {
@@ -211,7 +219,7 @@ impl Step<'_> {
             Piece::User => self.hop.user.clone().or_else(|| self.method.user.clone()),
             Piece::Port => self.hop.port.map(|port| port.to_string()),
             Piece::Jumps => Some(self.jumps.join(",")).filter(|jumps| !jumps.is_empty()),
-            Piece::Group(_) | Piece::Unasked(_) => None,
+            Piece::Group(_) | Piece::Unasked(_) | Piece::Terminal(_) => None,
         }
     }
 
@@ -223,7 +231,7 @@ impl Step<'_> {
             match piece {
                 Piece::Group(inner) => {
                     let whole = inner.iter().all(|piece| match piece {
-                        Piece::Group(_) | Piece::Unasked(_) => true,
+                        Piece::Group(_) | Piece::Unasked(_) | Piece::Terminal(_) => true,
                         piece => self.value(piece, in_jump).is_some(),
                     });
                     if whole {
@@ -232,6 +240,11 @@ impl Step<'_> {
                 }
                 Piece::Unasked(inner) => {
                     if !self.asked {
+                        words.extend(self.words(inner, in_jump));
+                    }
+                }
+                Piece::Terminal(inner) => {
+                    if self.terminal {
                         words.extend(self.words(inner, in_jump));
                     }
                 }
@@ -250,6 +263,66 @@ fn refused(kind: io::ErrorKind, why: String) -> io::Error {
 /// the program and its arguments. `asked` says that somebody answers
 /// what the program asks, a password for one: see [`Piece::Unasked`].
 pub fn command_line(hops: &[Hop], asked: bool) -> io::Result<Vec<String>> {
+    build(hops, asked, false, None)
+}
+
+/// The command that runs a program in the place of some steps: the
+/// program and its arguments, to run on this machine. `program` is what
+/// is to run there, as words, which [`program_in`] makes for a directory.
+/// With `terminal`, the methods are told that the program has a
+/// terminal, which the command is to be run on. See [`command_line`] for
+/// `asked`.
+pub fn program_line(
+    hops: &[Hop],
+    asked: bool,
+    terminal: bool,
+    program: Vec<String>,
+) -> io::Result<Vec<String>> {
+    build(hops, asked, terminal, Some(program))
+}
+
+/// What runs a program in a directory, with variables of its environment
+/// set: a line of `sh` that goes there, which every place has, and then
+/// the program. It fails, with what `sh` says, if the directory is not
+/// there.
+pub fn program_in(
+    directory: &std::path::Path,
+    variables: &[(String, String)],
+    program: &str,
+    args: &[String],
+) -> Vec<String> {
+    // A place named without a directory is its home, where a program
+    // starts anyway.
+    let directory = directory.to_string_lossy();
+    let mut words: Vec<String> = vec![
+        "sh".to_owned(),
+        "-c".to_owned(),
+        r#"cd "$0" || exit 1; exec "$@""#.to_owned(),
+        if directory.is_empty() {
+            ".".to_owned()
+        } else {
+            directory.into_owned()
+        },
+    ];
+    if !variables.is_empty() {
+        words.push("env".to_owned());
+        words.extend(
+            variables
+                .iter()
+                .map(|(name, value)| format!("{name}={value}")),
+        );
+    }
+    words.push(program.to_owned());
+    words.extend(args.iter().cloned());
+    words
+}
+
+fn build(
+    hops: &[Hop],
+    asked: bool,
+    terminal: bool,
+    program: Option<Vec<String>>,
+) -> io::Result<Vec<String>> {
     let mut steps: Vec<Step> = Vec::new();
     for (index, hop) in hops.iter().enumerate() {
         let method = method(&hop.method).ok_or_else(|| {
@@ -288,12 +361,16 @@ pub fn command_line(hops: &[Hop], asked: bool) -> io::Result<Vec<String>> {
             method,
             jumps,
             asked,
+            terminal,
         });
     }
 
-    // What speaks SFTP at the far end. Where no step leaves this
-    // machine, its program is known here.
-    let mut line: Vec<String> = if steps.iter().all(|step| step.method.stays) {
+    // What runs at the far end: the program, or what speaks SFTP. Where
+    // no step leaves this machine, its sftp-server is known here.
+    let far = program.is_some();
+    let mut line: Vec<String> = if let Some(program) = program {
+        program
+    } else if steps.iter().all(|step| step.method.stays) {
         let server = sftp_server().ok_or_else(|| {
             refused(
                 io::ErrorKind::NotFound,
@@ -307,7 +384,7 @@ pub fn command_line(hops: &[Hop], asked: bool) -> io::Result<Vec<String>> {
     for (index, step) in steps.iter().enumerate().rev() {
         let last = index == steps.len() - 1;
         line = match &step.method.sftp {
-            Some(sftp) if last => step.words(sftp, false),
+            Some(sftp) if last && !far => step.words(sftp, false),
             _ => {
                 let mut words = step.words(&step.method.command, false);
                 if step.method.line && !words.is_empty() {
@@ -343,6 +420,66 @@ mod tests {
 
     fn line(name: &str) -> Vec<String> {
         command_line(&remote(name).hops, true).unwrap()
+    }
+
+    fn program(name: &str, terminal: bool) -> Vec<String> {
+        let remote = remote(name);
+        let inner = program_in(
+            remote.host_path(),
+            &[("LANG".to_owned(), "C".to_owned())],
+            "ls",
+            &["-l".to_owned()],
+        );
+        program_line(&remote.hops, true, terminal, inner).unwrap()
+    }
+
+    #[test]
+    fn a_program_runs_in_its_directory_in_the_place() {
+        let inner = r#"sh -c 'cd "$0" || exit 1; exec "$@"' /srv env LANG=C ls -l"#;
+        // ssh takes it as one line for the shell there, and does not ask
+        // for its own SFTP.
+        assert_eq!(program("/ssh:evo:/srv", false), ["ssh", "--", "evo", inner]);
+        // A terminal is asked for where the program has one.
+        assert_eq!(
+            program("/ssh:evo:/srv", true),
+            ["ssh", "-t", "--", "evo", inner]
+        );
+        // sudo takes it as words, and so does a container.
+        assert_eq!(
+            program("/sudo::/srv", false),
+            [
+                "sudo",
+                "-n",
+                "-u",
+                "root",
+                "--",
+                "sh",
+                "-c",
+                r#"cd "$0" || exit 1; exec "$@""#,
+                "/srv",
+                "env",
+                "LANG=C",
+                "ls",
+                "-l"
+            ]
+        );
+        assert_eq!(
+            program("/ssh:evo|podman:web:/srv", true),
+            [
+                "ssh",
+                "-t",
+                "--",
+                "evo",
+                &format!("podman exec -i -t web {inner}")
+            ]
+        );
+        // Several hops of ssh are one ssh.
+        assert_eq!(
+            program("/ssh:a|ssh:b:/srv", false),
+            ["ssh", "-J", "a", "--", "b", inner]
+        );
+        // On this machine through sftp-test, the program itself.
+        assert_eq!(program("/sftp-test::/srv", false)[0], "sh");
     }
 
     #[test]

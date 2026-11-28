@@ -21,8 +21,11 @@
 (define (git-run root input . arguments)
   "Runs git in a repository with some arguments and text for its standard
 input. Returns a list of the exit status, what it wrote and what it wrote
-to standard error."
-  (let ((result (run-process "git" (append (list "-C" root) arguments) input)))
+to standard error. A repository on another host is worked on there: git
+runs on the host of the current buffer's directory, which must be that of
+the repository."
+  (let ((result (run-process "git" (append (list "-C" (file-local-name root)) arguments)
+                             input)))
     (set! %git-runs
           (list-head (cons (cons arguments result) %git-runs) 40))
     result))
@@ -89,11 +92,19 @@ not one of git's."
         (git-view-root view)
         (let ((result (run-process "git" '("rev-parse" "--show-toplevel"))))
           (if (eqv? (car result) 0)
-              (string-trim (cadr result))
+              ;; git says where it is on its own host, which is that of the
+              ;; working directory.
+              (string-append (or (file-remote-prefix (working-directory)) "")
+                             (string-trim (cadr result)))
               (error "This is not in a git repository"))))))
 
 (define (%git-name root)
-  (file-name-nondirectory root))
+  ;; The name of the repository, and the host it is on if it is not here:
+  ;; "amacs /ssh:evo:".
+  (let ((prefix (file-remote-prefix root)))
+    (if prefix
+        (string-append (file-name-nondirectory root) " " prefix)
+        (file-name-nondirectory root))))
 
 ;; Shows a git buffer, making it one if it is not, and returns its view.
 (define (%git-buffer name kind root argument)
@@ -343,7 +354,7 @@ header, and its hunks, each a list of lines that starts with the @@ line."
                    "--format=%h%x09%ad%x09%an%x09%s%d" "--date=short" argument))]
       [(commit) (%git-show-sections (apply git root argument))]
       [(blame)
-       (let ((lines (git-lines root "blame" "--date=short" "--" argument)))
+       (let ((lines (git-lines root "blame" "--date=short" "--" (file-local-name argument))))
          (map (lambda (line number)
               (let* ((space (string-search line " "))
                      (hash (string-trim (string-replace (substring line 0 space) "^" ""))))
@@ -513,7 +524,8 @@ diff, says: in a buffer of its own."
 
 (define (%git-edit-message root arguments initial)
   (let* ((directory (string-trim (git root "rev-parse" "--absolute-git-dir")))
-         (path (string-append directory "/COMMIT_EDITMSG"))
+         ;; git says where it is on its own host.
+         (path (string-append (or (file-remote-prefix root) "") directory "/COMMIT_EDITMSG"))
          (status (git-lines root "status" "--short")))
     (when (member "COMMIT_EDITMSG" (buffer-list))
       (kill-buffer "COMMIT_EDITMSG"))
@@ -536,7 +548,7 @@ diff, says: in a buffer of its own."
                       (error "This buffer is not the message of a commit")))
          (root (car pending)))
     (call-command 'save-buffer)
-    (let ((said (apply git root "commit" "--cleanup=strip" "--file" (caddr pending)
+    (let ((said (apply git root "commit" "--cleanup=strip" "--file" (file-local-name (caddr pending))
                        (cadr pending))))
       (hash-table-delete! %git-commits name)
       (kill-buffer name)
@@ -767,9 +779,9 @@ worked out when a file is visited and when it is saved.")
    (%lines diff)))
 
 (define (%git-gutter-update-buffer name file)
-  (let* ((result (run-process "git" (list "-C" (file-name-directory file)
+  (let* ((result (run-process "git" (list "-C" (file-local-name (file-name-directory file))
                                           "diff" "--no-color" "--no-ext-diff"
-                                          "--unified=0" "--" file)))
+                                          "--unified=0" "--" (file-local-name file))))
          ;; A file that git does not know, or no repository: no marks.
          (signs (if (eqv? (car result) 0) (%git-gutter-signs (cadr result)) '())))
     ;; Git took a moment; the buffer may be gone.

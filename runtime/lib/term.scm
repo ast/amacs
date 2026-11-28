@@ -209,9 +209,13 @@ escape key when the option is changed."
 ;;; The buffers
 
 (define (%term-shell)
-  (or (option 'term-shell)
-      (let ((shell (getenv "SHELL")))
-        (list (if (and shell (not (equal? shell ""))) shell "sh")))))
+  ;; On another host, its user's own shell, which is not known here.
+  (cond [(file-remote? (working-directory))
+         '("sh" "-c" "exec \"${SHELL:-/bin/sh}\" -l")]
+        [(option 'term-shell)]
+        [else
+         (let ((shell (getenv "SHELL")))
+           (list (if (and shell (not (equal? shell ""))) shell "sh")))]))
 
 (define (%term-environment)
   (append '(("TERM" "xterm-256color")

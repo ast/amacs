@@ -33,7 +33,10 @@ properties, each a symbol and a value:
   'buffer      the name of a buffer the process belongs to: without a
                filter, the output is inserted at its end, and killing
                the buffer ends the process
-  'directory   where to run; the working directory unless given
+  'directory   where to run; the working directory unless given. On
+               another host the program runs there, through ssh or the
+               other methods of the name; a connection is made first if
+               there is none
   'environment environment variables to set, over those of the
                directory's project: a list of lists of a name and a value
   'pty         #t, or a list of columns and rows, to run the program on a
@@ -49,6 +52,7 @@ The program runs in a process group of its own. Nothing waits for it, so
 typing goes on meanwhile. An error if the program cannot be started."
   (when (or (null? command) (not (string? (car command))))
     (error "make-process: the command must be a list starting with the program:" command))
+  (%reach-host (or (%property properties 'directory #f) (working-directory)))
   (let* ((buffer (%property properties 'buffer #f))
          (filter (or (%property properties 'filter #f)
                      (and buffer %process-buffer-filter)))
