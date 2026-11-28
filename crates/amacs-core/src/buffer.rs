@@ -379,6 +379,14 @@ impl Buffer {
         Some(self.text.byte_to_char(byte))
     }
 
+    /// How many pairs of brackets are open at a position, by the syntax
+    /// tree: see [`Syntax::bracket_depth`]. `None` for a buffer without a
+    /// grammar, and while its tree is made anew.
+    pub fn syntax_bracket_depth(&self, pos: usize) -> Option<usize> {
+        let syntax = self.syntax.as_ref()?;
+        syntax.bracket_depth(self.text.char_to_byte(pos.min(self.text.len())))
+    }
+
     pub fn indent_params(&self) -> IndentParams {
         IndentParams {
             offset: self.indent_offset,

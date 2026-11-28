@@ -411,6 +411,30 @@ impl Tree {
         }
     }
 
+    /// The brackets of the lists that were read, each with how deep it is,
+    /// from 1 for a list at the top level: both brackets of a list have
+    /// its depth. In no order.
+    pub fn brackets(&self) -> Vec<(usize, usize)> {
+        fn walk(node: &Node, depth: usize, found: &mut Vec<(usize, usize)>) {
+            for child in &node.children {
+                match child.kind {
+                    Kind::List { .. } => {
+                        found.push((child.start, depth));
+                        if let Some(close) = child.close_pos() {
+                            found.push((close, depth));
+                        }
+                        walk(child, depth + 1, found);
+                    }
+                    Kind::Stray => found.push((child.start, depth)),
+                    Kind::Atom | Kind::Str { .. } | Kind::Comment => {}
+                }
+            }
+        }
+        let mut found = Vec::new();
+        walk(&self.root, 1, &mut found);
+        found
+    }
+
     /// The innermost list that `pos` is inside, or `None` at top level.
     pub fn enclosing_list(&self, pos: usize) -> Option<&Node> {
         let mut found = None;

@@ -778,6 +778,71 @@ impl Syntax {
         }
     }
 
+    /// How many pairs of round, square and curly brackets are open at a
+    /// byte, by the tree: those that open before it and close at or after
+    /// it. `None` if the tree is not up to date.
+    pub fn bracket_depth(&self, byte: usize) -> Option<usize> {
+        /// A node with more children than this is not gone through child
+        /// by child: a file, or a block of many statements. Such a node
+        /// has its bracket, if it has one, as its first child.
+        const FEW: u32 = 32;
+        let opens = |node: Node| {
+            !node.is_named() && !node.is_missing() && matches!(node.kind(), "(" | "[" | "{")
+        };
+        let closes = |node: Node| {
+            !node.is_named() && !node.is_missing() && matches!(node.kind(), ")" | "]" | "}")
+        };
+        let tree = self.tree()?;
+        let mut cursor = tree.walk();
+        let mut depth = 0usize;
+        // Down from the root, through the nodes that the byte is within:
+        // at each, the brackets among its children that are before the
+        // byte and still open at it.
+        loop {
+            let count = cursor.node().child_count();
+            if count == 0 {
+                break;
+            }
+            if count > FEW {
+                if cursor
+                    .node()
+                    .child(0)
+                    .is_some_and(|first| opens(first) && first.end_byte() <= byte)
+                {
+                    depth += 1;
+                }
+                if cursor.goto_first_child_for_byte(byte).is_none() {
+                    break;
+                }
+            } else {
+                cursor.goto_first_child();
+                let mut level = 0usize;
+                loop {
+                    let node = cursor.node();
+                    if node.end_byte() > byte {
+                        break;
+                    }
+                    if opens(node) {
+                        level += 1;
+                    } else if closes(node) {
+                        level = level.saturating_sub(1);
+                    }
+                    if !cursor.goto_next_sibling() {
+                        // The byte is after all the children.
+                        return Some(depth + level);
+                    }
+                }
+                depth += level;
+            }
+            // The cursor is at the child that ends after the byte: within
+            // it only if it starts before.
+            if cursor.node().start_byte() >= byte {
+                break;
+            }
+        }
+        Some(depth)
+    }
+
     /// The tree in the notation of tree-sitter's tests, for debugging.
     pub fn sexp(&self) -> Option<String> {
         self.tree().map(|tree| tree.root_node().to_sexp())

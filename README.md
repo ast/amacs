@@ -1163,6 +1163,16 @@ start and end of a definition, and `C-M-h`, which makes it the region; the
 `definition-node-pattern` option says which kinds of nodes are
 definitions.
 
+In `rainbow-delimiters-mode` each round, square and curly bracket is drawn
+in the colour of how deep it is, through nine colours and then from the
+first again, so that the two brackets of a pair are told by their colour.
+Brackets in strings and comments are left as they are. It is for code;
+turn it on in a hook:
+
+```scheme
+(add-hook! 'prog-mode-hook (lambda () (enable-mode! 'rainbow-delimiters-mode)))
+```
+
 `symbol-next` and `symbol-previous` step through the occurrences of the
 symbol at point, and `symbol-rename` renames it throughout the buffer.
 

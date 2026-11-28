@@ -56,14 +56,16 @@
 
 ;; In programming modes: relative line numbers, the current line marked,
 ;; the other occurrences of the symbol at point marked, TODO and its kin
-;; standing out, and trailing whitespace and text past column 80 shown.
+;; standing out, trailing whitespace and text past column 80 shown, and
+;; brackets in the colours of their depths.
 (add-hook! 'prog-mode-hook
   (lambda ()
     (set-local! 'line-numbers 'relative)
     (enable-mode! 'hl-line-mode)
     (enable-mode! 'symbol-highlight-mode)
     (enable-mode! 'hl-todo-mode)
-    (enable-mode! 'whitespace-mode)))
+    (enable-mode! 'whitespace-mode)
+    (enable-mode! 'rainbow-delimiters-mode)))
 (add-hook! 'text-mode-hook (lambda () (enable-mode! 'hl-line-mode)))
 
 ;; Mark, beside the line numbers, the lines that differ from what git has.

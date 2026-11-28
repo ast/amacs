@@ -192,6 +192,15 @@ start;
 
 (enable-mode! 'show-paren-mode)
 
+(define-minor-mode rainbow-delimiters-mode ""
+  "Draw each round, square and curly bracket in the colour of how deep it
+is: a bracket that no other is around in the first colour, the brackets in
+it in the second, and so on through nine colours and then from the first
+again. The two brackets of a pair have one colour. Brackets in strings and
+comments are text. The faces are rainbow-delimiters-depth-1 to
+rainbow-delimiters-depth-9. For code: turn it on in a hook, as in
+(add-hook! 'prog-mode-hook (lambda () (enable-mode! 'rainbow-delimiters-mode))).")
+
 (define-minor-mode hl-todo-mode ""
   "Make words such as TODO and FIXME stand out in comments.")
 

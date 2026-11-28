@@ -21,6 +21,10 @@ pub const SYMBOL_HIGHLIGHT_MODE: &str = "symbol-highlight-mode";
 pub const HL_TODO_MODE: &str = "hl-todo-mode";
 pub const WHITESPACE_MODE: &str = "whitespace-mode";
 pub const SHOW_PAREN_MODE: &str = "show-paren-mode";
+pub const RAINBOW_DELIMITERS_MODE: &str = "rainbow-delimiters-mode";
+/// How many faces there are for the depths of brackets, which are gone
+/// through again from the first for deeper ones.
+const RAINBOW_FACES: usize = 9;
 
 /// The faces of a bracket and its partner, and of a bracket that has none
 /// or one of another shape.
@@ -33,6 +37,14 @@ const PAREN_REACH: usize = 400;
 /// The brackets to mark for a place in a text, as last worked out: the
 /// buffer, its tick and point, and the positions with whether they match.
 pub(crate) type ParenMemo = Option<((crate::buffer::BufferId, u64, usize), Vec<(usize, bool)>)>;
+
+/// The brackets with the faces of their depths that were last read from
+/// a text without a syntax tree: the buffer, its tick and the chars shown,
+/// and the brackets.
+pub(crate) type RainbowMemo = Option<(
+    (crate::buffer::BufferId, u64, Range<usize>),
+    Vec<(usize, FaceId)>,
+)>;
 
 /// Words that stand out in comments.
 const TODO_WORDS: &[&str] = &[
@@ -80,6 +92,9 @@ pub(crate) struct Decorations<'a> {
     spans: &'a [(Range<usize>, FaceAttrs)],
     /// The buffer's own default face, under everything, or the theme's.
     default: FaceId,
+    /// The brackets that have the colour of their depth, in order of
+    /// position, each with the face of that depth.
+    rainbow: Vec<(usize, FaceId)>,
     /// The line to mark as current.
     hl_line: Option<usize>,
     /// The column that lines should end before, when whitespace is shown.
@@ -91,8 +106,9 @@ pub(crate) struct Decorations<'a> {
     /// Labels in this window, by position, and whether the text is dimmed.
     pub labels: Vec<(Option<usize>, &'a str)>,
     dim: bool,
-    /// Combined faces already looked up, by base face and overlay bits.
-    memo: HashMap<(FaceId, u64), FaceId>,
+    /// Combined faces already looked up: by base face, a bit for each of
+    /// the built-in faces laid over it, and the one other face, if any.
+    memo: HashMap<(FaceId, u64, Option<FaceId>), FaceId>,
 }
 
 /// What is known about a row when its chars are drawn.
@@ -174,6 +190,84 @@ impl Editor {
             }
         };
         *self.paren_memo.borrow_mut() = Some((key, marks.clone()));
+        marks
+    }
+
+    /// The brackets among the chars `shown` of a buffer, each with the
+    /// face of its depth: 1 for a bracket that no other is around, and
+    /// both brackets of a pair the same. Brackets in strings and comments
+    /// are text. With a syntax tree, the depth at the first char is the
+    /// tree's and the brackets are those that the highlights do not have
+    /// as text. Without, the text around is read, not far: in a very long
+    /// list the depths are then counted from where the reading starts.
+    fn rainbow_marks(
+        &self,
+        id: crate::buffer::BufferId,
+        shown: Range<usize>,
+        highlights: Option<&Highlights>,
+    ) -> Vec<(usize, FaceId)> {
+        let buffer = &self.buffers[id];
+        let text = buffer.text();
+        let faces: Vec<FaceId> = (1..=RAINBOW_FACES)
+            .filter_map(|depth| {
+                self.faces
+                    .face_id(&format!("rainbow-delimiters-depth-{depth}"))
+            })
+            .collect();
+        if faces.is_empty() {
+            return Vec::new();
+        }
+        let face = |depth: usize| faces[(depth.max(1) - 1) % faces.len()];
+        let mut marks = Vec::new();
+        match (buffer.syntax_bracket_depth(shown.start), highlights) {
+            (Some(mut depth), Some(highlights)) => {
+                let mut byte = text.char_to_byte(shown.start);
+                for (offset, c) in text.chars_from(shown.start).take(shown.len()).enumerate() {
+                    let opener = matches!(c, '(' | '[' | '{');
+                    if (opener || matches!(c, ')' | ']' | '}'))
+                        && !matches!(
+                            highlights.get(byte),
+                            Some(
+                                Highlight::String
+                                    | Highlight::Comment
+                                    | Highlight::Doc
+                                    | Highlight::Escape
+                                    | Highlight::Regexp
+                            )
+                        )
+                    {
+                        if opener {
+                            depth += 1;
+                            marks.push((shown.start + offset, face(depth)));
+                        } else {
+                            marks.push((shown.start + offset, face(depth)));
+                            depth = depth.saturating_sub(1);
+                        }
+                    }
+                    byte += c.len_utf8();
+                }
+            }
+            _ => {
+                // What was read is good until the text or what is shown of
+                // it changes: moving point costs nothing.
+                let key = (id, buffer.tick(), shown.clone());
+                if let Some((known, marks)) = &*self.rainbow_memo.borrow()
+                    && *known == key
+                {
+                    return marks.clone();
+                }
+                let syntax = crate::sexp::SexpSyntax::of(buffer);
+                let tree = crate::sexp::Tree::within(text, &syntax, shown.start, PAREN_REACH);
+                marks = tree
+                    .brackets()
+                    .into_iter()
+                    .filter(|(pos, _)| shown.contains(pos))
+                    .map(|(pos, depth)| (pos, face(depth)))
+                    .collect();
+                marks.sort_unstable_by_key(|(pos, _)| *pos);
+                *self.rainbow_memo.borrow_mut() = Some((key, marks.clone()));
+            }
+        }
         marks
     }
 
@@ -385,6 +479,11 @@ impl Editor {
             faces: &self.faces,
             ranges,
             spans: &spans[first..last.max(first)],
+            rainbow: if self.mode_on(buffer, RAINBOW_DELIMITERS_MODE) {
+                self.rainbow_marks(window.buffer, shown.clone(), highlights)
+            } else {
+                Vec::new()
+            },
             default,
             hl_line: self
                 .mode_on(buffer, HL_LINE_MODE)
@@ -417,15 +516,22 @@ impl Decorations<'_> {
             return base;
         }
         // The built-in faces have small ids and are remembered by a bit
-        // each; the others are looked up every time.
-        if over.iter().any(|face| face.0 >= 64) {
-            return self.faces.overlay(base, over);
+        // each, with one other face beside them, as that of a bracket's
+        // depth; more of the others are looked up every time.
+        let mut other = None;
+        for face in over.iter().filter(|face| face.0 >= 64) {
+            if other.replace(*face).is_some() {
+                return self.faces.overlay(base, over);
+            }
         }
-        let bits = over.iter().fold(0u64, |bits, face| bits | 1 << face.0);
+        let bits = over
+            .iter()
+            .filter(|face| face.0 < 64)
+            .fold(0u64, |bits, face| bits | 1 << face.0);
         let faces = self.faces;
         *self
             .memo
-            .entry((base, bits))
+            .entry((base, bits, other))
             .or_insert_with(|| faces.overlay(base, over))
     }
 
@@ -464,6 +570,13 @@ impl Decorations<'_> {
             if pos >= row.trailing_from && !typing {
                 add(faces::TRAILING_WHITESPACE);
             }
+        }
+        // Under what is laid over ranges, so that the bracket at point
+        // and its partner are still marked.
+        if !self.rainbow.is_empty()
+            && let Ok(index) = self.rainbow.binary_search_by_key(&pos, |(at, _)| *at)
+        {
+            add(self.rainbow[index].1);
         }
         for (range, face) in &self.ranges {
             if range.contains(&pos) {

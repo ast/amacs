@@ -245,6 +245,21 @@ fn built_in_faces() -> Vec<(String, FaceSpec)> {
         };
         faces.push((highlight.name(), spec));
     }
+    // Brackets by how deep they are, for rainbow-delimiters-mode.
+    const RAINBOW: [(&str, &str); 9] = [
+        ("rainbow-delimiters-depth-1", "rainbow-0"),
+        ("rainbow-delimiters-depth-2", "rainbow-1"),
+        ("rainbow-delimiters-depth-3", "rainbow-2"),
+        ("rainbow-delimiters-depth-4", "rainbow-3"),
+        ("rainbow-delimiters-depth-5", "rainbow-4"),
+        ("rainbow-delimiters-depth-6", "rainbow-5"),
+        ("rainbow-delimiters-depth-7", "rainbow-6"),
+        ("rainbow-delimiters-depth-8", "rainbow-7"),
+        ("rainbow-delimiters-depth-9", "rainbow-8"),
+    ];
+    for (name, colour) in RAINBOW {
+        faces.push((name, face(colour, "")));
+    }
     // The bracket at point with its partner, and one without.
     faces.push((
         "show-paren-match",
