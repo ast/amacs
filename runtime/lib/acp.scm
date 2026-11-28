@@ -2031,9 +2031,13 @@ title of the conversation."
           (loop (cdr rest)
                 (cons title seen)
                 (cons (list name
-                            (if (>= (string-length when) 16)
-                                (string-append (substring when 0 10) " " (substring when 11 16))
-                                when)
+                            ;; In local time, as RFC 3339 times can be read.
+                            (let ((seconds (parse-time when)))
+                              (cond [seconds (format-time seconds "%Y-%m-%d %H:%M")]
+                                    [(>= (string-length when) 16)
+                                     (string-append (substring when 0 10) " "
+                                                    (substring when 11 16))]
+                                    [else when]))
                             (%acp-get session 'sessionId))
                       out))))))
 

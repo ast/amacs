@@ -191,6 +191,7 @@ impl SchemeHost {
                 Ok(core.string(formatted))
             },
         );
+        define_dates(&mut vm.core);
         let waiting: Rc<RefCell<HashMap<i64, Waiting>>> = Rc::default();
         let count = waiting.clone();
         vm.core.define_native(
@@ -501,3 +502,188 @@ const PROGRAM_MAY_IN_SECRET: [&str; 22] = [
     "file-remote?",
     "command-names",
 ];
+
+/// The day of a date, counted from 1970-01-01: the days of the
+/// proleptic Gregorian calendar, before that day negative.
+pub(crate) fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
+    let year = if month <= 2 { year - 1 } else { year };
+    let era = year.div_euclid(400);
+    let year_of_era = year - era * 400;
+    let month_index = (month + 9) % 12;
+    let day_of_year = (153 * month_index + 2) / 5 + day - 1;
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    era * 146_097 + day_of_era - 719_468
+}
+
+/// The year, month and day of a day counted from 1970-01-01.
+pub(crate) fn civil_from_days(days: i64) -> (i64, i64, i64) {
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let day_of_era = z - era * 146_097;
+    let year_of_era =
+        (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let month_index = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * month_index + 2) / 5 + 1;
+    let month = if month_index < 10 {
+        month_index + 3
+    } else {
+        month_index - 9
+    };
+    let year = year_of_era + era * 400 + i64::from(month <= 2);
+    (year, month, day)
+}
+
+/// The day of the week of a day counted from 1970-01-01, as ISO numbers
+/// them: 1 for Monday to 7 for Sunday. 1970-01-01 was a Thursday.
+pub(crate) fn weekday(days: i64) -> i64 {
+    (days + 3).rem_euclid(7) + 1
+}
+
+fn days_in_month(year: i64, month: i64) -> i64 {
+    match month {
+        2 if (year % 4 == 0 && year % 100 != 0) || year % 400 == 0 => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    }
+}
+
+fn int_arg(args: &[Scheme], index: usize, name: &str) -> Result<i64, Error> {
+    match args.get(index) {
+        Some(Scheme::Int(value)) => Ok(*value),
+        _ => Err(Error::new(format!(
+            "{name}: argument {} must be an integer",
+            index + 1
+        ))),
+    }
+}
+
+/// Dates as numbers of days, for Org and whatever else counts days.
+fn define_dates(core: &mut Core) {
+    core.define_native(
+        "current-date",
+        0,
+        Some(0),
+        "(current-date) The local date and time now: a list of the year, the month, the day, the hour, the minute, and the day counted from 1970-01-01 as date->day counts it.",
+        |core, _| {
+            let now = jiff::Zoned::now();
+            let day = days_from_civil(
+                i64::from(now.year()),
+                i64::from(now.month()),
+                i64::from(now.day()),
+            );
+            let parts = [
+                i64::from(now.year()),
+                i64::from(now.month()),
+                i64::from(now.day()),
+                i64::from(now.hour()),
+                i64::from(now.minute()),
+                day,
+            ];
+            Ok(core.list(&parts.map(Scheme::Int)))
+        },
+    );
+    core.define_native(
+        "date->day",
+        3,
+        Some(3),
+        "(date->day year month day) The day of a date, counted from 1970-01-01, which is day 0. A month or a day out of its range counts on into the next, or back: (date->day 2026 13 1) is the day of 2027-01-01 and (date->day 2026 3 0) that of the last day of February.",
+        |_, args| {
+            let (year, month, day) = (
+                int_arg(args, 0, "date->day")?,
+                int_arg(args, 1, "date->day")?,
+                int_arg(args, 2, "date->day")?,
+            );
+            let year = year + (month - 1).div_euclid(12);
+            let month = (month - 1).rem_euclid(12) + 1;
+            Ok(Scheme::Int(days_from_civil(year, month, 1) + day - 1))
+        },
+    );
+    core.define_native(
+        "day->date",
+        1,
+        Some(1),
+        "(day->date day) The date of a day counted from 1970-01-01: a list of the year, the month, the day of the month, and the day of the week from 1 for Monday to 7 for Sunday.",
+        |core, args| {
+            let days = int_arg(args, 0, "day->date")?;
+            let (year, month, day) = civil_from_days(days);
+            let parts = [year, month, day, weekday(days)];
+            Ok(core.list(&parts.map(Scheme::Int)))
+        },
+    );
+    core.define_native(
+        "days-in-month",
+        2,
+        Some(2),
+        "(days-in-month year month) How many days a month of a year has.",
+        |_, args| {
+            let (year, month) = (
+                int_arg(args, 0, "days-in-month")?,
+                int_arg(args, 1, "days-in-month")?,
+            );
+            if !(1..=12).contains(&month) {
+                return Err(Error::new("days-in-month: a month is from 1 to 12"));
+            }
+            Ok(Scheme::Int(days_in_month(year, month)))
+        },
+    );
+    core.define_native(
+        "format-day",
+        2,
+        Some(2),
+        "(format-day day format) A day counted from 1970-01-01, written as the strftime directives in format say: (format-day (date->day 2026 11 28) \"%Y-%m-%d %a\") is \"2026-11-28 Sat\". Names of days and months are in English.",
+        |core, args| {
+            let days = int_arg(args, 0, "format-day")?;
+            let Some(format) = core.as_str(args[1]) else {
+                return Err(Error::new("format-day: the format must be a string"));
+            };
+            let (year, month, day) = civil_from_days(days);
+            let date = i16::try_from(year)
+                .ok()
+                .and_then(|year| {
+                    jiff::civil::Date::new(year, month as i8, day as i8).ok()
+                })
+                .ok_or_else(|| Error::new("format-day: the day is out of range"))?;
+            let formatted = jiff::fmt::strtime::format(format, date)
+                .map_err(|error| Error::new(format!("format-day: {error}")))?;
+            Ok(core.string(formatted))
+        },
+    );
+    core.define_native(
+        "parse-time",
+        1,
+        Some(1),
+        "(parse-time string) The seconds since 1970 of a time written as RFC 3339 writes it, with its offset from UTC, as in \"2026-11-28T09:30:00Z\" or \"2026-11-28T10:30:00+01:00\"; or #f if the string is not such a time. format-time writes it in local time.",
+        |core, args| {
+            let Some(text) = core.as_str(args[0]) else {
+                return Err(Error::new("parse-time: expected a string"));
+            };
+            Ok(match text.trim().parse::<jiff::Timestamp>() {
+                Ok(time) => Scheme::Int(time.as_second()),
+                Err(_) => Scheme::Bool(false),
+            })
+        },
+    );
+}
+
+#[cfg(test)]
+mod date_tests {
+    use super::*;
+
+    #[test]
+    fn days_go_both_ways() {
+        assert_eq!(days_from_civil(1970, 1, 1), 0);
+        assert_eq!(days_from_civil(2000, 3, 1), 11_017);
+        assert_eq!(civil_from_days(11_017), (2000, 3, 1));
+        assert_eq!(civil_from_days(-1), (1969, 12, 31));
+        for days in -800_000..800_000 {
+            let (year, month, day) = civil_from_days(days);
+            assert_eq!(days_from_civil(year, month, day), days);
+        }
+        // 2026-11-28 is a Saturday.
+        assert_eq!(weekday(days_from_civil(2026, 11, 28)), 6);
+        assert_eq!(days_in_month(2024, 2), 29);
+        assert_eq!(days_in_month(2100, 2), 28);
+    }
+}

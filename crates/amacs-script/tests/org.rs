@@ -364,6 +364,8 @@ fn the_states_of_the_option_have_the_colours_of_states() {
 fn a_timestamp_of_today_is_inserted() {
     let mut h = setup("");
     h.keys("C-c .");
+    assert!(h.prompt().starts_with("Date ("), "{}", h.prompt());
+    h.keys("RET");
     let text = h.text();
     let bytes = text.as_bytes();
     assert_eq!(text.len(), 16, "{text}");

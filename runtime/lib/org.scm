@@ -212,6 +212,38 @@ word."
 
 ;;; States
 
+(define (org-set-state! start state)
+  "Gives the heading whose line starts at a position another state: a word
+of the org-todo-keywords option, or #f for none. Point stays in the text
+that it was in. Then runs org-todo-state-change-hook with the position,
+the old state and the new, and returns the old state."
+  (let* ((parts (or (org-parse-heading (%org-line start))
+                    (error "No heading at this place")))
+         (level (car parts))
+         (old (cadr parts))
+         (at (+ start level 1))
+         (line-end (line-end-position start))
+         (removed (if old (- (min line-end (+ at (string-length old) 1)) at) 0))
+         (added (if state
+                    (string-append state (if (= (+ at removed) line-end) "" " "))
+                    ""))
+         (here (point)))
+    (delete-region at (+ at removed))
+    (goto-char at)
+    (insert added)
+    (goto-char (if (< here at)
+                   here
+                   (max (+ at (string-length added))
+                        (+ here (- (string-length added) removed)))))
+    (unless (equal? old state)
+      (run-hooks 'org-todo-state-change-hook start old state))
+    old))
+
+(define (org-done-state? state)
+  "Whether a word for the state of a heading is one of the words for what is
+done, in the org-todo-keywords option."
+  (and state (member state (cadr (option 'org-todo-keywords))) #t))
+
 (define-command (org-todo)
   "Give the heading that point is under its next state: from none to the
 first word of the org-todo-keywords option, through the words, and to none
@@ -219,36 +251,19 @@ again."
   (let* ((heading (or (outline-current-heading)
                       (error "Point is not under a heading")))
          (start (car heading))
-         (parts (org-parse-heading (%org-line start)))
-         (level (car parts))
-         (state (cadr parts))
+         (state (cadr (org-parse-heading (%org-line start))))
          (states (%org-states))
          (next (if state
                    (let ((later (cdr (member state states))))
                      (and (pair? later) (car later)))
-                   (and (pair? states) (car states))))
-         (at (+ start level 1))
-         (line-end (line-end-position start))
-         (removed (if state (- (min line-end (+ at (string-length state) 1)) at) 0))
-         (added (if next
-                    (string-append next (if (= (+ at removed) line-end) "" " "))
-                    ""))
-         (here (point)))
-    (delete-region at (+ at removed))
-    (goto-char at)
-    (insert added)
-    ;; Point stays in the text that it was in.
-    (goto-char (if (< here at)
-                   here
-                   (max (+ at (string-length added))
-                        (+ here (- (string-length added) removed)))))
-    (message (or next "No state"))))
+                   (and (pair? states) (car states)))))
+    (org-set-state! start next)
+    ;; What the hook did, as moving a task that repeats on to its next date
+    ;; and back to a state to do, is said by it.
+    (unless (equal? (cadr (org-parse-heading (%org-line (line-beginning-position start)))) state)
+      (message (or next "No state")))))
 
 ;;; Dates and links
-
-(define-command (org-time-stamp)
-  "Insert the date of today as Org writes dates, such as <2026-11-26 Thu>."
-  (insert (format-current-time "<%Y-%m-%d %a>")))
 
 (define-command (org-insert-link)
   "Insert a link: its target is asked for, and then its text. If the

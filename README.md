@@ -53,6 +53,8 @@ Writing:
 
 - Org and Markdown: headings that fold away what is under them and move
   with it, tables that line up, lists that continue, links that are followed
+- The agenda of Org: what is scheduled and due on each day, over files of
+  notes, and tasks that repeat
 - Spelling in several languages at once, with a wave under wrong words
 - The text fields of a web browser, edited here with the GhostText
   extension
@@ -81,7 +83,7 @@ The sections below describe each of these.
 
 The larger things that the editor cannot do yet:
 
-- More of Org: the agenda, export
+- More of Org: export, clocks, and searches in the agenda
 - On other hosts: programs, language servers and git. Passwords are not
   asked for, so a host must let you in with a key
 - `repeat`, and regular expressions in `C-s`
@@ -357,7 +359,8 @@ in every mode.
 ## Org
 
 Files that end in `.org` open in `org-mode`. This is the Org that edits a
-file of notes and captures entries to such files: there is no agenda.
+file of notes, captures entries to such files, and shows an agenda of
+their dates.
 Headings, lists, tables and links work as in Markdown, above, with
 what Org writes in its own way.
 
@@ -371,7 +374,9 @@ what Org writes in its own way.
 | `C-c C-t` | The next state of the heading: none, `TODO`, `DONE`, none |
 | `C-c C-c` | Line up the table at point, or tick or clear the box of a list item |
 | `C-c \|` | Insert a table |
-| `C-c .` | Insert the date of today, `<2026-11-26 Thu>` |
+| `C-c .` | Insert a date, which is asked for: RET alone for today, `<2026-11-26 Thu>` |
+| `C-c C-s`, `C-c C-d` | Schedule the heading, or give it a deadline, on a day that is asked for; with `C-u`, take it out |
+| `C-c a`, in any buffer | The agenda: `a` for the days of the week, `t` for all that is still to do |
 | `C-c C-l`, `C-c C-o` | Insert a link; follow the link at point |
 | `M-+` after `src`, `quote` or `example` | A block of that kind |
 | `C-c C-c` in a source block, `C-c C-v e` | Run the code of the block and put what it wrote under it |
@@ -471,6 +476,34 @@ the text, `%?` is where point goes, `%U` the date and time, `%u` the date
 (`%T` and `%t` the same as dates for an agenda), `%i` the text of the
 region and `%a` a link to where the capture started. `prepend #t` puts the
 entry first under its heading.
+
+The agenda (`C-c a a`) shows the days of this week, from Monday, with what
+is scheduled, due and dated on each, from the files that the
+`org-agenda-files` option names: files and directories, under
+`org-directory` if their names are not absolute. Today also has what was
+scheduled before and is not done (`Sched.2x:`), deadlines that are past
+(`1 d. ago:`) and those within `org-deadline-warning-days` (`In 3 d.:`).
+`C-c a t` lists all headings that are still to do. In the agenda, `n` and
+`p` go by lines, `RET` goes to the heading and `TAB` shows it in another
+window, `t` gives it its next state, `f` and `b` go a span on and back,
+`.` comes back to today, `g` reads the files again and `q` leaves. The
+options `org-agenda-span` (days) and `org-agenda-start-on-weekday` (1 for
+Monday, `#f` for today) say what is shown.
+
+```scheme
+(set-option! 'org-directory "~/brain/org")
+(set-option! 'org-agenda-files '("tasks"))
+(set-option! 'org-agenda-span 21)
+```
+
+A date is asked for as Org asks: RET for today, `+3` and `-1` for days,
+`+2w`, `+1m` and `+1y`, `fri` for the next Friday, `12-24`, `2026-12-24`, or
+`24` for a day of this month or the next, with a time as `10:00` or
+`9:30-11:00` if it has one. A date that repeats, `<2026-11-30 Mon +1w>`, is
+in the agenda on each of its days; when its heading is done, the date goes
+on to the next time and the heading goes back to its state to do. `++1w`
+goes on until the date is after today, and `.+1w` counts from today. A
+deadline with `-3d` after its date is shown three days before it.
 
 `C-c j` visits the file of today in the `org-journal-dir` option, makes it
 with a heading for the date if this is its first entry, and starts an entry

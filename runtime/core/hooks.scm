@@ -7,6 +7,9 @@
 ;;;   pre-command-hook   before every command
 ;;;   post-command-hook  after every command
 ;;;   kill-buffer-hook   after a buffer is killed, with its name
+;;;   org-todo-state-change-hook  after a heading of Org was given
+;;;                      another state, with the position of its line,
+;;;                      the old state and the new, each #f for none
 ;;;   rename-buffer-hook  after a buffer was given another name, with the
 ;;;                      old name and the new; what keeps something by the
 ;;;                      name of a buffer moves it here

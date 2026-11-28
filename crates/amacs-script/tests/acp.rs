@@ -940,8 +940,11 @@ fn a_conversation_that_was_is_taken_up_again() {
     // The conversations of the directory, with when they were last written.
     h.wait_until(|h| h.prompt().contains("Take up"));
     let screen = h.screen.text();
+    // In local time.
+    let local = h.eval(r#"(format-time (parse-time "2026-11-23T14:02:11.000Z") "%Y-%m-%d %H:%M")"#);
+    let local = local.trim_matches('"');
     assert!(
-        screen.contains("About the notes") && screen.contains("2026-11-23 14:02"),
+        screen.contains("About the notes") && screen.contains(local),
         "{screen}"
     );
     assert!(screen.contains("About the tests"), "{screen}");

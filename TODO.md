@@ -67,7 +67,7 @@ the ones that are still not there, the ones that need the core first.
 ## Coding agents (`runtime/lib/acp.scm`)
 
 - [ ] Only the first page of the conversations that were is listed
-      (`C-c c R`), and their times are shown in UTC.
+      (`C-c c R`).
 - [ ] An image is read with the `base64` program; a primitive that reads
       a file as base64 would not need it. Pasting an image from the
       clipboard into a prompt.
@@ -217,11 +217,16 @@ order that seems most useful:
       narrowed to, since 2026-11-28. Left: one capture at a time; templates
       that ask questions (`%^{...}`), start a clock or
       take text from a web browser; a journal entry for another day.
-- [ ] The agenda: headings with states and dates over several files.
-      `org-headings-in` reads a file without a buffer. Dates need parsing
-      and arithmetic, which Scheme does not have yet.
-- [ ] Tags (`C-c C-q`), priorities, and `SCHEDULED`, `DEADLINE` and
-      `CLOSED` set by commands. A state per file from `#+TODO:`.
+- [ ] The agenda is in since 2026-11-28 (`runtime/lib/org-agenda.scm`):
+      days with what is scheduled, due and dated, the list of what is to
+      do, repeaters, and `C-c C-s`, `C-c C-d`. Left: searches by tags and
+      text (`C-c a m`, `C-c a s`), a time grid, holidays (Albin's Emacs
+      has the Swedish ones), the diary, `org-agenda-skip-*` options,
+      `S-<left>` and `S-<right>` on a date, a calendar to pick a date in,
+      logging of repeats (`LAST_REPEAT`) and `CLOSED` when done. Files that
+      are encrypted or on another host are in the agenda only when they
+      are visited. The agenda reads all its files each time it is drawn.
+- [ ] Tags (`C-c C-q`), priorities. A state per file from `#+TODO:`.
 - [ ] Lists: renumbering, indenting an item with what is under it, and
       the `[1/3]` counts of boxes.
 - [ ] Tables: `RET` to the cell below, moving rows and columns, formulas.
