@@ -245,6 +245,15 @@ fn built_in_faces() -> Vec<(String, FaceSpec)> {
         };
         faces.push((highlight.name(), spec));
     }
+    // The bracket at point with its partner, and one without.
+    faces.push((
+        "show-paren-match",
+        face("fg-paren-match", "bg-paren-match").bold(),
+    ));
+    faces.push((
+        "show-paren-mismatch",
+        face("fg-prominent-err", "bg-prominent-err").bold(),
+    ));
     faces
         .into_iter()
         .map(|(name, spec)| (name.to_owned(), spec))

@@ -179,6 +179,17 @@ show what the keys of the mode do.")
 (define-minor-mode symbol-highlight-mode ""
   "Mark the other occurrences of the symbol at point.")
 
+(define-global-minor-mode show-paren-mode ""
+  "Mark the bracket at point and the one that it is paired with: the
+closing bracket before point with the one that opens it, or else the
+opening bracket at point with the one that closes it, in the face
+show-paren-match. A bracket that has no partner, or one of another shape as
+( with ], is marked in the face show-paren-mismatch. Brackets in strings
+and comments are text and are not marked. On from the start;
+(disable-mode! 'show-paren-mode) turns it off.")
+
+(enable-mode! 'show-paren-mode)
+
 (define-minor-mode hl-todo-mode ""
   "Make words such as TODO and FIXME stand out in comments.")
 

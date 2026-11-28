@@ -224,6 +224,8 @@ pub struct Editor {
 
     /// Directory that file prompts start in for buffers without a file.
     pub(crate) default_directory: PathBuf,
+    /// The brackets that were last found to mark, see `paren_marks`.
+    pub(crate) paren_memo: std::cell::RefCell<crate::decorate::ParenMemo>,
     /// Directory for auto-save files and other persistent state.
     pub(crate) state_directory: Option<PathBuf>,
     pub(crate) kill_ring: KillRing,
@@ -306,6 +308,7 @@ impl Editor {
             this_command: None,
             last_command: None,
             default_directory: std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/")),
+            paren_memo: std::cell::RefCell::new(None),
             state_directory: None,
             kill_ring: KillRing::default(),
             history: History::default(),

@@ -287,6 +287,31 @@ impl Reader<'_> {
     }
 }
 
+/// What a bracket of the code is paired with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Bracket {
+    /// The bracket of its own shape at this position.
+    Partner(usize),
+    /// A bracket of another shape at this position, as `(` with `]`.
+    Wrong(usize),
+    /// Nothing: an opening bracket that is not closed, or a closing one
+    /// that nothing opened.
+    Alone,
+}
+
+impl Bracket {
+    fn pair(text: &Text, open: char, at: usize, other: usize) -> Self {
+        let (a, b) = (text.char_at(at), text.char_at(other));
+        let fits = (a == Some(open) && b == Some(closer_of(open)))
+            || (b == Some(open) && a == Some(closer_of(open)));
+        if fits {
+            Self::Partner(other)
+        } else {
+            Self::Wrong(other)
+        }
+    }
+}
+
 /// The expressions around a position.
 #[derive(Debug)]
 pub struct Tree {
@@ -309,8 +334,15 @@ impl Tree {
     /// Reads the expressions around `pos`: in Lisp the top-level form that
     /// holds it and the one after, elsewhere a bounded stretch of lines.
     pub fn around(text: &Text, syntax: &SexpSyntax, pos: usize) -> Self {
+        Self::within(text, syntax, pos, MAX_LINES_BACK)
+    }
+
+    /// As [`Tree::around`], reading no more than `reach` lines before and
+    /// after the line of `pos` where the language is not Lisp: for what
+    /// is asked at every redisplay.
+    pub fn within(text: &Text, syntax: &SexpSyntax, pos: usize, reach: usize) -> Self {
         let line = text.line_of(pos);
-        let last = (line + MAX_LINES_BACK).min(text.len_lines() - 1);
+        let last = (line + reach).min(text.len_lines() - 1);
         let (base, limit) = if syntax.lisp {
             // Up to where the second top-level form after `pos` starts.
             let limit = (line + 1..=last)
@@ -320,7 +352,7 @@ impl Tree {
                 .unwrap_or_else(|| text.line_end(last));
             (top_level_start(text, pos), limit)
         } else {
-            let first = line.saturating_sub(MAX_LINES_BACK);
+            let first = line.saturating_sub(reach);
             (text.line_start(first), text.line_end(last))
         };
         let mut reader = Reader {
@@ -341,6 +373,41 @@ impl Tree {
                 end: reader.pos(),
                 children,
             },
+        }
+    }
+
+    /// What the bracket at `pos` is paired with, if the char there is a
+    /// bracket of the code: one in a string or a comment is text, and has
+    /// no partner. `whole` says that the tree was read from the start of
+    /// the text to its end; where it was not, a bracket without a partner
+    /// in the tree may have one outside it, and nothing is said of it.
+    pub fn bracket_at(&self, text: &Text, pos: usize) -> Option<Bracket> {
+        let reaches_start = self.root.start == 0;
+        let reaches_end = self.root.end >= text.len();
+        let mut node = &self.root;
+        loop {
+            let child = node
+                .children
+                .iter()
+                .find(|child| child.start <= pos && pos < child.end)?;
+            match child.kind {
+                Kind::Stray => {
+                    return reaches_start.then_some(Bracket::Alone);
+                }
+                Kind::List { open, closed } => {
+                    if pos == child.start {
+                        return match child.close_pos() {
+                            Some(close) => Some(Bracket::pair(text, open, pos, close)),
+                            None => reaches_end.then_some(Bracket::Alone),
+                        };
+                    }
+                    if closed && pos == child.end - 1 {
+                        return Some(Bracket::pair(text, open, pos, child.start));
+                    }
+                    node = child;
+                }
+                Kind::Atom | Kind::Str { .. } | Kind::Comment => return None,
+            }
         }
     }
 

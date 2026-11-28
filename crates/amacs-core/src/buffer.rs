@@ -367,6 +367,18 @@ impl Buffer {
             .collect()
     }
 
+    /// Where the bracket at a position has its partner, by the syntax
+    /// tree: see [`Syntax::bracket_partner`]. `None` also for a buffer
+    /// without a grammar.
+    pub fn syntax_bracket_partner(&self, pos: usize) -> Option<usize> {
+        let syntax = self.syntax.as_ref()?;
+        if pos >= self.text.len() {
+            return None;
+        }
+        let byte = syntax.bracket_partner(self.text.char_to_byte(pos))?;
+        Some(self.text.byte_to_char(byte))
+    }
+
     pub fn indent_params(&self) -> IndentParams {
         IndentParams {
             offset: self.indent_offset,

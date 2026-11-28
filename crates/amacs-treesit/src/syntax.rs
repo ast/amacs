@@ -728,6 +728,56 @@ impl Syntax {
         found
     }
 
+    /// Where the bracket at a byte has its partner, by the tree: the byte
+    /// of the bracket of the same shape that closes or opens what it opens
+    /// or closes. `None` if the byte is no bracket of the code (one in a
+    /// string or a comment is text), if the tree has no partner for it, as
+    /// in code with errors, or if the tree is not up to date.
+    pub fn bracket_partner(&self, byte: usize) -> Option<usize> {
+        let tree = self.tree()?;
+        let node = tree.root_node().descendant_for_byte_range(byte, byte + 1)?;
+        if node.is_named() || node.start_byte() != byte || node.end_byte() != byte + 1 {
+            return None;
+        }
+        let (open, close, forward) = match node.kind() {
+            "(" => ("(", ")", true),
+            "[" => ("[", "]", true),
+            "{" => ("{", "}", true),
+            ")" => ("(", ")", false),
+            "]" => ("[", "]", false),
+            "}" => ("{", "}", false),
+            _ => return None,
+        };
+        // Among the brackets of this shape beside it, the one that
+        // balances it: a node may hold more pairs than one.
+        let mut depth = 0usize;
+        let mut sibling = node;
+        loop {
+            sibling = if forward {
+                sibling.next_sibling()?
+            } else {
+                sibling.prev_sibling()?
+            };
+            if sibling.is_named() || sibling.is_missing() {
+                continue;
+            }
+            let kind = sibling.kind();
+            let (same, other) = if forward {
+                (open, close)
+            } else {
+                (close, open)
+            };
+            if kind == same {
+                depth += 1;
+            } else if kind == other {
+                if depth == 0 {
+                    return Some(sibling.start_byte());
+                }
+                depth -= 1;
+            }
+        }
+    }
+
     /// The tree in the notation of tree-sitter's tests, for debugging.
     pub fn sexp(&self) -> Option<String> {
         self.tree().map(|tree| tree.root_node().to_sexp())

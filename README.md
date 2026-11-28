@@ -47,7 +47,8 @@ Code:
 - Projects: find a file or search the text in one
 - Git (`C-x g`): status, staging by file or by hunk, commits, branches,
   stashes, rebase, logs, blame, and marks beside changed lines
-- Paired brackets, and paredit for Lisp
+- Paired brackets, the partner of the bracket at point marked, and paredit
+  for Lisp
 
 Writing:
 
@@ -1131,6 +1132,14 @@ Four minor modes lay marks over the text. Turn them on in a mode hook with
 | `symbol-highlight-mode` | The other occurrences of the symbol at point |
 | `hl-todo-mode` | TODO, FIXME, NOTE and their kin, in comments |
 | `whitespace-mode` | Trailing whitespace and text past `whitespace-line-column` |
+
+`show-paren-mode` is on from the start: the bracket at point and the one
+that it is paired with are marked, for the closing bracket before point or
+else the opening bracket at point. A bracket with no partner, or with one
+of another shape, as `(` with `]`, is marked as an error. Brackets in
+strings and comments are text. `(disable-mode! 'show-paren-mode)` in the
+init file turns it off; the faces are `show-paren-match` and
+`show-paren-mismatch`.
 
 A fifth changes how long lines are shown: in `visual-line-mode` a line too
 long for the window is broken between words, where it is otherwise broken

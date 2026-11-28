@@ -20,6 +20,19 @@ pub const HL_LINE_MODE: &str = "hl-line-mode";
 pub const SYMBOL_HIGHLIGHT_MODE: &str = "symbol-highlight-mode";
 pub const HL_TODO_MODE: &str = "hl-todo-mode";
 pub const WHITESPACE_MODE: &str = "whitespace-mode";
+pub const SHOW_PAREN_MODE: &str = "show-paren-mode";
+
+/// The faces of a bracket and its partner, and of a bracket that has none
+/// or one of another shape.
+const PAREN_MATCH: &str = "show-paren-match";
+const PAREN_MISMATCH: &str = "show-paren-mismatch";
+/// How many lines before and after point are read for the partner of a
+/// bracket where the syntax tree does not say.
+const PAREN_REACH: usize = 400;
+
+/// The brackets to mark for a place in a text, as last worked out: the
+/// buffer, its tick and point, and the positions with whether they match.
+pub(crate) type ParenMemo = Option<((crate::buffer::BufferId, u64, usize), Vec<(usize, bool)>)>;
 
 /// Words that stand out in comments.
 const TODO_WORDS: &[&str] = &[
@@ -118,6 +131,50 @@ impl Editor {
             .take_while(|c| is_symbol_char(*c, lisp))
             .count();
         point - before..point + after
+    }
+
+    /// The brackets to mark when point is at `point`: the closing bracket
+    /// before point with the one that opens it, or else the opening
+    /// bracket at point with the one that closes it, each with whether the
+    /// two match. A bracket without a partner is marked alone, as not
+    /// matching. Nothing for a bracket in a string or a comment, nor where
+    /// the partner may be further away than is read.
+    fn paren_marks(&self, id: crate::buffer::BufferId, point: usize) -> Vec<(usize, bool)> {
+        let buffer = &self.buffers[id];
+        let text = buffer.text();
+        let is_closer = |c| matches!(c, ')' | ']' | '}');
+        let is_opener = |c| matches!(c, '(' | '[' | '{');
+        let at = if point > 0 && text.char_at(point - 1).is_some_and(is_closer) {
+            point - 1
+        } else if text.char_at(point).is_some_and(is_opener) {
+            point
+        } else {
+            return Vec::new();
+        };
+        let key = (id, buffer.tick(), point);
+        if let Some((known, marks)) = &*self.paren_memo.borrow()
+            && *known == key
+        {
+            return marks.clone();
+        }
+        // The syntax tree knows the partner at once, if it has one. Where
+        // there is no tree, or it has none, as in code with errors, the
+        // text around is read, not far: a partner further away is not
+        // found, and then nothing is marked.
+        let marks = if let Some(other) = buffer.syntax_bracket_partner(at) {
+            vec![(at, true), (other, true)]
+        } else {
+            let syntax = crate::sexp::SexpSyntax::of(buffer);
+            let tree = crate::sexp::Tree::within(text, &syntax, at, PAREN_REACH);
+            match tree.bracket_at(text, at) {
+                Some(crate::sexp::Bracket::Partner(other)) => vec![(at, true), (other, true)],
+                Some(crate::sexp::Bracket::Wrong(other)) => vec![(at, false), (other, false)],
+                Some(crate::sexp::Bracket::Alone) => vec![(at, false)],
+                None => Vec::new(),
+            }
+        };
+        *self.paren_memo.borrow_mut() = Some((key, marks.clone()));
+        marks
     }
 
     /// Works out what is laid over the chars `shown` of a window.
@@ -226,6 +283,18 @@ impl Editor {
                 .filter(|(range, _)| range.start < shown.end && range.end > shown.start)
                 .filter_map(|(range, name)| Some((range.clone(), self.faces.face_id(name)?))),
         );
+
+        // The bracket at point and its partner, over all else.
+        if selected && self.mode_on(buffer, SHOW_PAREN_MODE) {
+            for (pos, matches) in self.paren_marks(window.buffer, point) {
+                let name = if matches { PAREN_MATCH } else { PAREN_MISMATCH };
+                if shown.contains(&pos)
+                    && let Some(face) = self.faces.face_id(name)
+                {
+                    ranges.push((pos..pos + 1, face));
+                }
+            }
+        }
 
         let region = match buffer.mark() {
             Some(mark) if buffer.mark_active && selected => mark.min(point)..mark.max(point),
