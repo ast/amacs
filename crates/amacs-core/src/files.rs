@@ -1406,18 +1406,15 @@ impl Editor {
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_else(|| shown.clone());
             // Clear the old name first so that it does not count as taken.
-            self.buffers[id].name.clear();
-            let unique = (1..)
-                .map(|n| {
-                    if n == 1 {
-                        name.clone()
-                    } else {
-                        format!("{name}<{n}>")
-                    }
-                })
-                .find(|candidate| self.find_buffer(candidate).is_none())
-                .expect("an unused name exists");
-            self.buffers[id].name = unique;
+            let old = std::mem::take(&mut self.buffers[id].name);
+            let unique = self.free_buffer_name(&name);
+            self.buffers[id].name = unique.clone();
+            if unique != old {
+                self.run_hook(
+                    "rename-buffer-hook",
+                    vec![Value::str(old), Value::str(unique)],
+                );
+            }
         }
         self.remove_auto_save(&path);
         let point = self.point();

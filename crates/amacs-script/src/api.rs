@@ -421,6 +421,13 @@ pub const API: &[ApiFn] = api! {
             let names = ed.buffer_ids().filter_map(|id| ed.buffer_by_id(id));
             Ok(Value::List(names.map(|buffer| buffer.name.as_str().into()).collect()))
         };
+    "%set-buffer-name!" (1, Some(2)) "Give a buffer (default the current one) another name, without running rename-buffer-hook. It is an error if another buffer has the name. Returns the old name. See set-buffer-name!." =>
+        |ed, args| {
+            let id = buffer_arg(ed, args, 1)?;
+            Ok(ed.rename_buffer(id, string(args, 0)?)?.into())
+        };
+    "generate-new-buffer-name" (1, Some(1)) "A name that no buffer has: the one given if it is free, or else it with <2>, <3> and so on after it." =>
+        |ed, args| Ok(ed.free_buffer_name(string(args, 0)?).into());
     "switch-to-buffer" (1, Some(1)) "Show the named buffer in the selected window, creating it if needed." =>
         |ed, args| {
             let name = name(args, 0)?;

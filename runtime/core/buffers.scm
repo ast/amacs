@@ -8,6 +8,22 @@
           (%set-buffer name)
           (unwind-protect (thunk) (%set-buffer previous))))))
 
+(define (set-buffer-name! name . buffer)
+  "Gives a buffer, the current one or the named one of the optional
+argument, another name, and runs rename-buffer-hook with the old name and
+the new before it returns. It is an error if another buffer has the name."
+  (let ((old (apply %set-buffer-name! name buffer)))
+    (unless (equal? old name)
+      (run-hooks 'rename-buffer-hook old name))))
+
+(define (move-buffer-key! table old new)
+  "Moves what a hash table keeps under the old name of a buffer to its new
+name, for a function on rename-buffer-hook that keeps state by the names of
+buffers. Nothing is done if the table has nothing under the old name."
+  (when (hash-table-contains? table old)
+    (hash-table-set! table new (hash-table-ref table old))
+    (hash-table-delete! table old)))
+
 (define-syntax with-current-buffer
   (syntax-rules ()
     [(_ buffer body ...)

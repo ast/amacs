@@ -59,7 +59,7 @@ text that the field had at the start.")
   (%make-ghost-field connection buffer title original sent tick pending window)
   %ghost-field?
   (connection %ghost-field-connection)
-  (buffer %ghost-field-buffer)
+  (buffer %ghost-field-buffer %ghost-set-buffer!)
   (title %ghost-field-title)
   (original %ghost-field-original)
   (sent %ghost-field-sent %ghost-set-sent!)
@@ -314,6 +314,14 @@ text that it had when the editing began."
 
 (add-hook! 'post-command-hook %ghost-after-command)
 (add-hook! 'kill-buffer-hook %ghost-killed)
+(add-hook! 'rename-buffer-hook
+  (lambda (old new)
+    (let ((field (hash-table-ref %ghost-by-buffer old)))
+      (when field
+        (%ghost-set-buffer! field new)
+        (move-buffer-key! %ghost-by-buffer old new)
+        (set! %ghost-awaiting
+              (map (lambda (name) (if (equal? name old) new name)) %ghost-awaiting))))))
 (add-hook! 'after-make-frame-hook %ghost-take-frame)
 
 ;;; The server

@@ -790,6 +790,19 @@ and C-c C-k gives it up.")
 ;; without the text.
 (define %matrix-composing (make-hash-table))
 
+;; A buffer of messages, or of one that is being written, keeps what it
+;; shows when it is renamed, and so does a buffer that one goes back to.
+(add-hook! 'rename-buffer-hook
+  (lambda (old new)
+    (move-buffer-key! %matrix-views old new)
+    (move-buffer-key! %matrix-item-starts old new)
+    (move-buffer-key! %matrix-composing old new)
+    (for-each (lambda (name)
+                (let ((pending (hash-table-ref %matrix-composing name #f)))
+                  (when (and pending (equal? (car pending) old))
+                    (hash-table-set! %matrix-composing name (cons new (cdr pending))))))
+              (hash-table-keys %matrix-composing))))
+
 (define (%matrix-compose! method params initial)
   ;; Opens a buffer to write the text of a request in.
   (let* ((back (buffer-name))

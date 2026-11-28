@@ -83,7 +83,7 @@ The larger things that the editor cannot do yet:
 - More of Org: the agenda, export
 - On other hosts: programs, language servers and git. Passwords are not
   asked for, so a host must let you in with a key
-- Narrowing, `repeat`, renaming a buffer, and regular expressions in `C-s`
+- Narrowing, `repeat`, and regular expressions in `C-s`
 - Drag and drop with other programs
 - The mouse in a terminal
 - Interactive rebase in git
@@ -166,7 +166,6 @@ systemd the units of the package and enable the socket:
 systemd.packages = [ pkgs.amacs ];
 systemd.user.sockets.amacs.wantedBy = [ "sockets.target" ];
 ```
-
 ## A first session
 
 Try the editor with the example configuration, without installing

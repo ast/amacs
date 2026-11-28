@@ -117,6 +117,36 @@ order of their names, and the first after the last."
 the order of their names, and the last before the first."
   (switch-to-buffer (%simple-other-buffer (- (prefix-arg)))))
 
+(define-command (rename-buffer)
+  "Give the current buffer another name, which is asked for. With a prefix
+argument, a name that another buffer has is made free with <2>, <3> and so
+on after it, as rename-uniquely does; without one it is an error."
+  (let* ((unique? (prefix-arg-given?))
+         (name (read-string "Rename buffer (to new name): " (buffer-name))))
+    (set-buffer-name!
+     (if (and unique? (not (equal? name (buffer-name))))
+         (generate-new-buffer-name name)
+         name))))
+
+(define (%simple-base-buffer-name name)
+  ;; A buffer's name without the <n> that tells it from others, if any.
+  (let ((end (- (string-length name) 1)))
+    (if (and (> end 1) (char=? (string-ref name end) #\>))
+        (let loop ((i (- end 1)))
+          (cond [(< i 1) name]
+                [(char-numeric? (string-ref name i)) (loop (- i 1))]
+                [(and (char=? (string-ref name i) #\<) (< i (- end 1))) (substring name 0 i)]
+                [else name]))
+        name)))
+
+(define-command (rename-uniquely)
+  "Give the current buffer a name that is its own with <2>, <3> and so on
+after it, so that something that makes a buffer of its name, such as a
+terminal or git-status, makes a new one and leaves this as it is."
+  (let ((base (%simple-base-buffer-name (buffer-name))))
+    (set-buffer-name! (generate-new-buffer-name base))
+    (message "Renamed to " (buffer-name))))
+
 (define-command (view-echo-area-messages)
   "Show the buffer of messages: what the echo area has shown, with the
 reports of errors in full."

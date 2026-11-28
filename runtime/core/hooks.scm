@@ -7,6 +7,9 @@
 ;;;   pre-command-hook   before every command
 ;;;   post-command-hook  after every command
 ;;;   kill-buffer-hook   after a buffer is killed, with its name
+;;;   rename-buffer-hook  after a buffer was given another name, with the
+;;;                      old name and the new; what keeps something by the
+;;;                      name of a buffer moves it here
 ;;;   window-size-change-hook  after the text area of a window changed
 ;;;                      size, or the window came to show another buffer
 ;;;   term-directory-hook  after the program in a terminal changed

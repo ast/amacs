@@ -616,3 +616,14 @@ fn the_directory_of_the_current_file_is_a_key_away() {
     h.keys("C-x C-j");
     assert_eq!(h.screen.row(0), format!("{top}/empty:"));
 }
+
+#[test]
+fn a_listing_that_is_renamed_keeps_its_state() {
+    let (dir, mut h) = setup();
+    open(&mut h, dir.path());
+    let before = names(&mut h);
+    h.eval(r#"(set-buffer-name! "kept listing")"#);
+    assert_eq!(names(&mut h), before);
+    h.eval("(dired-refresh)");
+    assert_eq!(names(&mut h), before);
+}

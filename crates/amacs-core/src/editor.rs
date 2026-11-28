@@ -1378,15 +1378,44 @@ impl Editor {
         self.buffer_ids().find(|id| self.buffers[*id].name == name)
     }
 
+    /// A name that no buffer has: `base` itself if it is free, or else
+    /// `base<2>`, `base<3>` and so on.
+    pub fn free_buffer_name(&self, base: &str) -> String {
+        if self.find_buffer(base).is_none() {
+            return base.to_owned();
+        }
+        (2..)
+            .map(|n| format!("{base}<{n}>"))
+            .find(|name| self.find_buffer(name).is_none())
+            .expect("an unused name exists")
+    }
+
+    /// Gives a buffer another name. It is an error if the name is empty or
+    /// another buffer has it, or if the buffer is one that is not listed,
+    /// such as the minibuffer. Returns the old name. Nothing is told of the
+    /// change: whoever renames runs `rename-buffer-hook`.
+    pub fn rename_buffer(&mut self, id: BufferId, name: &str) -> CmdResult<String> {
+        if !self.buffer_order.contains(&id) {
+            return Err(CmdError::msg("This buffer cannot be renamed"));
+        }
+        if name.is_empty() {
+            return Err(CmdError::msg("A buffer needs a name"));
+        }
+        if self.buffers[id].name == name {
+            return Ok(name.to_owned());
+        }
+        if self.find_buffer(name).is_some() {
+            return Err(CmdError::msg(format!("A buffer is called {name} already")));
+        }
+        Ok(std::mem::replace(
+            &mut self.buffers[id].name,
+            name.to_owned(),
+        ))
+    }
+
     /// Adds a buffer, renaming it `name<2>` and so on if the name is taken.
     pub fn add_buffer(&mut self, mut buffer: Buffer) -> BufferId {
-        if self.find_buffer(&buffer.name).is_some() {
-            let base = buffer.name.clone();
-            buffer.name = (2..)
-                .map(|n| format!("{base}<{n}>"))
-                .find(|name| self.find_buffer(name).is_none())
-                .expect("an unused name exists");
-        }
+        buffer.name = self.free_buffer_name(&buffer.name);
         let id = self.buffers.insert(buffer);
         self.buffer_order.push(id);
         self.apply_options();

@@ -419,6 +419,8 @@ also go to a name that ends in .zst, .gz, .xz or .bz2. The files stay."
   (hash-table-delete! %archive-buffers name))
 
 (add-hook! 'kill-buffer-hook %archive-forget)
+(add-hook! 'rename-buffer-hook
+  (lambda (old new) (move-buffer-key! %archive-buffers old new)))
 
 (define (archive-state)
   "What is known about the archive that the current buffer lists. It is an

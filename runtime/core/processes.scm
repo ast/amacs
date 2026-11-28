@@ -51,7 +51,7 @@ typing goes on meanwhile. An error if the program cannot be started."
     (error "make-process: the command must be a list starting with the program:" command))
   (let* ((buffer (%property properties 'buffer #f))
          (filter (or (%property properties 'filter #f)
-                     (and buffer (%process-buffer-filter buffer))))
+                     (and buffer %process-buffer-filter)))
          (process (%make-process name (car command) (cdr command)
                                  (%property properties 'directory #f)
                                  (%property properties 'environment '())
@@ -66,9 +66,10 @@ typing goes on meanwhile. An error if the program cannot be started."
       (hash-table-set! %process-buffers process buffer))
     process))
 
-(define (%process-buffer-filter buffer)
-  (lambda (process text)
-    (when (member buffer (buffer-list))
+(define (%process-buffer-filter process text)
+  ;; The buffer is looked up each time, as it may have been renamed.
+  (let ((buffer (process-buffer process)))
+    (when (and buffer (member buffer (buffer-list)))
       (with-current-buffer buffer
         (save-excursion
           (goto-char (point-max))
@@ -105,6 +106,15 @@ when it has ended."
          (hash-table-delete! %process-buffers process)
          (delete-process process)))
      (process-list))))
+
+;; Nor does it lose it when it is given another name.
+(add-hook! 'rename-buffer-hook
+  (lambda (old new)
+    (for-each
+     (lambda (process)
+       (when (equal? (process-buffer process) old)
+         (hash-table-set! %process-buffers process new)))
+     (hash-table-keys %process-buffers))))
 
 ;;; The list of processes
 

@@ -73,6 +73,9 @@ git's own words, if git fails."
 ;; The view of each git buffer, by buffer name.
 (define %git-views (make-hash-table))
 
+(add-hook! 'rename-buffer-hook
+  (lambda (old new) (move-buffer-key! %git-views old new)))
+
 (define (git-view)
   "What git knows about the current buffer. It is an error if the buffer is
 not one of git's."

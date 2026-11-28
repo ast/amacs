@@ -70,6 +70,9 @@ were dragged with the pointer.")
 ;; The state of each buffer of the file manager, by buffer name.
 (define %dired-buffers (make-hash-table))
 
+(add-hook! 'rename-buffer-hook
+  (lambda (old new) (move-buffer-key! %dired-buffers old new)))
+
 ;; Directories visited, the latest first.
 (define %dired-history '())
 

@@ -118,3 +118,12 @@ not. The text is not changed. Pictures follow the text as it is edited.")
   (hash-table-delete! %inline-images name))
 
 (add-hook! 'kill-buffer-hook %inline-images-forget)
+;; A timer that is due for the old name is given up; the next command in
+;; the buffer sets one for the new name.
+(add-hook! 'rename-buffer-hook
+  (lambda (old new)
+    (move-buffer-key! %inline-images old new)
+    (let ((timer (hash-table-ref %inline-images-timers old)))
+      (when timer
+        (cancel-timer! timer)
+        (hash-table-delete! %inline-images-timers old)))))

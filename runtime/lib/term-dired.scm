@@ -14,6 +14,14 @@
 ;; Window -> the name of the terminal buffer it follows.
 (define %term-dired-links (make-hash-table))
 
+;; A terminal that is renamed is still followed.
+(add-hook! 'rename-buffer-hook
+  (lambda (old new)
+    (for-each (lambda (window)
+                (when (equal? (hash-table-ref %term-dired-links window) old)
+                  (hash-table-set! %term-dired-links window new)))
+              (hash-table-keys %term-dired-links))))
+
 (define (%term-dired-linked? window)
   ;; Whether a window still follows a terminal: it is there, in whichever
   ;; frame, it shows a listing, and the terminal's buffer is there.

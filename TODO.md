@@ -30,7 +30,7 @@ What I would take first, across the sections below:
       done or `C-g`, as any command that waits for a program does. It
       could call `(release-input!)`, at the price of the "replace it?"
       question no longer getting what was typed ahead.
-- [ ] No command renames a buffer or parts it from its file.
+- [ ] No command parts a buffer from its file (`set-visited-file-name`).
 
 ## Editing commands (`runtime/lib/simple.scm`)
 

@@ -353,3 +353,38 @@ fn a_macro_is_kept_under_a_name() {
     h.keys("C-x )");
     assert!(h.echo().contains("Not defining"), "{}", h.echo());
 }
+
+#[test]
+fn a_buffer_is_renamed_and_the_hook_is_told() {
+    let mut h = with_text("text");
+    h.eval(
+        r#"(define renamed '())
+           (add-hook! 'rename-buffer-hook (lambda (old new) (set! renamed (list old new))))
+           (switch-to-buffer "other") (switch-to-buffer "*scratch*")"#,
+    );
+    h.keys("M-x").type_text("rename-buffer").keys("RET");
+    assert!(h.prompt().contains("Rename buffer"), "{}", h.prompt());
+    h.keys("C-a C-k").type_text("notes").keys("RET");
+    assert_eq!(h.eval("(buffer-name)"), "\"notes\"");
+    assert_eq!(h.eval("renamed"), r#"("*scratch*" "notes")"#);
+    assert_eq!(text(&mut h), "text");
+    // A name that another buffer has is refused, and with a prefix
+    // argument made free.
+    h.keys("M-x").type_text("rename-buffer").keys("RET C-a C-k");
+    h.type_text("other").keys("RET");
+    assert!(h.echo().contains("called other already"), "{}", h.echo());
+    assert_eq!(h.eval("(buffer-name)"), "\"notes\"");
+    h.keys("C-u M-x")
+        .type_text("rename-buffer")
+        .keys("RET C-a C-k");
+    h.type_text("other").keys("RET");
+    assert_eq!(h.eval("(buffer-name)"), "\"other<2>\"");
+    // rename-uniquely takes the name without its number, as Emacs does.
+    h.keys("M-x").type_text("rename-uniquely").keys("RET");
+    assert_eq!(h.eval("(buffer-name)"), "\"other<3>\"");
+    h.eval(r#"(set-buffer-name! "log")"#);
+    h.keys("M-x").type_text("rename-uniquely").keys("RET");
+    assert_eq!(h.eval("(buffer-name)"), "\"log<2>\"");
+    assert_eq!(h.eval("renamed"), r#"("log" "log<2>")"#);
+    assert_eq!(h.eval(r#"(generate-new-buffer-name "fresh")"#), "\"fresh\"");
+}

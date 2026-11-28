@@ -132,3 +132,19 @@ fn the_process_list_shows_them() {
     h.keys("q");
     assert_ne!(h.eval("(buffer-name)"), "\"*Process List*\"");
 }
+
+#[test]
+fn a_process_writes_into_its_buffer_after_the_buffer_is_renamed() {
+    let mut h = setup();
+    h.eval(
+        r#"(switch-to-buffer "*out*")
+           (define p (make-process "cat" '("cat") 'buffer "*out*"))"#,
+    );
+    h.eval(r#"(set-buffer-name! "*renamed*")"#);
+    assert_eq!(h.eval("(process-buffer p)"), "\"*renamed*\"");
+    h.eval(r#"(process-send-string p "after\n")"#);
+    h.wait_until(|h| h.text() == "after\n");
+    assert_eq!(h.eval(r#"(buffer-name)"#), "\"*renamed*\"");
+    h.eval(r#"(kill-buffer "*renamed*")"#);
+    h.wait_until(|h| h.eval("(memv p (process-list))") == "#f");
+}

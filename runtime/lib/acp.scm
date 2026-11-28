@@ -105,9 +105,8 @@ evaluated anew for each session that is made.")
 (define (%acp-session-showing name)
   ;; The session that a buffer is the conversation or the compose buffer of.
   (find (lambda (session)
-          (let ((number (vector-ref session 1)))
-            (or (equal? name (%acp-name "*claude*" number))
-                (equal? name (%acp-name "*claude prompt*" number)))))
+          (%acp-in session
+            (lambda () (or (equal? name %acp-buffer) (equal? name %acp-prompt-buffer)))))
         %acp-sessions))
 
 (define (%acp-new-session!)
@@ -150,6 +149,16 @@ evaluated anew for each session that is made.")
 (define-acp-variable %acp-buffer (%acp-name "*claude*" (vector-ref %acp-here 1)))
 (define-acp-variable %acp-prompt-buffer
   (%acp-name "*claude prompt*" (vector-ref %acp-here 1)))
+
+;; The buffers of a session keep it when they are renamed.
+(add-hook! 'rename-buffer-hook
+  (lambda (old new)
+    (for-each (lambda (session)
+                (%acp-in session
+                  (lambda ()
+                    (when (equal? %acp-buffer old) (set! %acp-buffer new))
+                    (when (equal? %acp-prompt-buffer old) (set! %acp-prompt-buffer new)))))
+              %acp-sessions)))
 (define-acp-variable %acp-process #f)
 (define-acp-variable %acp-session #f)
 (define-acp-variable %acp-next-id 0)
@@ -1987,7 +1996,7 @@ conversation, beside which is where it works, what it is doing and the
 title of the conversation."
   (let* ((sessions (filter (lambda (session) (%acp-in session (lambda () %acp-root)))
                            %acp-sessions))
-         (name (lambda (session) (%acp-name "*claude*" (vector-ref session 1)))))
+         (name (lambda (session) (%acp-in session (lambda () %acp-buffer)))))
     (when (null? sessions) (error "No session with Claude; C-c c c starts one"))
     (let* ((picked (completing-read
                     "Session: "
