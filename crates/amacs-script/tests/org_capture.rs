@@ -105,13 +105,18 @@ fn an_entry_is_captured_to_a_file_that_is_not_open() {
     h.keys("C-c x");
     assert_eq!(h.prompt(), "Capture:");
     h.type_text("t");
-    assert_eq!(h.eval("(buffer-name)"), "\"*capture*\"");
-    assert!(
-        h.mode_line().contains("[Todo for inbox.org]"),
-        "{}",
-        h.mode_line()
+    // The entry is written in its place in the file, which is narrowed to
+    // it.
+    assert_eq!(h.eval("(buffer-name)"), "\"inbox.org\"");
+    assert!(h.mode_line().contains("[Todo]"), "{}", h.mode_line());
+    assert!(h.mode_line().contains("Narrow"), "{}", h.mode_line());
+    assert_eq!(h.screen.row(0), "** TODO");
+    assert_eq!(h.screen.row(1), "");
+    assert_eq!(h.screen.cursor(), Some((0, 8)));
+    assert_eq!(
+        h.eval("(buffer-string)"),
+        "\"* Inbox\\n** TODO \\n** TODO old\\n\""
     );
-    assert_eq!(h.screen.cursor(), Some((0, 7)));
     h.type_text("Call back");
     h.keys("C-c C-c");
     assert!(h.echo().starts_with("Captured to "), "{}", h.echo());
@@ -121,7 +126,6 @@ fn an_entry_is_captured_to_a_file_that_is_not_open() {
     );
     // Back where the capture started, with no buffer left over.
     assert_eq!(h.eval("(buffer-name)"), "\"*scratch*\"");
-    assert_eq!(h.eval("(member \"*capture*\" (buffer-list))"), "#f");
     assert_eq!(h.eval("(member \"inbox.org\" (buffer-list))"), "#f");
 
     // A file that is not there is made, with the headings of the day.
@@ -167,6 +171,14 @@ fn a_capture_from_a_file_links_to_it_and_takes_the_region() {
     std::fs::write(&notes, "* One\n** Two :tag:\nthe words to keep\n").unwrap();
     h.eval(&format!("(find-file {:?})", notes.display().to_string()));
     h.eval("(begin (goto-char 20) (set-mark! 23) (activate-mark!) (goto-char 28))");
+    // The file of the entry is open: its buffer gets the entry, is saved
+    // and stays.
+    let inbox = dir.path().join("inbox.org");
+    std::fs::write(&inbox, "old\n").unwrap();
+    h.eval(&format!(
+        "(begin (find-file {:?}) (switch-to-buffer \"notes.org\"))",
+        inbox.display().to_string()
+    ));
     h.keys("C-c x").type_text("t");
     let name = h.eval(&format!(
         "(abbreviate-file-name {:?})",
@@ -174,17 +186,12 @@ fn a_capture_from_a_file_links_to_it_and_takes_the_region() {
     ));
     let name = name.trim_matches('"');
     assert_eq!(
-        h.text(),
-        format!("* TODO \n  words\n  [[file:{name}::*Two][Two]]")
+        h.eval("(buffer-substring (point-min) (point-max))"),
+        format!(
+            "{:?}",
+            format!("* TODO \n  words\n  [[file:{name}::*Two][Two]]\n")
+        )
     );
-    // The file of the entry is open here: its buffer gets the entry and is
-    // saved.
-    let inbox = dir.path().join("inbox.org");
-    std::fs::write(&inbox, "old\n").unwrap();
-    h.eval(&format!(
-        "(begin (find-file {:?}) (switch-to-buffer \"*capture*\"))",
-        inbox.display().to_string()
-    ));
     h.type_text("Read");
     h.keys("C-c C-c");
     let wanted = format!("old\n* TODO Read\n  words\n  [[file:{name}::*Two][Two]]\n");
@@ -205,12 +212,37 @@ fn a_capture_can_be_abandoned() {
     h.keys("C-c C-k");
     assert_eq!(h.echo(), "The entry was abandoned");
     assert_eq!(h.eval("(buffer-name)"), "\"*scratch*\"");
+    assert_eq!(h.eval("(member \"notes.org\" (buffer-list))"), "#f");
     assert!(!dir.path().join("notes.org").exists());
+
+    // In a buffer that was open, the entry and the headings that were made
+    // for it are taken out, and the rest is as it was.
+    let notes = dir.path().join("notes.org");
+    std::fs::write(&notes, "* Other\ntext\n").unwrap();
+    h.eval(&format!("(find-file {:?})", notes.display().to_string()));
+    h.keys("C-c x").type_text("t").type_text("Not this either");
+    assert_eq!(h.eval("(buffer-narrowed?)"), "#t");
+    h.keys("C-c C-k");
+    assert_eq!(h.eval("(buffer-string)"), "\"* Other\\ntext\\n\"");
+    assert_eq!(h.eval("(buffer-narrowed?)"), "#f");
+    assert_eq!(h.eval("(buffer-name)"), "\"notes.org\"");
+    h.eval("(switch-to-buffer \"*scratch*\") (kill-buffer \"notes.org\")");
+    std::fs::remove_file(&notes).unwrap();
+
+    // Only one entry is captured at a time.
+    h.keys("C-c x").type_text("t");
+    h.eval("(switch-to-buffer \"*scratch*\")");
+    h.keys("C-c x");
+    assert!(
+        h.echo().contains("C-c C-c or C-c C-k it first"),
+        "{}",
+        h.echo()
+    );
+    h.eval("(switch-to-buffer \"notes.org\")");
 
     // An empty entry is not captured, and a key that is no template is an
     // error.
-    h.keys("C-c x").type_text("t");
-    h.eval("(delete-region 0 (point-max))");
+    h.eval("(delete-region (point-min) (point-max))");
     h.keys("C-c C-c");
     assert_eq!(h.echo(), "The entry is empty");
     h.keys("C-c C-k C-c x").type_text("x");

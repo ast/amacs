@@ -614,6 +614,98 @@ inserts a tab, C-q C-j a line break, C-q C-l a form feed."
     (unless text (error (string-append key " is not a key for a char")))
     (insert text)))
 
+;;; Narrowing
+
+(define (narrow-to-region . range)
+  "Narrows the current buffer to the text between two positions, or with
+none to the region: until widen, the rest of the text is not shown, and
+commands neither see it nor change it. Positions keep counting from the
+start of the whole text. As a command, C-x n n."
+  (if (pair? range)
+      (%narrow-to-region (car range) (cadr range))
+      (let ((mark (or (mark) (error "The mark is not set now, so there is no region"))))
+        (deactivate-mark!)
+        (%narrow-to-region (min mark (point)) (max mark (point))))))
+
+(%install-command! 'narrow-to-region
+                   "Narrow the buffer to the region: until C-x n w, the rest of the text
+is not shown, and commands neither see it nor change it."
+                   narrow-to-region)
+
+(define-command (widen)
+  "Make all of the buffer seen again after it was narrowed."
+  (%widen))
+
+(define-option 'definition-node-pattern
+  "function|method|class|struct|enum|union|trait|impl|interface|module|macro|definition|declaration|_item$|^object$|^type_|^let_|^binding$"
+  "A regular expression that the kind of a node of the syntax tree matches
+if the node is a definition, for narrow-to-defun, mark-defun, C-M-a and
+C-M-e: function_item in Rust and class_definition in Python, say.")
+
+(define (definition-at . pos)
+  "The definition that a position (default point) is in, by the syntax
+tree: a list of its start and its end, or #f where there is none. That is
+the innermost node whose kind the option definition-node-pattern matches,
+or else the outermost node: a form at the top level of the file."
+  (let* ((nodes (apply syntax-nodes-at pos))
+         (pattern (option 'definition-node-pattern))
+         (definitions (filter (lambda (node) (regexp-search pattern (car node))) nodes))
+         (node (cond [(pair? definitions) (car definitions)]
+                     [(pair? nodes) (car (last-pair nodes))]
+                     [else #f])))
+    (and node (cdr node))))
+
+(define (%simple-skip-blanks pos step)
+  ;; The first position from pos, going by step, that has no whitespace
+  ;; before it (step -1) or after it (step 1).
+  (let loop ((pos pos))
+    (let ((c (if (< step 0)
+                 (and (> pos (point-min)) (char-after (- pos 1)))
+                 (and (< pos (point-max)) (char-after pos)))))
+      (if (and c (string-null? (string-trim c)))
+          (loop (+ pos step))
+          pos))))
+
+(define (%simple-definition . pos)
+  ;; The definition at a position or just before it, or an error.
+  (let ((pos (if (pair? pos) (car pos) (point))))
+    (or (definition-at pos)
+        (and (> pos (point-min)) (definition-at (- pos 1)))
+        (error (if (null? (syntax-nodes-at pos))
+                   "No definition here: the buffer has no syntax tree"
+                   "No definition here")))))
+
+(define-command (narrow-to-defun)
+  "Narrow the buffer to the definition that point is in, by the syntax
+tree: the function, method or class, say."
+  (let ((definition (%simple-definition)))
+    (narrow-to-region (car definition) (cadr definition))))
+
+(define-command (mark-defun)
+  "Make the definition that point is in the region: point at its start and
+the mark at its end."
+  (let ((definition (%simple-definition)))
+    (set-mark! (cadr definition))
+    (goto-char (car definition))
+    (activate-mark!)))
+
+(define-command (beginning-of-defun)
+  "Move to the start of the definition that point is in, or to that of the
+one before if point is at the start of one already."
+  (let ((definition (%simple-definition)))
+    (if (and (= (point) (car definition)) (> (point) (point-min)))
+        (let ((before (%simple-skip-blanks (- (point) 1) -1)))
+          (goto-char (car (%simple-definition (max (point-min) (- before 1))))))
+        (goto-char (car definition)))))
+
+(define-command (end-of-defun)
+  "Move to the end of the definition that point is in, or to that of the
+next if point is at the end of one already."
+  (let ((definition (%simple-definition)))
+    (if (and (= (point) (cadr definition)) (< (point) (point-max)))
+        (goto-char (cadr (%simple-definition (%simple-skip-blanks (point) 1))))
+        (goto-char (cadr definition)))))
+
 ;;; The other window
 
 (define (%simple-in-other-window command)
@@ -632,6 +724,8 @@ inserts a tab, C-q C-j a line break, C-q C-l a form feed."
 (for-each
  (lambda (binding) (global-set-key (car binding) (cadr binding)))
  '(("C-x i" insert-file)
+   ("C-x n n" narrow-to-region) ("C-x n w" widen) ("C-x n d" narrow-to-defun)
+   ("C-M-a" beginning-of-defun) ("C-M-e" end-of-defun) ("C-M-h" mark-defun)
    ("C-t" transpose-chars) ("M-t" transpose-words) ("C-x C-t" transpose-lines)
    ("C-S-DEL" kill-whole-line)
    ("C-x C-o" delete-blank-lines)

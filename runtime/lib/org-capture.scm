@@ -1,9 +1,10 @@
 ;;; Capture and the journal of Org: writing something down without
 ;;; leaving what one is doing.
 ;;;
-;;; C-c x asks for a template by its key, shows it in a buffer to fill in,
-;;; and C-c C-c there puts the entry in the file and under the heading that
-;;; the template names. The file need not be open. C-c j opens the journal
+;;; C-c x asks for a template by its key, and puts the entry in the file
+;;; and under the heading that the template names, with the buffer
+;;; narrowed to it to be filled in; C-c C-c saves the file. The file need
+;;; not be open. C-c j opens the journal
 ;;; of today at a new entry with the time.
 ;;;
 ;;; The words that the user sees are in Simplified Technical English.
@@ -73,6 +74,13 @@ entry goes under, from the outermost: '() for the file itself. Headings of
 the path that the text does not have are part of the string. The entry
 goes last under its heading, or first if the optional argument is true,
 with its headings at the level under that heading."
+  (let ((place (apply %org-capture-place text path entry prepend?)))
+    (cons (car place) (string-append (cadr place) (caddr place)))))
+
+;; What org-capture-edit says, in three parts: the position, what goes
+;; before the entry (a line break and the headings that are made), and the
+;; entry at its level.
+(define (%org-capture-place text path entry . prepend?)
   (let* ((prepend? (and (pair? prepend?) (car prepend?)))
          (size (string-length text))
          (headings (org-headings-in text))
@@ -109,11 +117,9 @@ with its headings at the level under that heading."
                           (if (null? first) end (car (car first))))]
                        [else end]))
                  (fresh? (or (= pos 0) (char=? (string-ref text (- pos 1)) #\newline))))
-            (cons pos
-                  (string-append
-                   (if fresh? "" "\n")
-                   made
-                   (%org-capture-at-level entry (+ level (length path) 1)))))])))))
+            (list pos
+                  (string-append (if fresh? "" "\n") made)
+                  (%org-capture-at-level entry (+ level (length path) 1))))])))))
 
 ;; The path of headings for a target of a template, as org-capture-edit
 ;; takes it.
@@ -229,28 +235,64 @@ which there is nothing is left out."
                              "][" (file-name-nondirectory file) "]]"))))))
 
 ;;; Capturing
+;;;
+;;; The entry is written in its place in the file of its template: the
+;;; file is visited, the entry put where it goes, and the buffer narrowed
+;;; to it until C-c C-c or C-c C-k.
 
-;; What is being captured: the template, and the buffer to go back to.
+;; What is being captured, or #f: a list of the template, the buffer to go
+;; back to, the buffer of the file, whether that buffer was there before,
+;; and how many chars before the entry were put there with it (a line
+;; break, and headings that were made).
 (define %org-capture #f)
 
-(define %org-capture-buffer-name "*capture*")
+;; Where %? is in the entry while it is placed: a char that text of Org
+;; does not have.
+(define %org-capture-point-mark (string (integer->char #xE000)))
 
 (define-minor-mode org-capture-mode "Capture"
-  "Writing an entry to capture. C-c C-c puts it in its file and C-c C-k
-abandons it.")
+  "Writing an entry to capture, in its place in its file, which is
+narrowed to it. C-c C-c saves the file with the entry and C-c C-k takes
+the entry out again.")
 
-(define (%org-capture-leave)
-  (let ((origin (cadr %org-capture)))
+;; The capture that is under way, after a check that its buffer is there.
+(define (%org-capture-pending)
+  (and %org-capture
+       (if (member (caddr %org-capture) (buffer-list))
+           %org-capture
+           (begin (set! %org-capture #f) #f))))
+
+;; The capture in the current buffer, or an error.
+(define (%org-capture-here)
+  (let ((capture (%org-capture-pending)))
+    (unless (and capture (equal? (buffer-name) (caddr capture)))
+      (error "This buffer is not an entry to capture"))
+    capture))
+
+(define (%org-capture-leave capture)
+  ;; Ends the capture: the whole file is seen again, a buffer that was not
+  ;; there before goes, and the buffer that the capture started in is
+  ;; shown.
+  (let ((buffer (caddr capture)) (origin (cadr capture)))
     (set! %org-capture #f)
-    (when (member %org-capture-buffer-name (buffer-list))
-      (kill-buffer %org-capture-buffer-name))
+    (with-current-buffer buffer
+      (%widen)
+      (disable-mode! 'org-capture-mode)
+      (set-mode-line-text! #f))
+    (unless (cadddr capture)
+      (kill-buffer buffer))
     (when (member origin (buffer-list))
       (switch-to-buffer origin))))
 
 (define-command (org-capture)
-  "Capture an entry of Org: choose a template by its key, write the entry,
-and put it in its file with C-c C-c, without leaving what you do. The
+  "Capture an entry of Org: choose a template by its key, and write the
+entry in its place in the file of the template, which is narrowed to it.
+C-c C-c saves the file and goes back to what you did. The
 org-capture-templates option holds the templates."
+  (let ((pending (%org-capture-pending)))
+    (when pending
+      (error (string-append "An entry is being captured in " (caddr pending)
+                            ": C-c C-c or C-c C-k it first"))))
   (let* ((templates (option 'org-capture-templates))
          (origin (buffer-name))
          (region (if (region-active?)
@@ -261,44 +303,70 @@ org-capture-templates option holds the templates."
                                   (map (lambda (template)
                                          (list (car template) (cadr template) template))
                                        templates))))
-         (expanded (org-capture-expand (cadddr template) region link)))
-    (when (member %org-capture-buffer-name (buffer-list))
-      (kill-buffer %org-capture-buffer-name))
-    (set! %org-capture (list template origin))
-    (switch-to-buffer %org-capture-buffer-name)
-    (org-mode)
-    (enable-mode! 'org-capture-mode)
-    (insert (car expanded))
-    (goto-char (or (cdr expanded) (point-max)))
-    (set-mode-line-text! (string-append "[" (cadr template) " for "
-                                        (file-name-nondirectory
-                                         (%org-capture-file (caddr template)))
-                                        "]"))
-    (message "C-c C-c puts the entry in its file. C-c C-k abandons it.")))
-
-(define-command (org-capture-finish)
-  "Put the entry of this buffer in the file of its template, and go back to
-where the capture started."
-  (unless (and %org-capture (equal? (buffer-name) %org-capture-buffer-name))
-    (error "This buffer is not an entry to capture"))
-  (let* ((template (car %org-capture))
+         (expanded (org-capture-expand (cadddr template) region link))
          (target (caddr template))
          (file (%org-capture-file target))
-         (entry (buffer-string)))
-    (when (string-null? (string-trim entry))
+         (open? (and (%org-capture-buffer file) #t))
+         (directory (file-name-directory file))
+         ;; The entry with a mark where point goes.
+         (entry (let ((text (car expanded)) (at (cdr expanded)))
+                  (if at
+                      (string-append (substring text 0 at) %org-capture-point-mark
+                                     (substring text at (string-length text)))
+                      text))))
+    (when (and directory (not (file-exists? directory)))
+      (make-directory directory))
+    (find-file file)
+    (unless (eq? (major-mode) 'org-mode)
+      (org-mode))
+    (%widen)
+    (let* ((place (%org-capture-place (buffer-string) (%org-capture-path target) entry
+                                      (property-ref (cdr (cdddr template)) 'prepend)))
+           (start (+ (car place) (string-length (cadr place))))
+           (body (caddr place))
+           (mark-at (string-search body %org-capture-point-mark))
+           (body (if mark-at
+                     (string-append (substring body 0 mark-at)
+                                    (substring body (+ mark-at 1) (string-length body)))
+                     body)))
+      (goto-char (car place))
+      (insert (cadr place) body)
+      (narrow-to-region start (+ start (string-length body)))
+      (goto-char (if mark-at (+ start mark-at) (point-max)))
+      (set! %org-capture (list template origin (buffer-name) open? (string-length (cadr place)))))
+    (enable-mode! 'org-capture-mode)
+    (set-mode-line-text! (string-append "[" (cadr template) "]"))
+    (message "C-c C-c saves the entry in its file. C-c C-k takes it out.")))
+
+(define-command (org-capture-finish)
+  "Save the file with the entry that is being captured in it, and go back
+to where the capture started."
+  (let* ((capture (%org-capture-here))
+         (buffer (buffer-name))
+         (file (buffer-file-name)))
+    (when (string-null? (string-trim (buffer-substring (point-min) (point-max))))
       (error "The entry is empty"))
-    (org-capture-write file (%org-capture-path target) entry
-                       (property-ref (cdr (cdddr template)) 'prepend))
-    (%org-capture-leave)
+    ;; The entry ends its line, so that what comes after it stays as it was.
+    (unless (equal? (char-after (- (point-max) 1)) "\n")
+      (save-excursion (goto-char (point-max)) (insert "\n")))
+    (%widen)
+    ;; As the editor saves a buffer: through the handler of the file if it
+    ;; has one.
+    (if (file-handler file)
+        (%save-handled buffer file #f)
+        (%save-buffer buffer file #f))
+    (%org-capture-leave capture)
     (message "Captured to " (abbreviate-file-name file))))
 
 (define-command (org-capture-abandon)
-  "Abandon the entry of this buffer, and go back to where the capture
-started."
-  (unless (and %org-capture (equal? (buffer-name) %org-capture-buffer-name))
-    (error "This buffer is not an entry to capture"))
-  (%org-capture-leave)
-  (message "The entry was abandoned"))
+  "Take the entry that is being captured out of its file again, with the
+headings that were made for it, and go back to where the capture started."
+  (let ((capture (%org-capture-here)))
+    (let ((start (- (point-min) (list-ref capture 4))) (end (point-max)))
+      (%widen)
+      (delete-region start end))
+    (%org-capture-leave capture)
+    (message "The entry was abandoned")))
 
 (define-key 'org-capture-mode "C-c C-c" 'org-capture-finish)
 (define-key 'org-capture-mode "C-c C-k" 'org-capture-abandon)

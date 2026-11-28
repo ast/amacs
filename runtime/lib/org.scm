@@ -387,7 +387,7 @@ fold the whole buffer to its headings, or show it again."
    ("C-c C-l" org-insert-link) ("C-c C-o" open-link-at-point)
    ("<mouse-2>" open-link-at-mouse) ("C-<mouse-1>" open-link-at-mouse)
    ("C-c C-n" outline-next-heading) ("C-c C-p" outline-previous-heading)
-   ("C-c C-u" outline-up-heading)
+   ("C-c C-u" outline-up-heading) ("C-x n s" outline-narrow-to-subtree)
    ("C-c C-f" outline-forward-same-level) ("C-c C-b" outline-backward-same-level)
    ("C-c C-j" outline-goto-heading)
    ("M-<left>" org-metaleft) ("M-<right>" org-metaright)

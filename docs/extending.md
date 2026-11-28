@@ -112,6 +112,22 @@ The primitives act on the current buffer: `point`, `goto-char`, `insert`,
 (with-selected-window (cadr (window-list)) (buffer-name))
 ```
 
+A buffer can be narrowed to a part of its text with `(narrow-to-region
+start end)`; `(point-min)` and `(point-max)` are then the ends of that
+part, and commands see, change and show only it until `(widen)`.
+Positions still count from the start of the whole text, and
+`(buffer-string)` is still all of it, so that a place in the string is
+the same place in the buffer. `save-restriction` puts the narrowing back as
+it was after its body, which may widen to reach the rest:
+
+```scheme
+(save-restriction (widen) (goto-char (point-max)) (insert "a last line\n"))
+```
+
+`(syntax-nodes-at pos)` gives the named nodes of the syntax tree around a
+position, innermost first, as lists of the kind, the start and the end;
+`(definition-at pos)` the definition among them.
+
 Buffers are named by strings and windows by numbers: `(window-list)`,
 `(selected-window)`, `(select-window w)`, `(window-buffer w)`,
 `(window-start w)`, `(window-end w)`, `(window-point w)`. `(window-list)`

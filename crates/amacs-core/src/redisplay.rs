@@ -64,7 +64,10 @@ fn line_number(
     let text = buffer.text();
     let line = text.line_of(row_start);
     let digits = gutter - 1;
-    if text.line_start(line) != row_start {
+    // The first row of a narrowed buffer has its line's number also where
+    // the narrowed part starts within the line.
+    let first = buffer.is_narrowed() && row_start == buffer.bounds().start;
+    if text.line_start(line) != row_start && !first {
         return (" ".repeat(gutter), faces::LINE_NUMBER);
     }
     if line == point_line {
@@ -599,7 +602,10 @@ impl Editor {
         };
         let line = buffer.text().line_of(point) + 1;
         let col = column_of(buffer.text(), point, buffer.tab_width);
-        let modes = self.mode_line_modes(window.buffer);
+        let mut modes = self.mode_line_modes(window.buffer);
+        if buffer.is_narrowed() {
+            modes.push_str(" Narrow");
+        }
         let mut text = format!(" {flags}  {}   L{line} C{col}  ({modes})", buffer.name);
         if let Some(more) = buffer.mode_line.as_deref().filter(|more| !more.is_empty()) {
             text.push(' ');

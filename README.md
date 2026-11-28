@@ -20,6 +20,7 @@ Editing:
 - The kill ring, the region, rectangles and keyboard macros
 - Undo that keeps every change, shown as a tree, and outlives the editor
 - Windows that split, and many buffers
+- Narrowing to a region, a definition or a heading with what is under it
 - A minibuffer that lists the candidates and narrows the list as you type
 - Jumping to a place on screen by a label
 - Line wrapping, tabs, wide characters and emoji
@@ -83,7 +84,7 @@ The larger things that the editor cannot do yet:
 - More of Org: the agenda, export
 - On other hosts: programs, language servers and git. Passwords are not
   asked for, so a host must let you in with a key
-- Narrowing, `repeat`, and regular expressions in `C-s`
+- `repeat`, and regular expressions in `C-s`
 - Drag and drop with other programs
 - The mouse in a terminal
 - Interactive rebase in git
@@ -375,7 +376,8 @@ what Org writes in its own way.
 | `M-+` after `src`, `quote` or `example` | A block of that kind |
 | `C-c C-c` in a source block, `C-c C-v e` | Run the code of the block and put what it wrote under it |
 | `C-c C-v t` | Write the code of the blocks to the files that they name with `:tangle` |
-| `C-c x`, in any buffer | Capture an entry: choose a template, write, `C-c C-c` to put it in its file, `C-c C-k` to abandon it |
+| `C-c x`, in any buffer | Capture an entry: choose a template, write it in its place in its file, `C-c C-c` to save, `C-c C-k` to take it out |
+| `C-x n s` | Narrow to the heading at point and what is under it; `C-x n w` shows all again |
 | `C-c j`, in any buffer | A new entry with the time in the journal of today |
 
 The states of a heading are those of the `org-todo-keywords` option: the
@@ -443,10 +445,12 @@ the Org file with the language as its ending, and `:mkdirp yes` makes a
 directory that is missing.
 
 Capture writes something down without leaving what you do. `C-c x` asks
-for a template by its key and shows its text in a buffer, with point where
-the template says. `C-c C-c` there puts the entry in the file of the
-template, under its heading, and saves the file, which need not be open;
-headings and files that are missing are made. A template is a key, a name,
+for a template by its key and puts its text in its place in the file of
+the template, under its heading, with the buffer narrowed to the entry and
+point where the template says. `C-c C-c` saves the file and goes back to
+where you were; `C-c C-k` takes the entry out again. The file need not be
+open, and is closed again if it was not; headings and files that are
+missing are made. A template is a key, a name,
 where the entry goes and its text:
 
 ```scheme
@@ -1087,6 +1091,16 @@ of your own, turn it on in a hook:
 ```scheme
 (add-hook! 'markdown-mode-hook (lambda () (enable-mode! 'visual-line-mode)))
 ```
+
+Narrowing shows a part of a buffer as if it were all of it: moving,
+searching, replacing and editing stay within the part, and the mode line
+says `Narrow`. `C-x n n` narrows to the region, `C-x n d` to the
+definition that point is in, by the syntax tree, `C-x n s` in Org and
+Markdown to the heading at point with what is under it, and `C-x n w`
+shows all again. The syntax tree also gives `C-M-a` and `C-M-e`, to the
+start and end of a definition, and `C-M-h`, which makes it the region; the
+`definition-node-pattern` option says which kinds of nodes are
+definitions.
 
 `symbol-next` and `symbol-previous` step through the occurrences of the
 symbol at point, and `symbol-rename` renames it throughout the buffer.

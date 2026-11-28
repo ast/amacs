@@ -37,11 +37,20 @@ from it, as keys and values:
 
 (define (outline-headings)
   "The headings of the current buffer, in order: a list of lists of the
-position of the line, the level from 1, and the text. It is an error in a
-mode that has no headings."
-  (let ((text (list (buffer-name) (buffer-tick) (major-mode))))
+position of the line, the level from 1, and the text. While the buffer is
+narrowed, only those in the part that is seen. It is an error in a mode
+that has no headings."
+  (let ((text (list (buffer-name) (buffer-tick) (major-mode) (point-min) (point-max))))
     (unless (and %outline-found (equal? (car %outline-found) text))
-      (set! %outline-found (cons text ((%outline-property 'headings)))))
+      (set! %outline-found
+            (cons text
+                  (let ((all ((%outline-property 'headings))))
+                    (if (buffer-narrowed?)
+                        (filter (lambda (heading)
+                                  (and (>= (car heading) (point-min))
+                                       (< (car heading) (point-max))))
+                                all)
+                        all)))))
     (cdr %outline-found)))
 
 (define (outline-heading-at . pos)
@@ -383,3 +392,12 @@ highest level, then to all headings, then to all shown again."
 (define-command (outline-show-all)
   "Show all lines of the buffer."
   (show-lines!))
+
+;;; Narrowing
+
+(define-command (outline-narrow-to-subtree)
+  "Narrow the buffer to the heading that point is under and all that is
+under it. C-x n w makes the whole buffer seen again."
+  (let ((heading (or (outline-current-heading)
+                     (error "Point is not under a heading"))))
+    (narrow-to-region (car heading) (outline-subtree-end heading))))

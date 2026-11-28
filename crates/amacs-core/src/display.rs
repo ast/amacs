@@ -73,6 +73,9 @@ pub struct Flow<'a> {
     /// on in the window that the rows are for, so that what is edited is
     /// seen as it is written.
     pub reveal: (usize, usize),
+    /// The part of the text that is shown: all of it, or the part that the
+    /// buffer is narrowed to. Rows start no earlier and end no later.
+    pub bounds: (usize, usize),
     /// The headings that text is drawn indented under: the char that each
     /// starts at and its level from 1, in order. Empty for no indentation.
     pub headings: &'a [(usize, usize)],
@@ -81,6 +84,17 @@ pub struct Flow<'a> {
 }
 
 impl Flow<'_> {
+    /// The first position that is shown.
+    pub fn begin(&self) -> usize {
+        self.bounds.0
+    }
+
+    /// The end of what is shown in a text: its end, or that of the part it
+    /// is narrowed to.
+    pub fn end(&self, text: &Text) -> usize {
+        self.bounds.1.min(text.len())
+    }
+
     /// How many cells the row that starts at a position is indented by,
     /// in a pane of some width: the rows of a heading by a cell for each
     /// level above its own, so that the last of its stars is under the
@@ -144,6 +158,7 @@ impl Flow<'static> {
             images: &[],
             hidden: &[],
             reveal: (0, 0),
+            bounds: (0, usize::MAX),
             headings: &[],
             indent_step: DEFAULT_INDENT_STEP,
         }
@@ -208,7 +223,11 @@ pub fn walk_row(
     let indent = flow.indent(text, start, width);
     let mut col = indent;
     let mut pos = start;
+    let end = flow.end(text);
     for c in text.chars_from(start) {
+        if pos >= end {
+            break;
+        }
         // A row that is broken between words ends before the word, and
         // so before markup that the word starts with and that is left out.
         if c != '\n' && word_break == Some(pos) {
@@ -233,7 +252,7 @@ pub fn walk_row(
                 start,
                 end: pos,
                 next: match hidden_to {
-                    Some(end) => (end < text.len()).then_some(end + 1),
+                    Some(hidden) => (hidden < end).then_some(hidden + 1),
                     None => Some(pos + 1),
                 },
                 continued: false,
@@ -304,8 +323,9 @@ fn word_break(text: &Text, start: usize, budget: usize, flow: &Flow) -> Option<u
     let mut col = indent;
     let mut pos = start;
     let mut last = None;
+    let end = flow.end(text);
     for c in text.chars_from(start) {
-        if c == '\n' {
+        if c == '\n' || pos >= end {
             return None;
         }
         if hidden.at(pos) {
@@ -336,8 +356,8 @@ pub(crate) fn row_at(text: &Text, start: usize, width: usize, flow: Flow) -> Row
 /// within its line. A position on a hidden line is drawn at the end of the
 /// line before the hidden ones.
 pub fn row_containing(text: &Text, pos: usize, width: usize, flow: Flow) -> (usize, usize) {
-    let pos = flow.folds.visible(pos);
-    let mut start = text.line_start(text.line_of(pos));
+    let pos = flow.folds.visible(pos.clamp(flow.begin(), flow.end(text)));
+    let mut start = text.line_start(text.line_of(pos)).max(flow.begin());
     let mut index = 0;
     loop {
         let row = row_at(text, start, width, flow);
@@ -391,13 +411,19 @@ pub fn rows_back(text: &Text, from: Top, n: usize, width: usize, flow: Flow) -> 
     }
     let mut line = text.line_of(row_start);
     let (_, index) = row_containing(text, row_start, width, flow);
+    let first_line = text.line_of(flow.begin().min(text.len()));
     if index >= n {
-        return rows_forward(text, (text.line_start(line), 0), index - n, width, flow);
+        let line_start = text.line_start(line).max(flow.begin());
+        return rows_forward(text, (line_start, 0), index - n, width, flow);
     }
     let mut remaining = n - index;
-    while let Some(before) = flow.folds.previous_line(text, line) {
+    while let Some(before) = flow
+        .folds
+        .previous_line(text, line)
+        .filter(|before| *before >= first_line)
+    {
         line = before;
-        let line_start = text.line_start(line);
+        let line_start = text.line_start(line).max(flow.begin());
         let (last, last_index) = row_containing(text, text.line_end(line), width, flow);
         // The pictures of a line are under the last of its rows.
         let rows = last_index + 1 + row_at(text, last, width, flow).extra;
@@ -411,7 +437,7 @@ pub fn rows_back(text: &Text, from: Top, n: usize, width: usize, flow: Flow) -> 
         }
         remaining -= rows;
     }
-    (0, 0)
+    (flow.begin().min(text.len()), 0)
 }
 
 /// The first position whose row of text a window that starts at `top`

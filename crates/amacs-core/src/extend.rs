@@ -165,6 +165,20 @@ impl Editor {
     /// makes a jump into hidden lines, by a search or to an error, land on
     /// text that is seen.
     pub(crate) fn settle_points(&mut self) {
+        // Point and the start of a window stay within the part of the text
+        // that its buffer is narrowed to.
+        for window in self.windows.values() {
+            let buffer = &mut self.buffers[window.buffer];
+            if buffer.is_narrowed() {
+                for marker in [window.point, window.start] {
+                    let pos = buffer.marker(marker);
+                    let clamped = buffer.clamp(pos);
+                    if clamped != pos {
+                        buffer.set_marker(marker, clamped);
+                    }
+                }
+            }
+        }
         let hidden: Vec<_> = self
             .windows
             .values()

@@ -1160,9 +1160,11 @@ impl Editor {
         self.buffer().marker(self.window().point)
     }
 
-    /// Moves point, clamping to the buffer.
+    /// Moves point, clamping to the buffer, or to the part that it is
+    /// narrowed to.
     pub fn set_point(&mut self, pos: usize) {
         let marker = self.window().point;
+        let pos = self.buffer().clamp(pos);
         self.buffer_mut().set_marker(marker, pos);
     }
 
@@ -1372,6 +1374,10 @@ impl Editor {
 
     pub fn buffer_by_id(&self, id: BufferId) -> Option<&Buffer> {
         self.buffers.get(id)
+    }
+
+    pub fn buffer_by_id_mut(&mut self, id: BufferId) -> Option<&mut Buffer> {
+        self.buffers.get_mut(id)
     }
 
     pub fn find_buffer(&self, name: &str) -> Option<BufferId> {

@@ -290,11 +290,37 @@ pub const API: &[ApiFn] = api! {
 
     "point" (0, Some(0)) "Position of point in the current buffer." =>
         |ed, _| Ok(ed.point().into());
-    "point-min" (0, Some(0)) "The first position in the buffer, which is 0." =>
-        |_, _| Ok(Value::Int(0));
-    "point-max" (0, Some(0)) "The last position in the buffer, which is its length." =>
-        |ed, _| Ok(ed.buffer().len().into());
-    "goto-char" (1, Some(1)) "Move point to a position." =>
+    "point-min" (0, Some(0)) "The first position in the buffer: 0, or the start of the part that it is narrowed to." =>
+        |ed, _| Ok(ed.buffer().bounds().start.into());
+    "point-max" (0, Some(0)) "The last position in the buffer: its length, or the end of the part that it is narrowed to." =>
+        |ed, _| Ok(ed.buffer().bounds().end.into());
+    "buffer-size" (0, Some(1)) "The number of chars in the current buffer, or in the named one: all of them, also while it is narrowed." =>
+        |ed, args| Ok(buffer(ed, args, 0)?.len().into());
+    "%narrow-to-region" (2, Some(2)) "Narrow the current buffer to the text between two positions: until widen, it is all that commands see, search and change, and all that windows show. The positions are those of the whole text, which keep counting from its start." =>
+        |ed, args| {
+            let (a, b) = (pos(ed, args, 0)?, pos(ed, args, 1)?);
+            ed.buffer_mut().narrow(a.min(b)..a.max(b));
+            let point = ed.point();
+            ed.set_point(point);
+            Ok(Value::Void)
+        };
+    "%widen" (0, Some(0)) "Make all of the current buffer seen again, after narrow-to-region. See widen." =>
+        |ed, _| {
+            ed.buffer_mut().widen();
+            Ok(Value::Void)
+        };
+    "%save-restriction" (0, Some(0)) "Keep the restriction of the current buffer, to be put back by %restore-restriction with the number this returns. See save-restriction." =>
+        |ed, _| Ok(Value::Int(i64::try_from(ed.buffer_mut().save_restriction()).unwrap_or(i64::MAX)));
+    "%restore-restriction" (2, Some(2)) "Put back the restriction of a buffer that %save-restriction kept under a number: the buffer's name, and the number." =>
+        |ed, args| {
+            let id = buffer_arg(ed, args, 0)?;
+            let number = u64::try_from(int(args, 1)?).unwrap_or(u64::MAX);
+            let restored = ed.buffer_by_id_mut(id).is_some_and(|buffer| buffer.restore_restriction(number));
+            Ok(restored.into())
+        };
+    "buffer-narrowed?" (0, Some(1)) "Whether the current buffer, or the named one, is narrowed to a part of its text." =>
+        |ed, args| Ok(buffer(ed, args, 0)?.is_narrowed().into());
+    "goto-char" (1, Some(1)) "Move point to a position; one outside the part of the buffer that it is narrowed to goes to the nearest end of that part." =>
         |ed, args| {
             let pos = pos(ed, args, 0)?;
             ed.set_point(pos);
@@ -351,13 +377,14 @@ pub const API: &[ApiFn] = api! {
         };
     "string-width" (1, Some(1)) "The number of columns a string takes on screen: two for a wide char such as a CJK ideograph, none for a combining mark." =>
         |_, args| Ok(amacs_core::string_cells(string(args, 0)?).into());
-    "buffer-string" (0, Some(1)) "The whole text of the current buffer, or of the named one." =>
+    "buffer-string" (0, Some(1)) "The whole text of the current buffer, or of the named one, also while it is narrowed, so that a place in the string is the same place in the buffer. (buffer-substring (point-min) (point-max)) is the part that is seen." =>
         |ed, args| {
             ed.keep_from_program(buffer_arg(ed, args, 0)?)?;
             Ok(buffer(ed, args, 0)?.text().to_string().into())
         };
-    "erase-buffer" (0, Some(0)) "Delete all text in the current buffer." =>
+    "erase-buffer" (0, Some(0)) "Delete all text in the current buffer: the whole of it, also while it is narrowed, which it then no longer is." =>
         |ed, _| {
+            ed.buffer_mut().widen();
             let len = ed.buffer().len();
             ed.delete(0..len)?;
             Ok(Value::Void)
@@ -1493,6 +1520,19 @@ pub const API: &[ApiFn] = api! {
         |ed, _| {
             ed.spell_reload();
             Ok(Value::Void)
+        };
+    "syntax-nodes-at" (0, Some(1)) "The named nodes of the syntax tree that hold a position (default point), from the innermost out and without the root: a list of lists of the kind of the node as a string, such as \"function_item\", its start and its end. Empty in a buffer without a grammar, or while its tree is being made anew after a change." =>
+        |ed, args| {
+            let pos = pos_or_point(ed, args, 0)?;
+            let nodes = ed.buffer().syntax_nodes_at(pos);
+            Ok(Value::List(
+                nodes
+                    .into_iter()
+                    .map(|(kind, range)| {
+                        Value::List(vec![kind.into(), range.start.into(), range.end.into()])
+                    })
+                    .collect(),
+            ))
         };
     "syntax-at" (0, Some(1)) "The kind of syntax of the char at a position (default point), as the name of the face it is drawn in, such as \"comment\" or \"string\"; #f for text of no kind and in buffers without a grammar." =>
         |ed, args| {

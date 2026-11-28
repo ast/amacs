@@ -75,6 +75,21 @@ of another frame.")
 Runs the body and puts point back where it was. The place is remembered
 as a position, so text the body inserts before it moves it.")
 
+(define-syntax save-restriction
+  (syntax-rules ()
+    [(_ body ...)
+     (let* ((buffer (buffer-name)) (kept (%save-restriction)))
+       (unwind-protect
+        (begin body ...)
+        (when (member buffer (buffer-list))
+          (%restore-restriction buffer kept))))]))
+
+(set-documentation! 'save-restriction
+  "(save-restriction body ...)
+Runs the body and puts back the narrowing of the current buffer as it
+was: narrowed to the same part, which follows what the body inserts and
+deletes, or not narrowed. The body may widen or narrow as it likes.")
+
 (define (read-key . prompt)
   "Waits for a key and returns it as a string such as \"a\", \"C-x\" or
 \"RET\". The optional argument is shown in the echo area meanwhile. C-g

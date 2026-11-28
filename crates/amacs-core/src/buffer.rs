@@ -95,6 +95,14 @@ pub struct Buffer {
     line_signs: HashMap<usize, String>,
     /// The lines that are not shown.
     folds: Folds,
+    /// The part of the text that is all there is while the buffer is
+    /// narrowed: markers at its start, which stays before text inserted at
+    /// it, and at its end, which goes after such text.
+    restriction: Option<(MarkerId, MarkerId)>,
+    /// Restrictions kept by `save-restriction` to be put back, by number:
+    /// markers that follow the edits made meanwhile, or `None` for none.
+    saved_restrictions: HashMap<u64, Option<(MarkerId, MarkerId)>>,
+    next_saved_restriction: u64,
     /// The pictures shown under lines, in the order of their anchors.
     images: Vec<crate::image::BufferImage>,
     /// Copied from the `tab-width` option whenever options change.
@@ -165,6 +173,9 @@ impl Buffer {
             spans: Vec::new(),
             line_signs: HashMap::new(),
             folds: Folds::new(),
+            restriction: None,
+            saved_restrictions: HashMap::new(),
+            next_saved_restriction: 0,
             tab_width: 8,
             line_numbers: LineNumbers::Off,
             indent_offset: 4,
@@ -211,6 +222,10 @@ impl Buffer {
                 _ => &[],
             },
             reveal: (0, 0),
+            bounds: {
+                let bounds = self.bounds();
+                (bounds.start, bounds.end)
+            },
             indent_step: crate::display::DEFAULT_INDENT_STEP,
             tab_width: self.tab_width,
             words: self
@@ -318,6 +333,26 @@ impl Buffer {
         Some(self.syntax.as_ref()?.highlights(&self.text, range))
     }
 
+    /// The named nodes of the syntax tree that hold a position, from the
+    /// innermost out: each with its kind and its range. Empty for a buffer
+    /// without a grammar, or while the tree is being made anew.
+    pub fn syntax_nodes_at(&self, pos: usize) -> Vec<(String, Range<usize>)> {
+        let Some(syntax) = &self.syntax else {
+            return Vec::new();
+        };
+        let pos = pos.min(self.text.len());
+        let byte = self.text.char_to_byte(pos);
+        syntax
+            .nodes_at(byte)
+            .into_iter()
+            .map(|(kind, bytes)| {
+                let start = self.text.byte_to_char(bytes.start);
+                let end = self.text.byte_to_char(bytes.end.min(self.text.len_bytes()));
+                (kind, start..end)
+            })
+            .collect()
+    }
+
     pub fn indent_params(&self) -> IndentParams {
         IndentParams {
             offset: self.indent_offset,
@@ -402,6 +437,94 @@ impl Buffer {
         self.markers.set(id, pos.min(self.text.len()));
     }
 
+    // Narrowing
+
+    /// The part of the text that commands see: all of it, or the part the
+    /// buffer is narrowed to.
+    pub fn bounds(&self) -> Range<usize> {
+        match self.restriction {
+            Some((start, end)) => self.markers.get(start)..self.markers.get(end),
+            None => 0..self.text.len(),
+        }
+    }
+
+    /// Whether the buffer is narrowed to a part of its text.
+    pub fn is_narrowed(&self) -> bool {
+        self.restriction.is_some()
+    }
+
+    /// Narrows the buffer to a part of its text, which is then all that
+    /// commands see and windows show until [`Buffer::widen`]. The part is
+    /// taken within the whole text, not within an earlier restriction.
+    pub fn narrow(&mut self, range: Range<usize>) {
+        self.widen();
+        let len = self.text.len();
+        let (a, b) = (range.start.min(len), range.end.min(len));
+        let start = self.markers.create(a.min(b), false);
+        let end = self.markers.create(a.max(b), true);
+        self.restriction = Some((start, end));
+    }
+
+    /// Makes the whole text seen again.
+    pub fn widen(&mut self) {
+        if let Some((start, end)) = self.restriction.take() {
+            self.markers.remove(start);
+            self.markers.remove(end);
+        }
+    }
+
+    /// Keeps the restriction as it is, to be put back by
+    /// [`Buffer::restore_restriction`] with the number returned. Its ends
+    /// follow the edits made in between.
+    pub fn save_restriction(&mut self) -> u64 {
+        let kept = self.restriction.map(|(start, end)| {
+            let (start, end) = (self.markers.get(start), self.markers.get(end));
+            (
+                self.markers.create(start, false),
+                self.markers.create(end, true),
+            )
+        });
+        let number = self.next_saved_restriction;
+        self.next_saved_restriction += 1;
+        self.saved_restrictions.insert(number, kept);
+        number
+    }
+
+    /// Puts back a restriction kept by [`Buffer::save_restriction`].
+    /// Returns false for a number that is not kept.
+    pub fn restore_restriction(&mut self, number: u64) -> bool {
+        let Some(kept) = self.saved_restrictions.remove(&number) else {
+            return false;
+        };
+        self.widen();
+        self.restriction = kept;
+        true
+    }
+
+    /// A position brought within the part of the text that commands see.
+    pub fn clamp(&self, pos: usize) -> usize {
+        let bounds = self.bounds();
+        pos.clamp(bounds.start, bounds.end)
+    }
+
+    fn check_within(&self, range: &Range<usize>) -> CmdResult {
+        let bounds = self.bounds();
+        if range.start < bounds.start || range.end > bounds.end {
+            let place = if range.start < bounds.start {
+                "Beginning"
+            } else {
+                "End"
+            };
+            Err(CmdError::msg(if self.is_narrowed() {
+                format!("{place} of the narrowed part of the buffer")
+            } else {
+                format!("{place} of buffer")
+            }))
+        } else {
+            Ok(())
+        }
+    }
+
     pub fn saved_point(&self) -> usize {
         self.marker(self.saved_point)
     }
@@ -439,6 +562,7 @@ impl Buffer {
             return Ok(());
         }
         self.check_writable()?;
+        self.check_within(&(pos..pos))?;
         self.raw_insert(pos, s);
         self.record(Edit {
             pos,
@@ -453,6 +577,7 @@ impl Buffer {
             return Ok(String::new());
         }
         self.check_writable()?;
+        self.check_within(&range)?;
         let deleted = self.raw_delete(range.clone());
         self.record(Edit {
             pos: range.start,
@@ -464,6 +589,7 @@ impl Buffer {
 
     /// Replaces the whole text and forgets the undo history.
     pub fn reset(&mut self, text: Text) {
+        self.widen();
         self.markers.on_delete(0..self.text.len());
         self.text = text;
         if let Some(syntax) = &mut self.syntax {

@@ -380,6 +380,19 @@ fn next_match(
     }
 }
 
+/// The next match at or after `from` in the part of the buffer that is
+/// seen, the whole of it or the part that it is narrowed to.
+fn next_match_seen(
+    ed: &Editor,
+    pattern: &Pattern,
+    to: &str,
+    from: usize,
+) -> Option<(std::ops::Range<usize>, String)> {
+    let bounds = ed.buffer().bounds();
+    next_match(ed.text(), pattern, to, from.max(bounds.start))
+        .filter(|(found, _)| found.end <= bounds.end)
+}
+
 /// Asks, for each place the text occurs after point, whether to replace it.
 pub fn query_replace(ed: &mut Editor) -> CmdResult {
     ed.forbid_in_minibuffer()?;
@@ -421,7 +434,7 @@ pub fn query_replace_regexp(ed: &mut Editor) -> CmdResult {
 
 /// Shows the next match at or after `from` and asks what to do with it.
 fn replace_step(ed: &mut Editor, pattern: Pattern, to: String, done: usize, from: usize) {
-    let Some((found, replacement)) = next_match(ed.text(), &pattern, &to, from) else {
+    let Some((found, replacement)) = next_match_seen(ed, &pattern, &to, from) else {
         ed.buffer_mut().mark_active = false;
         ed.message(format!("Replaced {done} occurrences"));
         return;
@@ -460,7 +473,7 @@ fn replace_step(ed: &mut Editor, pattern: Pattern, to: String, done: usize, from
                 while let Some((found, replacement)) = next {
                     let from = replace(ed, found, &replacement)?;
                     count += 1;
-                    next = next_match(ed.text(), &pattern, &to, from);
+                    next = next_match_seen(ed, &pattern, &to, from);
                 }
                 ed.buffer_mut().mark_active = false;
                 ed.message(format!("Replaced {count} occurrences"));

@@ -706,6 +706,28 @@ impl Syntax {
         self.tree.as_ref().filter(|_| !self.stale)
     }
 
+    /// The named nodes of the tree that hold a byte, from the innermost
+    /// out, the root left out: each with its kind and its range of bytes.
+    /// Empty if the tree is not up to date with the text.
+    pub fn nodes_at(&self, byte: usize) -> Vec<(String, Range<usize>)> {
+        let Some(tree) = self.tree() else {
+            return Vec::new();
+        };
+        let root = tree.root_node();
+        let mut node = root.named_descendant_for_byte_range(byte, byte);
+        let mut found = Vec::new();
+        while let Some(here) = node {
+            if here.id() == root.id() {
+                break;
+            }
+            if here.is_named() {
+                found.push((here.kind().to_owned(), here.start_byte()..here.end_byte()));
+            }
+            node = here.parent();
+        }
+        found
+    }
+
     /// The tree in the notation of tree-sitter's tests, for debugging.
     pub fn sexp(&self) -> Option<String> {
         self.tree().map(|tree| tree.root_node().to_sexp())

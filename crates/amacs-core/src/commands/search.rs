@@ -21,8 +21,17 @@ pub fn search_lines(ed: &mut Editor) -> CmdResult {
     let current = text.line_of(ed.point());
     let mut candidates = Vec::new();
     let mut nearest = 0;
-    for line in 0..text.len_lines() {
-        let content = text.slice(text.line_start(line)..text.line_end(line));
+    // Only the lines of the part of the buffer that is seen, and of those
+    // at its ends only what is in it.
+    let bounds = ed.buffer().bounds();
+    let lines = text.line_of(bounds.start)..text.line_of(bounds.end) + 1;
+    for line in lines {
+        let start = text.line_start(line).max(bounds.start);
+        let end = text.line_end(line).min(bounds.end);
+        if start > end {
+            continue;
+        }
+        let content = text.slice(start..end);
         if content.trim().is_empty() {
             continue;
         }

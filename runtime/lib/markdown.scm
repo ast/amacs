@@ -180,6 +180,7 @@ item of a list."
  '(("TAB" markdown-tab) ("S-TAB" markdown-backtab) ("RET" list-item-newline)
    ("C-c C-c" markdown-do) ("C-c |" table-insert)
    ("C-c C-n" outline-next-heading) ("C-c C-p" outline-previous-heading)
+   ("C-x n s" outline-narrow-to-subtree)
    ("C-c C-u" outline-up-heading)
    ("C-c C-f" outline-forward-same-level) ("C-c C-b" outline-backward-same-level)
    ("C-c C-j" outline-goto-heading)

@@ -37,8 +37,11 @@ What I would take first, across the sections below:
 The small commands of Emacs were gone through on 2026-11-24; these are
 the ones that are still not there, the ones that need the core first.
 
-- [ ] Narrowing (`C-x n n`, `C-x n w`, `narrow-to-defun`): the core has to
-      keep a buffer to a part of its text, for point, search and display.
+- [ ] Narrowing is in since 2026-11-28 (`C-x n n`, `C-x n w`, `C-x n d`,
+      `C-x n s`). Left: `C-x 4 c` and indirect buffers, so that capture
+      and `C-c '` need not narrow the buffer of the file itself;
+      `narrow-to-page`; an undo outside the narrowed part is done, where
+      Emacs refuses it.
 - [ ] `repeat` (`C-x z`), which needs the last command with its argument
       and its keys, and `negative-argument` (`M--`).
 - [ ] Regular expressions in `C-s` (`search-lines`) and `C-c /`
@@ -52,8 +55,7 @@ the ones that are still not there, the ones that need the core first.
 - [ ] Buffers in the order they were last shown, for `next-buffer`,
       `previous-buffer` (now by name) and `bury-buffer`;
       `kill-current-buffer`, `kill-buffer-and-window` (`C-x 4 0`).
-- [ ] Sentences (`M-a`, `M-e`, `M-k`); definitions by the syntax tree
-      (`C-M-a`, `C-M-e`, `C-M-h`, `eval-defun`); the ring of marks
+- [ ] Sentences (`M-a`, `M-e`, `M-k`); `eval-defun`; the ring of marks
       (`C-u C-SPC`, `C-x C-SPC`).
 - [ ] `dabbrev-expand` (`M-/`), `overwrite-mode`, `capitalize-region`,
       `tabify` and `untabify`, `align-regexp`, `sort-fields`, the size of
@@ -211,9 +213,9 @@ order that seems most useful:
       mode of a tangled file; `#+PROPERTY: header-args`; running all
       blocks of a file; a block that runs for long cannot be stopped.
 - [ ] Capture and the journal are there since 2026-11-27
-      (`runtime/lib/org-capture.scm`). Left: the entry is written in a
-      buffer of its own and not in its place in the file, since there is no
-      narrowing; templates that ask questions (`%^{...}`), start a clock or
+      (`runtime/lib/org-capture.scm`); the entry is written in its place,
+      narrowed to, since 2026-11-28. Left: one capture at a time; templates
+      that ask questions (`%^{...}`), start a clock or
       take text from a web browser; a journal entry for another day.
 - [ ] The agenda: headings with states and dates over several files.
       `org-headings-in` reads a file without a buffer. Dates need parsing
