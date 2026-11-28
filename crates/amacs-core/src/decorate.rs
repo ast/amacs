@@ -177,6 +177,51 @@ impl Editor {
         marks
     }
 
+    /// Says in the echo area what the closing bracket before point opens
+    /// with, when that is above what the selected window shows: the line
+    /// of the opening bracket, and the line before it where the bracket
+    /// is alone on its own. Nothing is said over a message that is there,
+    /// nor while the minibuffer is in use.
+    pub(crate) fn show_paren_context(&mut self) {
+        let id = self.selected();
+        if self.echo().is_some() || self.minibuffer.is_some() || id == self.minibuffer_window() {
+            return;
+        }
+        let window = &self.windows[id];
+        let buffer_id = window.buffer;
+        let buffer = &self.buffers[buffer_id];
+        if !self.mode_on(buffer, SHOW_PAREN_MODE) {
+            return;
+        }
+        let point = buffer.marker(window.point);
+        let text = buffer.text();
+        if point == 0 || !matches!(text.char_at(point - 1), Some(')' | ']' | '}')) {
+            return;
+        }
+        let Some(&(open, true)) = self.paren_marks(buffer_id, point).get(1) else {
+            return;
+        };
+        // Where the window starts once point is in sight.
+        self.scroll_to_point(id);
+        let window = &self.windows[id];
+        let buffer = &self.buffers[buffer_id];
+        let text = buffer.text();
+        if open >= buffer.marker(window.start).max(buffer.bounds().start) {
+            return;
+        }
+        let line = text.line_of(open);
+        let of = |line: usize| text.slice(text.line_start(line)..text.line_end(line));
+        let mut context = of(line).trim().to_owned();
+        // A bracket alone on its line says little: the line before says
+        // what it opens.
+        if context.chars().count() == 1
+            && let Some(before) = (0..line).rev().map(of).find(|line| !line.trim().is_empty())
+        {
+            context = format!("{} {context}", before.trim());
+        }
+        self.message(format!("Matches {context}"));
+    }
+
     /// Works out what is laid over the chars `shown` of a window.
     pub(crate) fn decorations(
         &self,

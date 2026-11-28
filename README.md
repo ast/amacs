@@ -1137,7 +1137,9 @@ Four minor modes lay marks over the text. Turn them on in a mode hook with
 that it is paired with are marked, for the closing bracket before point or
 else the opening bracket at point. A bracket with no partner, or with one
 of another shape, as `(` with `]`, is marked as an error. Brackets in
-strings and comments are text. `(disable-mode! 'show-paren-mode)` in the
+strings and comments are text. When the opening bracket is above what
+the window shows, the echo area says its line: `Matches fn far(a: u8) {`.
+`(disable-mode! 'show-paren-mode)` in the
 init file turns it off; the faces are `show-paren-match` and
 `show-paren-mismatch`.
 

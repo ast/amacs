@@ -498,6 +498,7 @@ impl Editor {
         self.current_prefix = None;
         if is_command {
             self.run_hook("post-command-hook", Vec::new());
+            self.show_paren_context();
         }
     }
 

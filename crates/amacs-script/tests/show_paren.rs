@@ -151,3 +151,38 @@ fn a_partner_far_away_is_found_by_the_syntax_tree_only() {
     assert_eq!(columns(&h, "show-paren-match", 10), Vec::<usize>::new());
     assert_eq!(columns(&h, "show-paren-mismatch", 10), Vec::<usize>::new());
 }
+
+#[test]
+fn the_line_of_a_bracket_that_is_out_of_sight_is_said() {
+    let body = "    g(1);\n".repeat(30);
+    let mut h = Harness::new(60, 10);
+    h.eval("(switch-to-buffer \"far.rs\") (rust-mode)");
+    h.paste(&format!(
+        "fn far(a: u8) {{\n{body}}}\n\nfn brace()\n{{\n{body}}}\n"
+    ));
+    h.wait_until(|h| h.eval("(pair? (syntax-nodes-at 3))") == "#t");
+    // After the bracket that closes the first function, whose start is
+    // above the window.
+    h.eval("(goto-char (string-search (buffer-string) \"}\"))");
+    h.keys("C-f");
+    assert_eq!(h.echo(), "Matches fn far(a: u8) {");
+    // The next command says nothing of it.
+    h.keys("C-f");
+    assert_eq!(h.echo(), "");
+    // A bracket alone on its line is said with the line before it.
+    h.keys("M-> C-b");
+    assert_eq!(h.echo(), "Matches fn brace() {");
+    // A partner in sight is marked and not said.
+    h.eval("(goto-char (string-search (buffer-string) \"g(1)\"))");
+    h.keys("C-f C-f C-f C-f");
+    assert_eq!(h.echo(), "");
+    assert_eq!(columns(&h, "show-paren-match", 12).len(), 2);
+    // What a command says itself stays.
+    h.eval("(define-command (say) \"Say.\" (goto-char (+ 1 (string-search (buffer-string) \"}\"))) (message \"said\"))");
+    h.keys("M-x").type_text("say").keys("RET");
+    assert_eq!(h.echo(), "said");
+    // And nothing is said with the mode off.
+    h.eval("(disable-mode! 'show-paren-mode)");
+    h.keys("C-b C-f");
+    assert_eq!(h.echo(), "");
+}
