@@ -1,16 +1,59 @@
 # amacs
 
-An editor like Emacs. The core is written in Rust. Features are written
-in Scheme, and you can change them while the editor runs. The Scheme is
-the editor's own: see `docs/scheme.md`.
+**Emacs, written again from nothing: your keys and your habits, on a core
+of Rust that draws a frame in less than a millisecond, with everything else
+in a Scheme that you change while the editor runs.**
 
-The editor runs as a server. A terminal or a Wayland window connects to
-it and shows it.
+Nothing is installed after the editor is: git as magit shows it, a file
+manager, a real terminal, language servers, tree-sitter for 22 languages,
+Org with its agenda, files on other hosts by tramp's names, a Matrix
+client, a reader of feeds and a coding agent are in the one program.
+
+Try it now, without installing anything:
+
+    nix run github:ast/amacs -- README.md
 
 ![A chapter of The Count of Monte Cristo in a buffer, with the lines that contain a name listed below it](docs/images/editing.png)
 
-*A chapter of* The Count of Monte Cristo *in a buffer; `C-s` lists the
-lines that contain what is typed, and narrows as it grows.*
+*`C-s` lists the lines that contain what is typed, and narrows as it
+grows.*
+
+## Why try it
+
+- **Your hands know it already.** `C-x C-f`, `M-x`, the kill ring,
+  rectangles, keyboard macros, paredit, `C-x g`, `C-x d`, `C-c a`: the keys
+  of Emacs and of the packages that most people add to it.
+- **Everything is there from the start.** No package manager and no
+  afternoon of configuration. One init file in Scheme sets what you want
+  changed; `examples/init.scm` is a full one to start from.
+- **It is fast where it is felt.** A key press is a frame in under a
+  millisecond, also in a file of 20 000 lines, with syntax colours, the
+  partner of the bracket at point and brackets coloured by depth.
+- **You can change it while it runs.** Commands, keys, modes and hooks are
+  Scheme. Evaluate a definition and it is in force. Every procedure and
+  command says what it does and where it is defined (`C-h f`).
+- **One editor, many windows.** The editor is a server. Terminals and
+  Wayland windows are thin clients of it, and what you had open is there
+  when you come back.
+- **Nothing is lost.** Undo keeps every change as a tree, on disk, across
+  restarts. Files are saved safely, and recovered after a crash.
+- **A model can use it too.** `amacs-mcp` lets Claude or another model
+  press keys, read the screen and change the running editor: see
+  `docs/ai.md`.
+
+It is young, and one person's editor so far: "What is left" says plainly
+what it cannot do yet.
+
+## A look at it
+
+| | |
+|---|---|
+| ![Brackets in the colours of their depths](docs/images/brackets.png) | ![Errors from rust-analyzer, underlined and listed](docs/images/lsp.png) |
+| *Brackets by depth, and the partner of the one at point* | *A language server: errors as you type* |
+| ![The agenda of Org beside its file](docs/images/agenda.png) | ![A terminal beside a listing of its directory](docs/images/terminal.png) |
+| *Org and its agenda* | *A terminal that the file manager follows* |
+| ![The rooms of a Matrix account and one of them](docs/images/matrix.png) | ![The entries of feeds and one of them](docs/images/feeds.png) |
+| *Matrix: rooms, threads, reactions* | *Feeds, as elfeed reads them* |
 
 ## What it can do
 
@@ -478,6 +521,11 @@ the text, `%?` is where point goes, `%U` the date and time, `%u` the date
 region and `%a` a link to where the capture started. `prepend #t` puts the
 entry first under its heading.
 
+![A file of Org beside the agenda made of it: ten days, with what is scheduled and due on each](docs/images/agenda.png)
+
+*A file of tasks, and the agenda that is made of it: a deadline that is
+past, one that comes in six days, a task that repeats each week.*
+
 The agenda (`C-c a a`) shows the days of this week, from Monday, with what
 is scheduled, due and dated on each, from the files that the
 `org-agenda-files` option names: files and directories, under
@@ -515,6 +563,11 @@ Org is written in Scheme, in `runtime/lib/org.scm`, on libraries that
 Markdown uses too; `docs/extending.md` says how to add to it.
 
 ## Language servers
+
+![A buffer of Rust with four errors underlined, and the list of them with what rust-analyzer says of each](docs/images/lsp.png)
+
+*What rust-analyzer says of a buffer as it is typed, underlined in the text
+and listed by `M-x list-diagnostics`.*
 
 A buffer is attached to a language server when its mode's hook calls
 `lsp-ensure`. Servers are started once per project, which is the nearest
@@ -1027,6 +1080,11 @@ key each, a thread has a buffer of its own, and pictures show under their
 messages. Encrypted rooms are read and written as others are, once the
 device is verified with `M-x matrix-verify` or `M-x matrix-recover`.
 
+![The rooms of a Matrix account beside the messages of one of them](docs/images/matrix.png)
+
+*The rooms of an account, those of a space under it, and a room: a thread,
+a reaction, an answer and a message that was changed.*
+
 To set it up:
 
 ```scheme
@@ -1051,6 +1109,11 @@ is wrong, the keys and what the lines say; the editor's side is
 `runtime/lib/matrix.scm`.
 
 ## Feeds
+
+![An entry of a feed above the list of entries, those not read in bold](docs/images/feeds.png)
+
+*The entries of three feeds, those not read in bold, and one of them shown
+above: its HTML is drawn in the editor.*
 
 `C-x w` lists the entries of RSS, Atom and JSON feeds in one buffer, the
 newest first, as elfeed does in Emacs. The feeds and the tags that their
@@ -1132,6 +1195,11 @@ Four minor modes lay marks over the text. Turn them on in a mode hook with
 | `symbol-highlight-mode` | The other occurrences of the symbol at point |
 | `hl-todo-mode` | TODO, FIXME, NOTE and their kin, in comments |
 | `whitespace-mode` | Trailing whitespace and text past `whitespace-line-column` |
+
+![Scheme with each bracket in the colour of its depth, and the bracket before point marked with the one that opens it](docs/images/brackets.png)
+
+*Brackets in the colours of their depths, and the one before point marked
+with its partner.*
 
 `show-paren-mode` is on from the start: the bracket at point and the one
 that it is paired with are marked, for the closing bracket before point or
