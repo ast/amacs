@@ -1311,6 +1311,8 @@ that answer. Elsewhere, fold or open the section."
 (define (%acp-start! root fresh? open)
   ;; Starts an agent in a directory and shows its conversation. `open` is
   ;; called, with the session at hand, when the connection is made.
+  (when (file-remote? root)
+    (error (string-append "An agent is not run on a different host: this buffer is in " root)))
   (%acp-claim! root fresh?)
   (%acp-ensure-buffer)
   (%acp-connect root open)
@@ -1700,7 +1702,7 @@ writing the prompt."
     (list->vector
      (cons (json-object 'type "text" 'text text)
            (map (lambda (image)
-                  (let ((result (run-process "base64" (list "-w0" (car image)))))
+                  (let ((result (run-process-in 'local "base64" (list "-w0" (car image)))))
                     (%acp-enter! session)
                     (unless (eqv? (car result) 0)
                       (error (string-append "Could not read " (car image))))

@@ -53,8 +53,8 @@ archive, compressed or not, or a zip file."
 ;; Runs a program and returns what it wrote. It is an error if it failed.
 (define (%archive-run program . arguments)
   (let ((result (if (equal? program "unzip")
-                    (run-process "env" (cons %archive-utf-8 (cons program arguments)))
-                    (run-process program arguments))))
+                    (run-process-in 'local "env" (cons %archive-utf-8 (cons program arguments)))
+                    (run-process-in 'local program arguments))))
     (cond
       [(eqv? (car result) 0) (cadr result)]
       [(string-null? (string-trim (caddr result)))

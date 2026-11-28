@@ -135,6 +135,24 @@ fn window_arg(ed: &Editor, args: &[Value], index: usize) -> CmdResult<WindowId> 
 }
 
 /// An optional buffer-name argument, defaulting to the current buffer.
+/// Where a program is to run, as an optional argument says: `#f` or
+/// nothing for the working directory, a directory, or the symbol `local`.
+fn place_arg(ed: &Editor, args: &[Value], index: usize) -> CmdResult<amacs_core::Place> {
+    use amacs_core::Place;
+    Ok(match args.get(index) {
+        None | Some(Value::Bool(false)) => Place::Working,
+        Some(Value::Str(directory)) => Place::In(expand_path(directory, ed.working_directory())),
+        Some(Value::Sym(name)) if name == "local" => Place::Here,
+        Some(other) => {
+            return Err(wrong_type(
+                index,
+                "a directory, #f or the symbol local",
+                other,
+            ));
+        }
+    })
+}
+
 fn buffer_arg(ed: &Editor, args: &[Value], index: usize) -> CmdResult<BufferId> {
     if index >= args.len() {
         return Ok(ed.window().buffer);
@@ -548,7 +566,7 @@ pub const API: &[ApiFn] = api! {
                 .filter(|program| program.is_file());
             Ok(beside.map_or_else(|| name.to_owned(), |program| program.display().to_string()).into())
         };
-    "start-process" (2, Some(2)) "Start a program, with its arguments as a list of strings, and leave it to itself: nothing waits for it and what it writes is thrown away. For programs that show something of their own. An error if it cannot be started." =>
+    "start-process" (2, Some(2)) "Start a program, with its arguments as a list of strings, and leave it to itself: nothing waits for it and what it writes is thrown away. For programs that show something of their own, and so it runs on this machine, also where the working directory is on another host. An error if it cannot be started." =>
         |ed, args| {
             let Value::List(given) = &args[1] else {
                 return Err(wrong_type(1, "a list of strings", &args[1]));
@@ -1678,7 +1696,7 @@ pub const API: &[ApiFn] = api! {
                 .map_err(|error| CmdError::msg(format!("Cannot read random numbers: {error}")))?;
             Ok(Value::List(bytes.into_iter().map(|byte| Value::Int(i64::from(byte))).collect()))
         };
-    "%run-process" (3, Some(4)) "Start a program: its name, its arguments as a list of strings, the text for its standard input, and optionally environment variables to set, as a list of lists of a name and a value. Returns a promise for a list of the exit status, what it wrote to standard output and what it wrote to standard error." =>
+    "%run-process" (3, Some(5)) "Start a program: its name, its arguments as a list of strings, the text for its standard input, and optionally environment variables to set, as a list of lists of a name and a value, and where to run: #f for the working directory, a directory, or the symbol local for this machine whatever host the working directory is on. Returns a promise for a list of the exit status, what it wrote to standard output and what it wrote to standard error." =>
         |ed, args| {
             let Value::List(given) = &args[1] else {
                 return Err(wrong_type(1, "a list of strings", &args[1]));
@@ -1704,18 +1722,20 @@ pub const API: &[ApiFn] = api! {
                     .collect::<CmdResult<Vec<_>>>()?,
                 Some(other) => return Err(wrong_type(3, "a list of lists of two strings", other)),
             };
+            let place = place_arg(ed, args, 4)?;
             let id = ed.process_promise(
                 string(args, 0)?,
                 &arguments,
                 string(args, 2)?.to_owned(),
                 &variables,
+                &place,
             );
             Ok(Value::Int(id as i64))
         };
 
     // Processes that go on running
 
-    "%make-process" (8, Some(9)) "Start a program that goes on running: a name for it, the program, its arguments as a list of strings, the directory to run in or #f for the working directory, environment variables to set as a list of lists of a name and a value, a filter or #f, a sentinel or #f, #f for pipes or a list of columns and rows for a pseudo-terminal of that size, and optionally a filter for standard error or #f to merge it into the output. Returns the process's number. See `make-process`." =>
+    "%make-process" (8, Some(9)) "Start a program that goes on running: a name for it, the program, its arguments as a list of strings, the directory to run in, #f for the working directory or the symbol local for this machine whatever host the working directory is on, environment variables to set as a list of lists of a name and a value, a filter or #f, a sentinel or #f, #f for pipes or a list of columns and rows for a pseudo-terminal of that size, and optionally a filter for standard error or #f to merge it into the output. Returns the process's number. See `make-process`." =>
         |ed, args| {
             let pty = match &args[7] {
                 Value::Bool(false) => None,
@@ -1728,11 +1748,7 @@ pub const API: &[ApiFn] = api! {
                 other => return Err(wrong_type(7, "#f or a list of columns and rows", other)),
             };
             let arguments = strings(args, 2)?;
-            let directory = match &args[3] {
-                Value::Bool(false) => None,
-                Value::Str(dir) => Some(expand_path(dir, ed.working_directory())),
-                other => return Err(wrong_type(3, "a directory or #f", other)),
-            };
+            let place = place_arg(ed, args, 3)?;
             let environment = match &args[4] {
                 Value::List(pairs) => pairs
                     .iter()
@@ -1750,7 +1766,7 @@ pub const API: &[ApiFn] = api! {
                 string(args, 0)?,
                 string(args, 1)?,
                 &arguments,
-                directory,
+                &place,
                 &environment,
                 procedure_or_false(args, 5)?,
                 if args.len() > 8 { procedure_or_false(args, 8)? } else { None },

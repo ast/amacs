@@ -775,7 +775,13 @@ the editor has to the host, which is made first if there is none, and
 asks what it has to ask as for a file. A method gives a program a terminal
 with the words of its `(terminal ...)` list: `-t` for `ssh`, `podman` and
 `docker`. What the project has in `.envrc` here is not taken along; the
-variables that a program is given are set there.
+variables that a program is given are set there. What works on this
+machine still runs here, whatever the buffer: the program that opens a
+link or a file (`start-process`), `gpg` and `age`, the password store,
+`curl` for feeds, Matrix. In Scheme, `(run-process-in 'local program
+arguments)` and `'directory 'local` of `make-process` say so, and
+`(run-process-in directory ...)` runs on the host of a directory. A coding
+agent is not started for a project on another host.
 
 **Git**: `C-x g` shows the status of the repository of the current buffer,
 in sections that `TAB` folds. `s` and `u` stage and unstage the file or hunk

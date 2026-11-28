@@ -40,8 +40,7 @@ the ones that are still not there, the ones that need the core first.
 - [ ] Narrowing is in since 2026-11-28 (`C-x n n`, `C-x n w`, `C-x n d`,
       `C-x n s`). Left: `C-x 4 c` and indirect buffers, so that capture
       and `C-c '` need not narrow the buffer of the file itself;
-      `narrow-to-page`; an undo outside the narrowed part is done, where
-      Emacs refuses it.
+      `narrow-to-page`.
 - [ ] `repeat` (`C-x z`), which needs the last command with its argument
       and its keys, and `negative-argument` (`M--`).
 - [ ] Regular expressions in `C-s` (`search-lines`) and `C-c /`

@@ -18,6 +18,7 @@ use crate::decorate::{Label, Labels};
 use crate::editor::Editor;
 use crate::error::{CmdError, CmdResult};
 use crate::frame::FrameId;
+use crate::process::Place;
 use crate::script::Value;
 use crate::window::WindowId;
 
@@ -306,13 +307,16 @@ impl Editor {
 
     /// Starts a program and leaves it to itself: nothing is written to it,
     /// what it writes is thrown away, and when it ends is not known. For
-    /// programs that show something of their own, such as a viewer. It runs
-    /// in the working directory with the environment of its project, in a
+    /// programs that show something of their own, such as a viewer, and so
+    /// it runs on this machine, whatever host the working directory is on:
+    /// in the working directory if it is here, with the environment of its project, in a
     /// process group of its own, so that what is done to the editor's is
     /// not done to it.
     pub fn start_process(&mut self, program: &str, args: &[String]) -> CmdResult {
         use std::os::unix::process::CommandExt;
-        let mut command = self.launch(None, program, args, &[], false)?.command();
+        let mut command = self
+            .launch(&Place::Here, program, args, &[], false)?
+            .command();
         command.process_group(0);
         command
             .stdin(Stdio::null())
@@ -339,10 +343,11 @@ impl Editor {
         args: &[String],
         input: String,
         variables: &[(String, String)],
+        place: &Place,
     ) -> u64 {
         let id = self.new_promise();
         self.await_program(id);
-        let mut command = match self.launch(None, program, args, variables, false) {
+        let mut command = match self.launch(place, program, args, variables, false) {
             Ok(launch) => launch.command(),
             // A program that could not be run, to those who wait for it.
             Err(error) => {

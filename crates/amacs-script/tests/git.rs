@@ -226,6 +226,8 @@ fn a_commit_is_made_with_a_message_written_in_a_buffer() {
         h.mode_line()
     );
     assert!(h.text().contains("#   M  notes.txt"), "{}", h.text());
+    // The buffer of the message can be renamed and still commits.
+    h.eval("(set-buffer-name! \"message\")");
     h.type_text("Rewrite line two").keys("C-c C-c");
     h.wait_until(|h| h.text().contains("Recent commits (2)"));
     assert!(h.echo().contains("Rewrite line two"), "{}", h.echo());

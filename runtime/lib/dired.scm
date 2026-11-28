@@ -699,7 +699,8 @@ the flagged files."
     (%dired-carry-out (%dired-destinations paths answer) transfer done from)))
 
 (define (%dired-run program . arguments)
-  (let ((result (run-process program arguments)))
+  ;; For files of this machine: those of other hosts go by copy-file.
+  (let ((result (run-process-in 'local program arguments)))
     (unless (eqv? (car result) 0)
       (error (string-append program ": " (string-trim (caddr result)))))))
 

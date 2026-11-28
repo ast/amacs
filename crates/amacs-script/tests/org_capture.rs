@@ -229,6 +229,19 @@ fn a_capture_can_be_abandoned() {
     h.eval("(switch-to-buffer \"*scratch*\") (kill-buffer \"notes.org\")");
     std::fs::remove_file(&notes).unwrap();
 
+    // After the buffer was widened, where the entry is is not known:
+    // nothing is deleted.
+    std::fs::write(&notes, "* Other\ntext\n").unwrap();
+    h.eval(&format!("(find-file {:?})", notes.display().to_string()));
+    h.keys("C-c x").type_text("t").type_text("Kept");
+    h.keys("C-x n w C-c C-k");
+    assert!(h.echo().contains("the entry stays"), "{}", h.echo());
+    assert!(h.text().starts_with("* Other\ntext\n"), "{}", h.text());
+    assert!(h.text().contains("Kept"), "{}", h.text());
+    assert_eq!(h.eval("(minor-mode-enabled? 'org-capture-mode)"), "#f");
+    h.eval("(switch-to-buffer \"*scratch*\") (kill-buffer \"notes.org\")");
+    std::fs::remove_file(&notes).unwrap();
+
     // Only one entry is captured at a time.
     h.keys("C-c x").type_text("t");
     h.eval("(switch-to-buffer \"*scratch*\")");

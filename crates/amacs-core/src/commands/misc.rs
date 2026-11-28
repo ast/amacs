@@ -657,7 +657,7 @@ pub fn bookmark_delete(ed: &mut Editor) -> CmdResult {
 fn run_shell(ed: &mut Editor, command: &str, input: String) -> CmdResult<(String, bool)> {
     let mut shell = ed
         .launch(
-            None,
+            &crate::process::Place::Working,
             "sh",
             &["-c".to_owned(), command.to_owned()],
             &[],

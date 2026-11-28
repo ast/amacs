@@ -359,6 +359,45 @@ fn programs_run_in_the_directory_of_a_remote_buffer() {
     h.keys("M-!").type_text("pwd").keys("RET");
     assert_eq!(h.echo(), here.display().to_string());
 
+    // What works on this machine runs here, whatever the buffer: not in
+    // the directory there.
+    h.eval("(define local #f) (run-later (lambda () (set! local (run-process-in 'local \"pwd\" '()))))");
+    h.wait_until(|h| h.eval("local") != "#f");
+    assert!(h.eval("local").starts_with("(0 "), "{}", h.eval("local"));
+    assert!(
+        !h.eval("local").contains(&here.display().to_string()),
+        "{}",
+        h.eval("local")
+    );
+    let mark = dir.path().join("started");
+    h.eval(&format!(
+        "(start-process \"sh\" '(\"-c\" \"pwd > {}\"))",
+        mark.display()
+    ));
+    h.wait_until(|_| fs::read_to_string(&mark).is_ok_and(|text| text.ends_with('\n')));
+    assert_ne!(
+        fs::read_to_string(&mark).unwrap().trim(),
+        here.display().to_string()
+    );
+    // And a directory that is given decides, whatever the buffer.
+    h.eval(&format!(
+        "(define given #f) (run-later (lambda () (with-current-buffer \"*scratch*\" (set! given (run-process-in {:?} \"pwd\" '())))))",
+        there(dir.path())
+    ));
+    h.wait_until(|h| h.eval("given") != "#f");
+    assert_eq!(
+        h.eval("given"),
+        format!("(0 \"{}\\n\" \"\")", here.display())
+    );
+
+    // A terminal there has the directory there as its own.
+    h.eval("(term-start \"*there*\" '(\"sh\"))");
+    assert_eq!(
+        h.eval("(with-current-buffer \"*there*\" (working-directory))"),
+        format!("{:?}", there(dir.path()))
+    );
+    h.eval("(kill-buffer \"*there*\") (switch-to-buffer \"notes.txt\")");
+
     // A directory that is not there says so.
     h.eval(&format!(
         "(define gone #f) (run-later (lambda () (set! gone (with-current-buffer \"notes.txt\" (let ((p (make-process \"gone\" '(\"true\") 'directory {:?} 'sentinel (lambda (p status) (set! gone status)))))  #f)))))",

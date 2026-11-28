@@ -106,7 +106,9 @@ keys."
 ;;; Running the programs
 
 (define (%crypt-run program arguments input)
-  (run-process program arguments input (option 'crypt-environment)))
+  ;; On this machine, where the keys are, also for a file on another host:
+  ;; what is decrypted is not given to the host.
+  (run-process-in 'local program arguments input (option 'crypt-environment)))
 
 ;; Writes a file through a procedure that is given another name in the
 ;; same directory, and gives that the file's name if the procedure

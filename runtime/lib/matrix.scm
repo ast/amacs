@@ -612,7 +612,8 @@ shows its thread.")
             (make-process "matrix" (option 'matrix-program)
                           'filter %matrix-filter
                           'stderr %matrix-stderr
-                          'sentinel %matrix-sentinel))
+                          'sentinel %matrix-sentinel
+                          'directory 'local))
       (%matrix-request "start"
                        (json-object 'user user
                                     'homeserver (or (option 'matrix-homeserver) 'null)

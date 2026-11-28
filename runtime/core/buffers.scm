@@ -281,7 +281,7 @@ name already."
   ;; that a program can be run there with nothing to ask: ssh goes through
   ;; the connection that is there. What is asked on the way, a password
   ;; say, is asked as for a file.
-  (when (and (file-remote? directory) (not (file-connected? directory)))
+  (when (and (string? directory) (file-remote? directory) (not (file-connected? directory)))
     (%file-job 'directory directory)))
 
 (define (run-process program arguments . more)
@@ -289,15 +289,29 @@ name already."
 with the environment of the project, and waits for it while the editor
 goes on working. Where the working directory is on another host, the
 program runs there, through ssh or the other methods of its name, and the
-environment of the project here is not taken along. The first optional argument is text for its standard
-input. The second is environment variables to set for it, as a list of
-lists of a name and a value. Returns a list of the exit status, what it
-wrote to standard output and what it wrote to standard error. The status
-is #f if the program could not be run."
-  (%reach-host (working-directory))
+environment of the project here is not taken along; a program that works
+on what is on this machine is run with run-process-in and 'local. The
+first optional argument is text for its standard input. The second is
+environment variables to set for it, as a list of lists of a name and a
+value. Returns a list of the exit status, what it wrote to standard output
+and what it wrote to standard error. The status is #f if the program could
+not be run."
+  (apply run-process-in #f program arguments more))
+
+(define (run-process-in directory program arguments . more)
+  "Runs a program as run-process does, in a directory that is given: on
+the host of that directory, whatever the current buffer is. With the
+symbol local for the directory, the program runs on this machine also
+where the working directory is on another host: in the working directory
+if it is here, and else where the editor was started. That is for programs
+that work on what is here, as gpg does with the keys of the user and curl
+with files of this machine. #f for the directory is the working
+directory."
+  (%reach-host (or directory (working-directory)))
   (await (%run-process program arguments
                        (if (null? more) "" (car more))
-                       (if (or (null? more) (null? (cdr more))) '() (cadr more)))))
+                       (if (or (null? more) (null? (cdr more))) '() (cadr more))
+                       directory)))
 
 (define (process-lines program . arguments)
   "Runs a program with arguments and returns the lines it wrote. It is an

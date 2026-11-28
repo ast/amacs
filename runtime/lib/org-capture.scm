@@ -349,12 +349,13 @@ to where the capture started."
     ;; The entry ends its line, so that what comes after it stays as it was.
     (unless (equal? (char-after (- (point-max) 1)) "\n")
       (save-excursion (goto-char (point-max)) (insert "\n")))
-    (%widen)
     ;; As the editor saves a buffer: through the handler of the file if it
-    ;; has one.
-    (if (file-handler file)
-        (%save-handled buffer file #f)
-        (%save-buffer buffer file #f))
+    ;; has one. If that fails, the buffer is still narrowed to the entry.
+    (save-restriction
+      (%widen)
+      (if (file-handler file)
+          (%save-handled buffer file #f)
+          (%save-buffer buffer file #f)))
     (%org-capture-leave capture)
     (message "Captured to " (abbreviate-file-name file))))
 
@@ -362,11 +363,21 @@ to where the capture started."
   "Take the entry that is being captured out of its file again, with the
 headings that were made for it, and go back to where the capture started."
   (let ((capture (%org-capture-here)))
-    (let ((start (- (point-min) (list-ref capture 4))) (end (point-max)))
-      (%widen)
-      (delete-region start end))
-    (%org-capture-leave capture)
-    (message "The entry was abandoned")))
+    (cond
+     [(buffer-narrowed?)
+      ;; The narrowed part is the entry, whatever was done to it.
+      (let ((start (max 0 (- (point-min) (list-ref capture 4)))) (end (point-max)))
+        (%widen)
+        (delete-region start end))
+      (%org-capture-leave capture)
+      (message "The entry was abandoned")]
+     [else
+      ;; Without the narrowing, where the entry is is not known: nothing
+      ;; is deleted.
+      (set! %org-capture #f)
+      (disable-mode! 'org-capture-mode)
+      (set-mode-line-text! #f)
+      (message "The buffer is not narrowed to the entry now: the entry stays. Delete it yourself.")])))
 
 (define-key 'org-capture-mode "C-c C-c" 'org-capture-finish)
 (define-key 'org-capture-mode "C-c C-k" 'org-capture-abandon)

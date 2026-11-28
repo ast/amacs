@@ -434,7 +434,8 @@ can follow, so that a chain such as ssh:evo|sudo:: needs no memory."
 ;; if ssh does not say. `options` are the words for ssh before the host,
 ;; `user` and `port` are those of the step, or #f.
 (define (%ssh-settings options user port host)
-  (let ((result (run-process
+  (let ((result (run-process-in
+                 'local
                  "ssh"
                  (append options
                          (if user (list "-l" user) '())
@@ -465,7 +466,8 @@ can follow, so that a chain such as ssh:evo|sudo:: needs no memory."
       (cond [(null? files) #f]
             [(and (not (string-null? (car files)))
                   (file-exists? (expand-file-name (car files)))
-                  (eqv? 0 (car (run-process
+                  (eqv? 0 (car (run-process-in
+                                'local
                                 "ssh-keygen"
                                 (list "-F" name "-f" (expand-file-name (car files)))))))
              #t]

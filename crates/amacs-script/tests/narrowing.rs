@@ -197,3 +197,45 @@ fn scrolling_stops_at_the_ends_of_the_narrowed_part() {
     let shown: Vec<String> = (0..8).map(|row| h.screen.row(row)).collect();
     assert_eq!(shown[0], "line 20", "{shown:?}");
 }
+
+#[test]
+fn undo_does_not_reach_outside_the_narrowed_part() {
+    let mut h = with_text("one\ntwo\nthree\n");
+    h.keys("X");
+    h.eval("(narrow-to-region 5 9)");
+    h.keys("M-<").type_text("ab");
+    h.keys("C-/");
+    assert_eq!(text(&mut h), "Xone\ntwo\nthree\n");
+    // The next change to undo is outside: it stays, and is said.
+    h.keys("C-/");
+    assert!(
+        h.echo().contains("outside the narrowed part"),
+        "{}",
+        h.echo()
+    );
+    assert_eq!(text(&mut h), "Xone\ntwo\nthree\n");
+    // Widened, it is undone.
+    h.keys("C-x n w C-/");
+    assert_eq!(text(&mut h), "one\ntwo\nthree\n");
+}
+
+#[test]
+fn a_statement_or_a_name_of_a_type_is_no_definition() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("lib.rs");
+    let source = "fn one(x: String) -> u8 {\n    let y = 1;\n    println!(\"{x}\");\n    y\n}\n";
+    std::fs::write(&file, source).unwrap();
+    let mut h = Harness::new(60, 12);
+    h.eval(&format!("(find-file {:?})", file.display().to_string()));
+    h.wait_until(|h| h.eval("(pair? (syntax-nodes-at 1))") == "#t");
+    let whole = format!("(0 {})", source.len() - 1);
+    for place in ["String", "let y", "println", "    y"] {
+        assert_eq!(
+            h.eval(&format!(
+                "(definition-at (string-search (buffer-string) {place:?}))"
+            )),
+            whole,
+            "{place}"
+        );
+    }
+}

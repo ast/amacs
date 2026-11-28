@@ -67,6 +67,7 @@ pub use frame::FrameId;
 pub use keymap::{Keymap, Lookup};
 pub use lsp::ServerConfig;
 pub use minibuffer::Accepted;
+pub use process::Place;
 pub use script::{FUNDAMENTAL_MODE, ScriptCall, ScriptFn, ScriptOutcome, ScriptTarget, Value};
 pub use telemetry::Stat;
 

@@ -150,6 +150,20 @@ pub struct Buffer {
     tick: u64,
 }
 
+/// Whether changes made one after the other all lie within a part of a
+/// text: each is a position, how many chars are taken out there and how
+/// many are put in. The part grows and shrinks with them.
+fn steps_within(bounds: &Range<usize>, steps: impl Iterator<Item = (usize, usize, usize)>) -> bool {
+    let mut end = bounds.end;
+    for (pos, removed, added) in steps {
+        if pos < bounds.start || pos + removed > end {
+            return false;
+        }
+        end = end - removed + added;
+    }
+    true
+}
+
 impl Buffer {
     pub fn new(name: impl Into<String>) -> Self {
         Self::with_text(name, Text::new())
@@ -977,9 +991,25 @@ impl Buffer {
     /// Undoes one transaction. Returns where point should go.
     pub fn undo(&mut self) -> CmdResult<Option<usize>> {
         self.check_writable()?;
+        let bounds = self.restriction.is_some().then(|| self.bounds());
         let Some(txn) = self.undo.undo() else {
             return Ok(None);
         };
+        // What is outside the narrowed part is not changed, as in Emacs:
+        // the history stays where it was.
+        let steps = txn.edits.iter().rev().map(|edit| {
+            (
+                edit.pos,
+                edit.inserted.chars().count(),
+                edit.deleted.chars().count(),
+            )
+        });
+        if bounds.is_some_and(|bounds| !steps_within(&bounds, steps)) {
+            self.undo.redo();
+            return Err(CmdError::msg(
+                "The changes to undo are outside the narrowed part of the buffer",
+            ));
+        }
         for edit in txn.edits.iter().rev() {
             let inserted = edit.inserted.chars().count();
             let mut parts = Parts {
@@ -1094,9 +1124,23 @@ impl Buffer {
     /// Redoes one transaction. Returns where point should go.
     pub fn redo(&mut self) -> CmdResult<Option<usize>> {
         self.check_writable()?;
+        let bounds = self.restriction.is_some().then(|| self.bounds());
         let Some(txn) = self.undo.redo() else {
             return Ok(None);
         };
+        let steps = txn.edits.iter().map(|edit| {
+            (
+                edit.pos,
+                edit.deleted.chars().count(),
+                edit.inserted.chars().count(),
+            )
+        });
+        if bounds.is_some_and(|bounds| !steps_within(&bounds, steps)) {
+            self.undo.undo();
+            return Err(CmdError::msg(
+                "The changes to redo are outside the narrowed part of the buffer",
+            ));
+        }
         for edit in &txn.edits {
             let deleted = edit.deleted.chars().count();
             let mut parts = Parts {

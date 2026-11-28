@@ -297,3 +297,60 @@ fn headings_are_scheduled_and_given_deadlines() {
         "((\"One\" \"2030-01-02\") (\"Two\" #f))"
     );
 }
+
+#[test]
+fn dates_that_are_wrong_or_long_past_do_not_stop_the_agenda() {
+    let (mut h, dir) = setup();
+    let old = day(&mut h, -1200, "");
+    std::fs::write(
+        dir.path().join("tasks/inbox.org"),
+        format!(
+            "* TODO Wrong\nSCHEDULED: <tomorrow>\n* TODO Half\nDEADLINE: <2026-1-5> SCHEDULED: {old}\n\
+             * TODO Ancient\nSCHEDULED: {old}\n* TODO Late\nDEADLINE: {old}\n"
+        ),
+    )
+    .unwrap();
+    h.keys("C-c a a");
+    let text = h.text();
+    assert!(text.contains("Sched.1200x: TODO Ancient"), "{text}");
+    assert!(text.contains("Sched.1200x: TODO Half"), "{text}");
+    assert!(text.contains("1200 d. ago: TODO Late"), "{text}");
+    assert!(!text.contains("Wrong"), "{text}");
+    // The label has its face from where it starts.
+    h.eval("(goto-char (string-search (buffer-string) \"Sched.1200x: TODO Ancient\"))");
+    h.keys("C-c a t");
+    assert_eq!(h.text().lines().count(), 5, "{}", h.text());
+}
+
+#[test]
+fn a_state_is_changed_in_a_buffer_that_is_narrowed_elsewhere() {
+    let (mut h, dir) = setup();
+    h.eval("(set-option! 'org-todo-keywords '((\"TODO\") (\"DONE\")))");
+    let today = day(&mut h, 0, "");
+    let file = dir.path().join("tasks/inbox.org");
+    std::fs::write(
+        &file,
+        format!("* TODO Milk\nSCHEDULED: {today}\n* TODO Project\ntext\n"),
+    )
+    .unwrap();
+    h.eval(&format!("(find-file {:?})", file.display().to_string()));
+    h.eval("(goto-char (string-search (buffer-string) \"* TODO Project\")) (outline-narrow-to-subtree)");
+    h.keys("C-c a a n t");
+    let text = eval_string(&mut h, "(buffer-string \"inbox.org\")");
+    assert!(text.starts_with("* DONE Milk\n"), "{text}");
+    assert!(text.contains("* TODO Project\n"), "{text}");
+    // The narrowing is as it was.
+    assert_eq!(
+        eval_string(
+            &mut h,
+            "(with-current-buffer \"inbox.org\" (buffer-substring (point-min) (point-max)))"
+        ),
+        "* TODO Project\ntext\n"
+    );
+    // RET widens to go to a heading outside it.
+    h.keys("RET");
+    assert_eq!(
+        h.eval("(list (buffer-name) (point) (buffer-narrowed?))"),
+        "(\"inbox.org\" 0 #f)"
+    );
+}

@@ -300,7 +300,7 @@ new one."
                             (list "--" feed))))
     (make-directory (%feeds-file "fetch"))
     (when (file-exists? body) (delete-file body))
-    (let* ((result (run-process (option 'feeds-curl-program) arguments))
+    (let* ((result (run-process-in 'local (option 'feeds-curl-program) arguments))
            (status (car result))
            (code (string-trim (cadr result))))
       (cond

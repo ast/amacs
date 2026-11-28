@@ -21,11 +21,11 @@
 (define (git-run root input . arguments)
   "Runs git in a repository with some arguments and text for its standard
 input. Returns a list of the exit status, what it wrote and what it wrote
-to standard error. A repository on another host is worked on there: git
-runs on the host of the current buffer's directory, which must be that of
-the repository."
-  (let ((result (run-process "git" (append (list "-C" (file-local-name root)) arguments)
-                             input)))
+to standard error. A repository on another host is worked on there,
+whatever the current buffer is."
+  (let ((result (run-process-in root "git"
+                                (append (list "-C" (file-local-name root)) arguments)
+                                input)))
     (set! %git-runs
           (list-head (cons (cons arguments result) %git-runs) 40))
     result))
@@ -77,7 +77,9 @@ git's own words, if git fails."
 (define %git-views (make-hash-table))
 
 (add-hook! 'rename-buffer-hook
-  (lambda (old new) (move-buffer-key! %git-views old new)))
+  (lambda (old new)
+    (move-buffer-key! %git-views old new)
+    (move-buffer-key! %git-commits old new)))
 
 (define (git-view)
   "What git knows about the current buffer. It is an error if the buffer is
@@ -779,9 +781,12 @@ worked out when a file is visited and when it is saved.")
    (%lines diff)))
 
 (define (%git-gutter-update-buffer name file)
-  (let* ((result (run-process "git" (list "-C" (file-local-name (file-name-directory file))
-                                          "diff" "--no-color" "--no-ext-diff"
-                                          "--unified=0" "--" (file-local-name file))))
+  ;; git runs where the file is, whatever buffer is the current one now.
+  (let* ((directory (file-name-directory file))
+         (result (run-process-in directory "git"
+                                 (list "-C" (file-local-name directory)
+                                       "diff" "--no-color" "--no-ext-diff"
+                                       "--unified=0" "--" (file-local-name file))))
          ;; A file that git does not know, or no repository: no marks.
          (signs (if (eqv? (car result) 0) (%git-gutter-signs (cadr result)) '())))
     ;; Git took a moment; the buffer may be gone.

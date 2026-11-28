@@ -105,7 +105,13 @@ impl Editor {
             },
         );
         self.terminals.by_process.insert(process, buffer);
-        if let Some(directory) = self.terminal_directory(buffer) {
+        // A program on another host is in the directory that it was
+        // started in, as far as is known here.
+        let directory = match self.process_remote_directory(process) {
+            Ok(Some(remote)) => Some(remote.to_owned()),
+            _ => self.terminal_directory(buffer),
+        };
+        if let Some(directory) = directory {
             self.buffers[buffer].directory = Some(directory);
         }
         self.terminal_sync(buffer);
@@ -156,9 +162,14 @@ impl Editor {
         self.terminal_follow_directory(buffer);
     }
 
-    /// The directory that the program of a terminal is in.
+    /// The directory that the program of a terminal is in, if the program
+    /// runs on this machine: of one on another host, what runs here is
+    /// the program that reaches the host, and where that is says nothing.
     fn terminal_directory(&self, buffer: BufferId) -> Option<PathBuf> {
         let process = self.terminal_process(buffer)?;
+        if matches!(self.process_remote_directory(process), Ok(Some(_))) {
+            return None;
+        }
         process_directory(self.process_pid(process).ok()?)
     }
 

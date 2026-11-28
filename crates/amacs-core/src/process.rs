@@ -83,6 +83,10 @@ impl Drop for ProcessState {
 struct Process {
     name: String,
     program: String,
+    /// The directory on another host that the program was started in, if
+    /// it runs there: what has `pid` is then the program that reaches the
+    /// host, `ssh` say.
+    remote: Option<PathBuf>,
     pid: u32,
     /// Where to send input; `None` once the input has been closed.
     input: Option<Sender<Vec<u8>>>,
@@ -120,6 +124,20 @@ struct Spawned {
 
 type Variables = [(String, Option<String>)];
 
+/// Where a program is to run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Place {
+    /// In the working directory, on the host that it is on.
+    Working,
+    /// On this machine, whatever host the working directory is on: in the
+    /// working directory if it is here, and else in the directory that
+    /// the editor was started in. For programs that work on what is here:
+    /// the screen, the keys of the user, files of this machine.
+    Here,
+    /// In a directory, on the host that it is on.
+    In(PathBuf),
+}
+
 /// What to run on this machine for a program that is to run in a
 /// directory, which may be on another host.
 pub(crate) struct Launch {
@@ -128,6 +146,8 @@ pub(crate) struct Launch {
     /// Where it starts here: the directory if it is on this machine.
     pub directory: Option<PathBuf>,
     pub variables: Vec<(String, Option<String>)>,
+    /// The directory on another host that the program runs in, if it does.
+    pub remote: Option<PathBuf>,
 }
 
 impl Launch {
@@ -149,8 +169,7 @@ impl Launch {
 }
 
 impl Editor {
-    /// How to run a program with arguments in a directory (default the
-    /// working directory). Here, it runs there with the environment of the
+    /// How to run a program with arguments in a place. Here, it runs there with the environment of the
     /// directory's project and `variables` over it. On another host, what
     /// runs here is the command of the methods of the name, `ssh` say,
     /// which runs the program there, in the directory, with `variables`
@@ -161,14 +180,24 @@ impl Editor {
     /// Scheme of `make-process` and `run-process` makes first.
     pub(crate) fn launch(
         &mut self,
-        directory: Option<&Path>,
+        place: &Place,
         program: &str,
         args: &[String],
         variables: &[(String, String)],
         terminal: bool,
     ) -> CmdResult<Launch> {
-        let directory =
-            directory.map_or_else(|| self.working_directory().to_owned(), Path::to_owned);
+        let directory = match place {
+            Place::Working => self.working_directory().to_owned(),
+            Place::In(directory) => directory.clone(),
+            Place::Here => {
+                let working = self.working_directory();
+                if crate::file_system::is_remote(working) {
+                    self.default_directory.clone()
+                } else {
+                    working.to_owned()
+                }
+            }
+        };
         match crate::file_system::remote(&directory) {
             Ok(None) => {
                 let mut all: Vec<(String, Option<String>)> = match self.environment(&directory) {
@@ -185,6 +214,7 @@ impl Editor {
                     args: args.to_vec(),
                     directory: directory.is_dir().then_some(directory),
                     variables: all,
+                    remote: None,
                 })
             }
             Ok(Some(remote)) => {
@@ -204,6 +234,7 @@ impl Editor {
                     args: rest.to_vec(),
                     directory: None,
                     variables: Vec::new(),
+                    remote: Some(directory),
                 })
             }
             Err(error) => Err(CmdError::msg(error.to_string())),
@@ -376,7 +407,7 @@ fn signal_named(name: &str) -> CmdResult<Signal> {
 
 impl Editor {
     /// Starts a program that goes on running. It gets its arguments, runs
-    /// in `directory` (the working directory if `None`) with the
+    /// in a place with the
     /// environment of that directory's project and `environment` on top,
     /// in a process group of its own. With `pty`, the size of a terminal,
     /// it runs on a pseudo-terminal of that size, and its standard error
@@ -389,20 +420,15 @@ impl Editor {
         name: &str,
         program: &str,
         args: &[String],
-        directory: Option<PathBuf>,
+        place: &Place,
         environment: &[(String, String)],
         filter: Option<ScriptFn>,
         stderr_filter: Option<ScriptFn>,
         sentinel: Option<ScriptFn>,
         pty: Option<(u16, u16)>,
     ) -> CmdResult<u64> {
-        let launch = self.launch(
-            directory.as_deref(),
-            program,
-            args,
-            environment,
-            pty.is_some(),
-        )?;
+        let launch = self.launch(place, program, args, environment, pty.is_some())?;
+        let remote = launch.remote.clone();
         let spawned = match pty {
             Some((cols, rows)) => spawn_on_pty(
                 &launch.program,
@@ -461,6 +487,7 @@ impl Editor {
             Process {
                 name: name.to_owned(),
                 program: program.to_owned(),
+                remote,
                 pid: spawned.pid,
                 input,
                 filter,
@@ -503,6 +530,12 @@ impl Editor {
 
     pub fn process_program(&self, id: u64) -> CmdResult<&str> {
         Ok(&self.process(id)?.program)
+    }
+
+    /// The directory on another host that a process's program was started
+    /// in, or `None` for a program of this machine.
+    pub fn process_remote_directory(&self, id: u64) -> CmdResult<Option<&Path>> {
+        Ok(self.process(id)?.remote.as_deref())
     }
 
     pub fn process_pid(&self, id: u64) -> CmdResult<u32> {
@@ -732,6 +765,7 @@ mod tests {
         Process {
             name: "p".into(),
             program: "p".into(),
+            remote: None,
             pid: 1,
             input: None,
             filter: None,

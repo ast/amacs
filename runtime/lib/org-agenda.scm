@@ -356,9 +356,18 @@ given (default today)."
     (let ((match (regexp-search "(SCHEDULED|DEADLINE|CLOSED):[ \\t]*" line at)))
       (if (not match)
           found
-          (let ((stamp (car (org-timestamps-in line (cadr (car match))))))
-            (loop (org-timestamp-to stamp)
-                  (cons (cons (%org-group line match 1) stamp) found)))))))
+          ;; What stands after the keyword is its timestamp only if it is
+          ;; one: a keyword with something else in its brackets says
+          ;; nothing.
+          (let* ((after (cadr (car match)))
+                 (stamps (org-timestamps-in line after))
+                 (stamp (and (pair? stamps)
+                             (= (org-timestamp-from (car stamps)) after)
+                             (car stamps))))
+            (if stamp
+                (loop (org-timestamp-to stamp)
+                      (cons (cons (%org-group line match 1) stamp) found))
+                (loop after found)))))))
 
 (define (org-entries-in text . file)
   "The headings of a text of Org with their dates, in order, as org-entry
@@ -543,7 +552,10 @@ the span before, . today, g makes the agenda anew, and q leaves it."
                    ""
                    (string-append "  :" (string-join (org-entry-tags entry) ":") ":"))))
     (string-append "  " category time
-                   (if (string-null? label) "" (string-pad-right label 12))
+                   ;; A label is 12 wide, or as long as it is.
+                   (cond [(string-null? label) ""]
+                         [(< (string-length label) 12) (string-pad-right label 12)]
+                         [else label])
                    state (org-entry-title entry) tags)))
 
 (define (%org-agenda-start day)
@@ -584,7 +596,10 @@ the span before, . today, g makes the agenda anew, and q leaves it."
                                        (let* ((entry (car item))
                                               (line (%org-agenda-line entry (cadr item) (caddr item)
                                                                      (list-ref item 4)))
-                                              (label-start (string-search line (caddr item) 14)))
+                                              ;; After the category, and the time
+                                              ;; if there is one.
+                                              (label-start (min (string-length line)
+                                                                (+ 14 (if (cadr item) 12 0)))))
                                          (list line entry
                                                (list (list 2 14 'org-agenda-category)
                                                      (list label-start (string-length line)
@@ -673,8 +688,13 @@ t for all that is still to do."
     ;; is done to it now needs it at once.
     (unless (eq? (major-mode) 'org-mode)
       (org-mode))
-    ;; A heading that is folded away is shown, as point is on it.
-    (goto-char (min (org-entry-pos entry) (point-max)))))
+    ;; A heading outside the part that the buffer is narrowed to is gone
+    ;; to all the same: the buffer is widened for it.
+    (let ((pos (org-entry-pos entry)))
+      (when (and (buffer-narrowed?) (or (< pos (point-min)) (>= pos (point-max))))
+        (widen))
+      ;; A heading that is folded away is shown, as point is on it.
+      (goto-char (min pos (point-max))))))
 
 (define-command (org-agenda-switch-to)
   "Go to the heading of this line of the agenda."
@@ -694,8 +714,16 @@ does in its file, and make the agenda anew."
   (let ((entry (%org-agenda-here)))
     (save-window-buffer
      (lambda ()
-       (%org-agenda-visit entry)
-       (org-todo)))
+       ;; In the whole text, and with the narrowing of its buffer put
+       ;; back: a heading outside the narrowed part is still the one that
+       ;; is changed.
+       (find-file (or (org-entry-file entry) (error "The heading is in no file")))
+       (unless (eq? (major-mode) 'org-mode)
+         (org-mode))
+       (save-restriction
+         (%widen)
+         (goto-char (min (org-entry-pos entry) (point-max)))
+         (org-todo))))
     (%org-agenda-draw!)))
 
 (define (save-window-buffer thunk)

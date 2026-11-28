@@ -637,10 +637,12 @@ is not shown, and commands neither see it nor change it."
   (%widen))
 
 (define-option 'definition-node-pattern
-  "function|method|class|struct|enum|union|trait|impl|interface|module|macro|definition|declaration|_item$|^object$|^type_|^let_|^binding$"
+  "^(function|method|class|struct|enum|union|trait|impl|interface|module|mod|namespace|macro|type|const|static|constructor|generator_function|decorated|object|package|protocol|extension|instance|data|newtype|abstract_class|type_alias|test)_(item|definition|declaration)$|^binding$"
   "A regular expression that the kind of a node of the syntax tree matches
 if the node is a definition, for narrow-to-defun, mark-defun, C-M-a and
-C-M-e: function_item in Rust and class_definition in Python, say.")
+C-M-e: function_item in Rust, class_definition in Python and
+method_declaration in Go, say. It matches whole kinds, so that a call of a
+function or the name of a type is no definition.")
 
 (define (definition-at . pos)
   "The definition that a position (default point) is in, by the syntax

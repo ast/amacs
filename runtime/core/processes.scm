@@ -36,7 +36,9 @@ properties, each a symbol and a value:
   'directory   where to run; the working directory unless given. On
                another host the program runs there, through ssh or the
                other methods of the name; a connection is made first if
-               there is none
+               there is none. The symbol local is this machine, also
+               where the working directory is on another host, for a
+               program that works on what is here
   'environment environment variables to set, over those of the
                directory's project: a list of lists of a name and a value
   'pty         #t, or a list of columns and rows, to run the program on a

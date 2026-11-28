@@ -170,7 +170,7 @@ what it is, for the message."
   (file-exists? (%pass-join (pass-store) ".git")))
 
 (define (%pass-git . arguments)
-  (let ((result (run-process "git" (append (list "-C" (pass-store)) arguments))))
+  (let ((result (run-process-in 'local "git" (append (list "-C" (pass-store)) arguments))))
     (unless (eqv? (car result) 0)
       (error (string-append
               "git: "
