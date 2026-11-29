@@ -17,6 +17,7 @@ use tree_sitter::{
 use crate::highlight::{Capture, Highlight};
 use crate::languages::{Grammar, Injections, Language};
 use crate::org::Org;
+use crate::rules::Rules;
 
 /// Texts longer than this many bytes are not parsed, since the first parse
 /// would hold up the editor for too long.
@@ -34,6 +35,14 @@ pub struct Highlights {
 }
 
 impl Highlights {
+    /// A range of bytes with no highlights yet.
+    pub(crate) fn plain(range: Range<usize>) -> Highlights {
+        Highlights {
+            start: range.start,
+            bytes: vec![0; range.len()],
+        }
+    }
+
     /// The highlights of a range within these.
     fn part(&self, range: Range<usize>) -> Highlights {
         Highlights {
@@ -98,6 +107,38 @@ impl Highlights {
     }
 }
 
+/// What is known of a text in a language that is read line by line: Org,
+/// and the languages that are read by rules.
+pub(crate) trait Lines: Send + Sync {
+    /// Takes the words of the states of a heading, where headings have
+    /// states.
+    fn set_keywords(&mut self, _not_done: Vec<String>, _done: Vec<String>) {}
+
+    /// Finds what takes knowing more than one line, after the text has
+    /// changed.
+    fn scan(&mut self, _text: &Text) {}
+
+    /// The headings of the text, in order: the byte that each starts at,
+    /// and its level.
+    fn headings(&self) -> &[(usize, usize)] {
+        &[]
+    }
+
+    /// The bytes of the text that are markup, in order.
+    fn markup(&self, _text: &Text) -> Vec<Range<usize>> {
+        Vec::new()
+    }
+
+    /// Paints the highlights of the lines that hold the bytes asked for.
+    fn paint(&self, text: &Text, out: &mut Highlights);
+}
+
+impl Lines for &'static Rules {
+    fn paint(&self, text: &Text, out: &mut Highlights) {
+        Rules::paint(self, text, 0..text.len_bytes(), out);
+    }
+}
+
 /// A buffer's syntax tree. A language that is read line by line, as Org
 /// is, has no tree, and what is known of its text instead.
 pub struct Syntax {
@@ -105,7 +146,7 @@ pub struct Syntax {
     grammar: Option<&'static Grammar>,
     parser: Parser,
     tree: Option<Tree>,
-    lines: Option<Org>,
+    lines: Option<Box<dyn Lines>>,
     /// The chars that are markup, as of the last [`Syntax::update_markup`],
     /// and whether the text has changed since.
     markup: Vec<Range<usize>>,
@@ -231,8 +272,10 @@ impl Syntax {
     /// grammar and is not read line by line either.
     pub fn new(language: &'static Language) -> Option<Self> {
         let mut parser = Parser::new();
-        let (grammar, lines) = if language.by_lines {
-            (None, Some(Org::default()))
+        let (grammar, lines): (_, Option<Box<dyn Lines>>) = if language.by_lines {
+            (None, Some(Box::new(Org::default())))
+        } else if let Some(rules) = &language.rules {
+            (None, Some(Box::new(rules)))
         } else {
             let grammar = language.compiled()?;
             parser.set_language(&grammar.language).ok()?;
@@ -910,10 +953,7 @@ impl Syntax {
     }
 
     fn paint(&self, text: &Text, range: Range<usize>) -> Highlights {
-        let mut out = Highlights {
-            start: range.start,
-            bytes: vec![0; range.len()],
-        };
+        let mut out = Highlights::plain(range.clone());
         if let Some(lines) = self.lines.as_ref().filter(|_| !self.stale) {
             lines.paint(text, &mut out);
             return out;
@@ -1185,6 +1225,16 @@ pub(crate) fn paint_ranges(
     text: &Text,
     out: &mut Highlights,
 ) {
+    if let Some(rules) = &language.rules {
+        for range in ranges {
+            let bytes = range.start_byte..range.end_byte;
+            if whole {
+                out.fill(bytes.clone(), None);
+            }
+            rules.paint(text, bytes, out);
+        }
+        return;
+    }
     let Some(grammar) = language.compiled() else {
         return;
     };

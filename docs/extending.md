@@ -484,6 +484,63 @@ each of its buffers it keeps itself, in a hash table by buffer name. What it
 has to say about a buffer in few words goes on the mode line after the
 modes: `(set-mode-line-text! "[working]")`, and `#f` to take it away.
 
+## Modes for files, and languages
+
+Which mode a file opens in is said in three ways, and `(auto-mode name
+[first-line])` gives the answer:
+
+```scheme
+(add-auto-mode! ".rasi" 'css-mode)           ; names that end so
+(add-auto-mode! "Brewfile" 'ruby-mode)       ; that name, in any directory
+(add-interpreter-mode! "fish" 'sh-mode)      ; #!/usr/bin/env fish
+(add-auto-mode-function!                     ; anything else
+ (lambda (file first-line)
+   (and (string-search file "/etc/nginx/") 'conf-mode)))
+```
+
+A pattern that starts with a dot is the end of a name, any other a whole
+name. The procedures are asked first, then whole names, then endings, then
+the program of the first line; of two of a kind, the one added last
+decides. A procedure returns `#f` to leave the choice to the others.
+
+A mode for a language is `(define-language-mode name parent "Pretty"
+"language" offset)`. The languages with grammars are part of the editor.
+A format without one gets a language from rules:
+
+```scheme
+(define-rule-language "gitignore"
+  'comment "#"
+  'rules '(("^#.*" comment)
+           ("\\\\." escape)
+           ("^!" keyword)
+           ("\\*\\*|[*?]" operator)
+           ("\\[[^\\]]*\\]" regexp)))
+(define-language-mode gitignore-mode conf-mode "Gitignore" "gitignore" 2)
+(add-auto-mode! ".gitignore" 'gitignore-mode)
+```
+
+A rule is a regular expression and how to draw what it matches: a kind of
+syntax for the whole match, or `(group kind)` lists, as in
+`("^(\\w+)\\s*(=)" (1 property) (2 operator))`. The kinds are the names
+of the faces of syntax: `comment`, `string`, `keyword`, `number`,
+`constant`, `type`, `property`, `operator`, `function-name`, `builtin`,
+`variable-name`, `preprocessor`, `heading`, `link`, `diff-added` and
+`diff-removed` among them; `(syntax-at pos)` says the one at a position.
+
+A line is read from its start. Of the rules, the one that matches first in
+what is left of the line takes its match, the earlier of two that match at
+the same place, and the reading goes on after it: a `#` in a string starts
+no comment if a rule for strings comes to the string first. A rule with no
+kind takes its match and draws nothing. No rule sees more than one line, so
+what goes over several lines, such as the script of a recipe in a justfile,
+is drawn line by line.
+
+Evaluating a definition again, with `C-x C-e` or `load`, draws the buffers
+of the language by the new rules at once, which is how rules are written:
+with a file of the format beside them. `runtime/modes/conf.scm` has the
+languages of this kind that come with the editor, and is the model. A block
+of code in Markdown or Org that names such a language is drawn by its rules.
+
 ## Files
 
 `(directory-entries dir)`, `(file-exists? name)`, `(file-directory? name)`,

@@ -202,6 +202,43 @@ fn strings(args: &[Value], index: usize) -> CmdResult<Vec<String>> {
 }
 
 /// A list of two-element lists of names, such as palette entries.
+/// The rules of a language: a list of lists of a regular expression and
+/// (group kind) lists.
+fn rules(args: &[Value], index: usize) -> CmdResult<Vec<amacs_core::RuleSpec>> {
+    let expected = "a list of (regexp (group kind) ...) lists";
+    let Value::List(entries) = &args[index] else {
+        return Err(wrong_type(index, expected, &args[index]));
+    };
+    entries
+        .iter()
+        .map(|entry| {
+            let wrong = || wrong_type(index, expected, entry);
+            let Value::List(parts) = entry else {
+                return Err(wrong());
+            };
+            let Some((Value::Str(pattern), paints)) = parts.split_first() else {
+                return Err(wrong());
+            };
+            let paints = paints
+                .iter()
+                .map(|paint| match paint {
+                    Value::List(pair) if pair.len() == 2 => match (&pair[0], pair[1].as_name()) {
+                        (Value::Int(group), Some(kind)) => usize::try_from(*group)
+                            .map(|group| (group, kind.to_owned()))
+                            .map_err(|_| wrong()),
+                        _ => Err(wrong()),
+                    },
+                    _ => Err(wrong()),
+                })
+                .collect::<CmdResult<Vec<_>>>()?;
+            Ok(amacs_core::RuleSpec {
+                pattern: pattern.to_string(),
+                paints,
+            })
+        })
+        .collect()
+}
+
 fn name_pairs(args: &[Value], index: usize) -> CmdResult<Vec<(String, String)>> {
     let expected = "a list of (name value) lists";
     let Value::List(entries) = &args[index] else {
@@ -960,6 +997,12 @@ pub const API: &[ApiFn] = api! {
     "set-buffer-language!" (1, Some(1)) "Set the language of the current buffer, which decides highlighting and indentation; #f for none." =>
         |ed, args| {
             ed.set_language(args[0].as_name())?;
+            Ok(Value::Void)
+        };
+    "%define-rule-language" (3, Some(3)) "Define a language that is read by rules: its name, what starts a comment or #f, and a list of rules, each a list of a regular expression and (group kind) lists." =>
+        |ed, args| {
+            let comment = args[1].as_name().map(str::to_owned);
+            ed.define_rule_language(name(args, 0)?, comment.as_deref(), rules(args, 2)?)?;
             Ok(Value::Void)
         };
     "set-syntax-keywords!" (2, Some(2)) "Say which words at the start of a heading mark it as still to do, and which as done, in the current buffer: two lists of strings. They are coloured as such where the language of the buffer has headings with states, as Org has. Setting the language of the buffer anew forgets them." =>

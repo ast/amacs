@@ -65,6 +65,7 @@ snapshots! {
     cpp: "cpp", "sample.cpp";
     css: "css", "sample.css";
     devicetree: "devicetree", "sample.dts";
+    dockerfile: "dockerfile", "Dockerfile";
     elisp: "elisp", "sample.el";
     go: "go", "sample.go";
     hcl: "hcl", "sample.tf";

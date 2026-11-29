@@ -1,10 +1,11 @@
 //! The languages the editor knows, with their grammars and conventions.
 
-use std::sync::OnceLock;
+use std::sync::{OnceLock, RwLock};
 
 use tree_sitter::Query;
 
 use crate::highlight::Capture;
+use crate::rules::{RuleSpec, Rules};
 
 /// How lines of a language are indented.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -154,6 +155,12 @@ const MARKDOWN: Injections = Injections {
     as_written: &["pipe_table_cell"],
 };
 
+const DOCKERFILE: Injections = Injections {
+    kinds: &[("shell_command", "bash")],
+    named: &[],
+    as_written: &[],
+};
+
 /// A compiled grammar with its highlighting query.
 pub(crate) struct Grammar {
     pub language: tree_sitter::Language,
@@ -184,6 +191,9 @@ pub struct Language {
     /// Whether the language is read line by line, by code written for it,
     /// where others have a grammar.
     pub(crate) by_lines: bool,
+    /// The rules that the language is read by, if it has no grammar and
+    /// was defined while the editor ran.
+    pub(crate) rules: Option<Rules>,
     compiled: OnceLock<Option<Grammar>>,
 }
 
@@ -206,6 +216,7 @@ impl Language {
             first_pattern_wins: false,
             injections: None,
             by_lines: false,
+            rules: None,
             compiled: OnceLock::new(),
         }
     }
@@ -364,7 +375,14 @@ static LANGUAGES: [Language; 25] = [
         )
         .comment("//")
         .brackets(&PLAIN),
-    Language::new("dockerfile").comment("#"),
+    Language::new("dockerfile")
+        .grammar(
+            || tree_sitter_containerfile::LANGUAGE.into(),
+            &[tree_sitter_containerfile::HIGHLIGHTS_QUERY],
+        )
+        .comment("#")
+        .injections(&DOCKERFILE)
+        .single_quotes(),
     Language::new("elisp")
         .grammar(
             || tree_sitter_elisp::LANGUAGE.into(),
@@ -518,9 +536,66 @@ static LANGUAGES: [Language; 25] = [
         .single_quotes(),
 ];
 
+/// The languages that were defined while the editor ran, each read by
+/// rules. A language that is defined anew takes the place of the old one
+/// here; buffers that were given the old one keep it.
+static DEFINED: RwLock<Vec<&'static Language>> = RwLock::new(Vec::new());
+
 /// The language with the given name.
 pub fn language(name: &str) -> Option<&'static Language> {
-    LANGUAGES.iter().find(|language| language.name == name)
+    LANGUAGES
+        .iter()
+        .find(|language| language.name == name)
+        .or_else(|| {
+            let defined = DEFINED.read().ok()?;
+            defined
+                .iter()
+                .copied()
+                .find(|language| language.name == name)
+        })
+}
+
+/// Defines a language that is read by rules, or defines one anew: its
+/// name, what starts a comment that runs to the end of the line, and the
+/// rules, of which the earlier decides where two match at the same place.
+/// The languages that have grammars cannot be defined anew.
+pub fn define_language(
+    name: &str,
+    line_comment: Option<&str>,
+    rules: Vec<RuleSpec>,
+) -> Result<&'static Language, String> {
+    if LANGUAGES.iter().any(|language| language.name == name) {
+        return Err(format!("The language {name} is part of the editor"));
+    }
+    let mut defined = DEFINED
+        .write()
+        .map_err(|_| "The languages are not to be had".to_owned())?;
+    let known = defined.iter().position(|language| language.name == name);
+    if let Some(index) = known {
+        let language = defined[index];
+        let same = language.line_comment == line_comment
+            && language
+                .rules
+                .as_ref()
+                .is_some_and(|known| known.specs == rules);
+        if same {
+            return Ok(language);
+        }
+    }
+    let rules = Rules::new(rules)?;
+    // A language lives as long as the editor does, as those with grammars
+    // do: buffers hold on to theirs. One that is defined anew is not given
+    // back, which costs the little that its rules take.
+    let leak = |text: &str| -> &'static str { Box::leak(text.to_owned().into_boxed_str()) };
+    let mut language = Language::new(leak(name));
+    language.line_comment = line_comment.map(leak);
+    language.rules = Some(rules);
+    let language: &'static Language = Box::leak(Box::new(language));
+    match known {
+        Some(index) => defined[index] = language,
+        None => defined.push(language),
+    }
+    Ok(language)
 }
 
 /// The language that a name stands for where people name languages, as
@@ -559,7 +634,7 @@ pub fn language_called(name: &str) -> Option<&'static Language> {
     language(name)
 }
 
-/// All languages, in alphabetical order.
+/// The languages that are part of the editor, in alphabetical order.
 pub fn languages() -> impl Iterator<Item = &'static Language> {
     LANGUAGES.iter()
 }

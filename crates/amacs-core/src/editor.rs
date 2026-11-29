@@ -1094,6 +1094,30 @@ impl Editor {
         Ok(())
     }
 
+    /// Defines a language that is read by rules, or defines one anew: its
+    /// name, what starts a comment that runs to the end of the line, and
+    /// the rules, each a regular expression with the groups of it that are
+    /// drawn and the kinds of syntax they are drawn as. The buffers in
+    /// the language are read by the new rules from now on.
+    pub fn define_rule_language(
+        &mut self,
+        name: &str,
+        line_comment: Option<&str>,
+        rules: Vec<amacs_treesit::RuleSpec>,
+    ) -> CmdResult {
+        let language =
+            amacs_treesit::define_language(name, line_comment, rules).map_err(CmdError::msg)?;
+        for buffer in self.buffers.values_mut() {
+            let stale = buffer
+                .language()
+                .is_some_and(|known| known.name == name && !std::ptr::eq(known, language));
+            if stale {
+                buffer.set_language(Some(language));
+            }
+        }
+        Ok(())
+    }
+
     /// Indents the line that point is on as its language says.
     pub fn indent_current_line(&mut self) -> CmdResult {
         let line = self.text().line_of(self.point());

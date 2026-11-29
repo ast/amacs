@@ -190,9 +190,10 @@ a file that the editor reads itself."
                (buffer (%adopt-text! path text (list-ref handler 3))))
           (switch-to-buffer buffer)
           (when (eq? (major-mode) 'fundamental-mode)
-            (let ((mode (%auto-mode-for
+            (let ((mode (auto-mode
                          (substring path 0 (- (string-length path)
-                                              (string-length (car handler)))))))
+                                              (string-length (car handler))))
+                         (%buffer-first-line))))
               (when mode (call-command mode))))
           (when new? (message "(New file)"))))))
 

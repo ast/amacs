@@ -242,6 +242,8 @@ fn built_in_faces() -> Vec<(String, FaceSpec)> {
             Highlight::Verbatim => face("fg-prose-verbatim", ""),
             Highlight::Table => face("prose-table", ""),
             Highlight::Date => face("date-common", ""),
+            Highlight::Added => face("fg-added", "bg-added"),
+            Highlight::Removed => face("fg-removed", "bg-removed"),
         };
         faces.push((highlight.name(), spec));
     }

@@ -115,27 +115,94 @@ there."
         [(eq? (car properties) key) (cadr properties)]
         [else (apply property-ref (cddr properties) key default)]))
 
-;;; Choosing a major mode from the file name
+;;; Choosing a major mode for a file
+;;;
+;;; What decides, in order: the procedures of `add-auto-mode-function!`,
+;;; the whole name of the file, the end of its name, and the program that
+;;; its first line says runs it.
 
-;; Pairs of (suffix . mode), newest first.
+;; Pairs of (pattern . mode), newest first. A pattern that starts with a
+;; dot is the end of a name, any other a whole name.
 (define %auto-modes '())
 
-(define (add-auto-mode! suffix mode)
-  "Files whose names end in the suffix open in the mode. A suffix can be an
-extension such as \".rs\" or a whole name such as \"/Makefile\"."
-  (set! %auto-modes (cons (cons suffix mode) %auto-modes)))
+;; Pairs of (program . mode), newest first.
+(define %interpreter-modes '())
 
-(define (%auto-mode-for file)
-  (let loop ((entries %auto-modes))
-    (cond
-      [(null? entries) #f]
-      [(string-suffix? (car (car entries)) file) (cdr (car entries))]
-      [else (loop (cdr entries))])))
+;; Procedures of a file name and a first line, newest first.
+(define %auto-mode-functions '())
+
+(define (add-auto-mode! pattern mode)
+  "Files named by the pattern open in the mode. A pattern that starts with
+a dot, such as \".rs\", stands for the names that end in it; any other,
+such as \"Makefile\", for that name alone, in any directory. A whole name
+decides before an ending does, and of two patterns that fit, the one added
+last."
+  (let ((pattern (if (string-prefix? "/" pattern)
+                     (substring pattern 1 (string-length pattern))
+                     pattern)))
+    (set! %auto-modes (cons (cons pattern mode) %auto-modes))))
+
+(define (add-interpreter-mode! program mode)
+  "Files whose first line says that the program runs them, as
+\"#!/usr/bin/env bash\" says of bash, open in the mode, if their names ask
+for none. The program is named without its directory and without a
+version: \"python\" stands for python3 and python3.12 too."
+  (set! %interpreter-modes (cons (cons program mode) %interpreter-modes)))
+
+(define (add-auto-mode-function! procedure)
+  "Ask the procedure which mode a file opens in, before the name of the
+file is looked at. It is called with the name of the file and the first
+line of its text, and returns the name of a mode, or #f to leave the
+choice to others. For what a pattern cannot say: a mode for the files of a
+directory, or one that depends on the text."
+  (set! %auto-mode-functions (cons procedure %auto-mode-functions)))
+
+(define (interpreter-of line)
+  "The program that a first line such as \"#!/usr/bin/env python3\" says
+runs the file, without its directory and its version: \"python\". #f if
+the line says none."
+  (let* ((found (regexp-search
+                 "^#![ \t]*(?:\\S*/)?env(?:[ \t]+(?:-\\S+|\\w+=\\S*))*[ \t]+(\\S+)|^#![ \t]*(\\S+)"
+                 line))
+         (span (and found (or (cadr found) (caddr found)))))
+    (and span
+         (let ((name (file-name-nondirectory
+                      (substring line (car span) (cadr span)))))
+           (car (regexp-replace "[0-9.]+$" name ""))))))
+
+(define (%auto-mode-by-name file)
+  (let ((base (file-name-nondirectory file)))
+    (define (first-fitting fits?)
+      (let loop ((entries %auto-modes))
+        (cond [(null? entries) #f]
+              [(fits? (car (car entries))) (cdr (car entries))]
+              [else (loop (cdr entries))])))
+    (or (first-fitting (lambda (pattern) (string=? pattern base)))
+        (first-fitting (lambda (pattern)
+                         (and (string-prefix? "." pattern)
+                              (string-suffix? pattern base)))))))
+
+(define (auto-mode file . first-line)
+  "The mode that a file opens in, or #f if nothing says: the name of the
+file and, if given, the first line of its text. `add-auto-mode!`,
+`add-interpreter-mode!` and `add-auto-mode-function!` say which."
+  (let ((line (if (pair? first-line) (car first-line) "")))
+    (or (let loop ((procedures %auto-mode-functions))
+          (and (pair? procedures)
+               (or ((car procedures) file line)
+                   (loop (cdr procedures)))))
+        (%auto-mode-by-name file)
+        (let* ((program (interpreter-of line))
+               (entry (and program (assoc program %interpreter-modes))))
+          (and entry (cdr entry))))))
+
+(define (%buffer-first-line)
+  (buffer-substring (point-min) (line-end-position (point-min))))
 
 (add-hook! 'find-file-hook
            (lambda ()
              (let* ((file (buffer-file-name))
-                    (mode (and file (%auto-mode-for file))))
+                    (mode (and file (auto-mode file (%buffer-first-line)))))
                (when mode (call-command mode)))))
 
 ;;; Built-in modes

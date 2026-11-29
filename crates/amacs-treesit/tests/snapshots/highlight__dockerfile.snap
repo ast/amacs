@@ -1,0 +1,20 @@
+---
+source: crates/amacs-treesit/tests/highlight.rs
+expression: "highlighted(\"dockerfile\", \"Dockerfile\")"
+---
+«comment|# syntax=docker/dockerfile:1»
+«keyword|ARG» «property|RUST_VERSION»=1.90
+«keyword|FROM» rust«operator|:»«delimiter|${»«constant|RUST_VERSION»«delimiter|}»-slim «keyword|AS» build
+«keyword|WORKDIR» /src
+«keyword|ENV» «property|CARGO_HOME»=«string|"/cargo"» \
+    «property|LANG»=C.UTF-8
+«keyword|COPY» --from=deps /cargo /cargo
+«keyword|RUN» --mount=«property|type=cache»,«property|target=/src/target» \
+    «keyword|if» [ -n «string|"»«operator|$»«property|CI»«string|"» ]; «keyword|then» «function-name|echo» «string|"in CI"»; «keyword|fi» «operator|&&» \
+    «function-name|cargo» build «constant|--release»
+
+«keyword|FROM» debian«delimiter|:»bookworm-slim«delimiter|@»sha256:0123abcd
+«keyword|LABEL» «property|org.opencontainers.image.title»=«string|"amacs"»
+«keyword|EXPOSE» «number|8080/tcp»
+«keyword|USER» nobody
+«keyword|ENTRYPOINT» [«string|"/usr/bin/amacs"», «string|"--daemon"»]

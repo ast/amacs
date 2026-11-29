@@ -50,10 +50,13 @@ pub enum Highlight {
     Table,
     /// A date, with or without a time.
     Date,
+    /// A line that a diff adds, and one that it takes away.
+    Added,
+    Removed,
 }
 
 impl Highlight {
-    pub const ALL: [Highlight; 37] = [
+    pub const ALL: [Highlight; 39] = [
         Highlight::Comment,
         Highlight::Doc,
         Highlight::String,
@@ -91,6 +94,8 @@ impl Highlight {
         Highlight::Verbatim,
         Highlight::Table,
         Highlight::Date,
+        Highlight::Added,
+        Highlight::Removed,
     ];
 
     /// The name of the face that draws this kind of text.
@@ -133,7 +138,17 @@ impl Highlight {
             Highlight::Verbatim => "prose-verbatim",
             Highlight::Table => "prose-table",
             Highlight::Date => "date",
+            Highlight::Added => "diff-added",
+            Highlight::Removed => "diff-removed",
         }
+    }
+
+    /// The kind whose face has this name.
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL
+            .iter()
+            .copied()
+            .find(|highlight| highlight.name() == name)
     }
 
     /// The kind that the heading of a level is drawn as, from 1. Levels

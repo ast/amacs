@@ -10,7 +10,7 @@ use tree_sitter::Parser;
 
 use crate::highlight::Highlight;
 use crate::languages::{Language, language_called};
-use crate::syntax::{Highlights, paint_ranges, point};
+use crate::syntax::{Highlights, Lines, paint_ranges, point};
 
 /// What a block holds whose text is not Org.
 #[derive(Debug, Clone, Copy)]
@@ -100,15 +100,15 @@ fn block_end(line: &str, name: &str) -> bool {
         .is_some_and(|rest| rest.trim().eq_ignore_ascii_case(name))
 }
 
-impl Org {
+impl Lines for Org {
     /// Takes the words of the states of a heading.
-    pub(crate) fn set_keywords(&mut self, not_done: Vec<String>, done: Vec<String>) {
+    fn set_keywords(&mut self, not_done: Vec<String>, done: Vec<String>) {
         self.not_done = not_done;
         self.done = done;
     }
 
     /// Finds the blocks of the text whose text is not Org.
-    pub(crate) fn scan(&mut self, text: &Text) {
+    fn scan(&mut self, text: &Text) {
         self.blocks.clear();
         self.headings.clear();
         let mut line = String::new();
@@ -153,14 +153,14 @@ impl Org {
 
     /// The headings of the text, in order: the byte that each starts at,
     /// and its level.
-    pub(crate) fn headings(&self) -> &[(usize, usize)] {
+    fn headings(&self) -> &[(usize, usize)] {
         &self.headings
     }
 
     /// The markup of the text: the bytes of the marks around emphasis and
     /// of what a link has beside its text, in order. The blocks must be
     /// those of the text, as [`Org::scan`] leaves them.
-    pub(crate) fn markup(&self, text: &Text) -> Vec<Range<usize>> {
+    fn markup(&self, text: &Text) -> Vec<Range<usize>> {
         let mut found = Vec::new();
         let mut line = String::new();
         for number in 0..text.len_lines() {
@@ -186,14 +186,8 @@ impl Org {
         found
     }
 
-    /// The block that a byte is in, if it is in one.
-    fn block_at(&self, byte: usize) -> Option<&Block> {
-        let index = self.blocks.partition_point(|block| block.end <= byte);
-        self.blocks.get(index).filter(|block| block.start <= byte)
-    }
-
     /// Paints the highlights of the lines that hold the bytes asked for.
-    pub(crate) fn paint(&self, text: &Text, out: &mut Highlights) {
+    fn paint(&self, text: &Text, out: &mut Highlights) {
         let shown = out.range();
         if shown.is_empty() {
             return;
@@ -247,6 +241,14 @@ impl Org {
             };
             paint_ranges(&mut parser, language, &[range], true, text, out);
         }
+    }
+}
+
+impl Org {
+    /// The block that a byte is in, if it is in one.
+    fn block_at(&self, byte: usize) -> Option<&Block> {
+        let index = self.blocks.partition_point(|block| block.end <= byte);
+        self.blocks.get(index).filter(|block| block.start <= byte)
     }
 }
 

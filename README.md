@@ -23,7 +23,7 @@ grows.*
   keyboard macros, paredit, `C-x g`, `C-x d`, `C-c a`: the keys of Emacs
   and of some of the packages that people add to it.
 - **Features in the one program.** Git as magit shows it, a file manager,
-  a terminal, language servers, tree-sitter for 22 languages, Org with its
+  a terminal, language servers, tree-sitter for 23 languages, Org with its
   agenda, files on other hosts by tramp's names, a Matrix client, a reader
   of feeds and a coding agent. There is no package manager. Some of these
   need a program from outside, such as `git` or a language server.
@@ -351,14 +351,24 @@ follow. Input history and recent files are kept in `$XDG_STATE_HOME/amacs`.
 
 ## Languages
 
-A file's name selects its major mode, which sets the buffer's language. The
-language gives it highlighting from a tree-sitter grammar, kept up to date as
-you type, and indentation.
+A file's name selects its major mode, which sets the buffer's language: its
+whole name (`flake.lock` is JSON, `.envrc` a shell script), else its ending,
+else the program that its first line says runs it (`#!/usr/bin/env bash`).
+The language gives the buffer highlighting from a tree-sitter grammar, kept
+up to date as you type, and indentation.
 
-Languages: Bash, C, C++, CMake, CSS, Devicetree, Emacs Lisp, Go, HCL and
-Terraform, HTML, JavaScript, JSON, Make, Markdown, Nix, Python, Rust, Scheme,
-TOML, TSX, TypeScript and YAML. The grammars are compiled into the binary.
-Dockerfiles have a mode but no grammar.
+Languages with grammars: Bash, C, C++, CMake, CSS, Devicetree, Dockerfile,
+Emacs Lisp, Go, HCL and Terraform, HTML, JavaScript, JSON, Make, Markdown,
+Nix, Python, Rust, Scheme, TOML, TSX, TypeScript and YAML. The grammars are
+compiled into the binary.
+
+Formats that are not worth a grammar are read by rules, which are written in
+Scheme and can be changed while the editor runs: ini files and what is like
+them (units of systemd, `.desktop`, `.gitconfig`, `.editorconfig`),
+`.gitignore`, justfiles, diffs and patches, tables of cron, rules of udev,
+and any other `.conf` as far as comments, keys, strings and numbers go.
+[docs/extending.md](docs/extending.md) says how to add one and how to say
+which files open in which mode.
 
 | Key                           | Does                                                                |
 | ----------------------------- | ------------------------------------------------------------------- |
