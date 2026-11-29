@@ -1,15 +1,14 @@
 # amacs
 
-**Emacs, written again from nothing: your keys and your habits, on a core
-of Rust that draws a frame in less than a millisecond, with everything else
-in a Scheme that you change while the editor runs.**
+amacs is an experimental text editor in the spirit of Emacs, written with
+the help of LLMs. It is an experiment in what Emacs would be like if it
+were written again from scratch: a core in Rust, and the rest in a Scheme
+that can be changed while the editor runs.
 
-Nothing is installed after the editor is: git as magit shows it, a file
-manager, a real terminal, language servers, tree-sitter for 22 languages,
-Org with its agenda, files on other hosts by tramp's names, a Matrix
-client, a reader of feeds and a coding agent are in the one program.
+It is young, and one person's editor so far. "What is left" says what it
+cannot do yet.
 
-Try it now, without installing anything:
+To try it without installing anything:
 
     nix run github:ast/amacs -- README.md
 
@@ -18,31 +17,28 @@ Try it now, without installing anything:
 *`C-s` lists the lines that contain what is typed, and narrows as it
 grows.*
 
-## Why try it
+## What it is
 
-- **Your hands know it already.** `C-x C-f`, `M-x`, the kill ring,
-  rectangles, keyboard macros, paredit, `C-x g`, `C-x d`, `C-c a`: the keys
-  of Emacs and of the packages that most people add to it.
-- **Everything is there from the start.** No package manager and no
-  afternoon of configuration. One init file in Scheme sets what you want
-  changed; `examples/init.scm` is a full one to start from.
-- **It is fast where it is felt.** A key press is a frame in under a
-  millisecond, also in a file of 20 000 lines, with syntax colours, the
-  partner of the bracket at point and brackets coloured by depth.
-- **You can change it while it runs.** Commands, keys, modes and hooks are
-  Scheme. Evaluate a definition and it is in force. Every procedure and
-  command says what it does and where it is defined (`C-h f`).
-- **One editor, many windows.** The editor is a server. Terminals and
-  Wayland windows are thin clients of it, and what you had open is there
-  when you come back.
-- **Nothing is lost.** Undo keeps every change as a tree, on disk, across
-  restarts. Files are saved safely, and recovered after a crash.
-- **A model can use it too.** `amacs-mcp` lets Claude or another model
-  press keys, read the screen and change the running editor: see
-  `docs/ai.md`.
-
-It is young, and one person's editor so far: "What is left" says plainly
-what it cannot do yet.
+- **The keys of Emacs.** `C-x C-f`, `M-x`, the kill ring, rectangles,
+  keyboard macros, paredit, `C-x g`, `C-x d`, `C-c a`: the keys of Emacs
+  and of some of the packages that people add to it.
+- **Features in the one program.** Git as magit shows it, a file manager,
+  a terminal, language servers, tree-sitter for 22 languages, Org with its
+  agenda, files on other hosts by tramp's names, a Matrix client, a reader
+  of feeds and a coding agent. There is no package manager. Some of these
+  need a program from outside, such as `git` or a language server.
+- **Extended in Scheme.** Commands, keys, modes and hooks are Scheme.
+  A definition that is evaluated is in force at once, and every procedure
+  and command says what it does and where it is defined (`C-h f`). One
+  init file sets what you want changed; `examples/init.scm` is a full one.
+- **A server with thin clients.** Terminals and Wayland windows are
+  clients of one editor, and what was open is there when you come back.
+- **Undo as a tree.** Every change is kept, on disk, across restarts.
+  Files are saved safely, and recovered after a crash.
+- **Usable by a model.** `amacs-mcp` lets Claude or another model press
+  keys, read the screen and change the running editor: see `docs/ai.md`.
+- **Measured against Emacs.** "How fast it is", below, has the numbers,
+  where Emacs is ahead, and what the comparison leaves out.
 
 ## A look at it
 
@@ -54,6 +50,50 @@ what it cannot do yet.
 | *Org and its agenda* | *A terminal that the file manager follows* |
 | ![The rooms of a Matrix account and one of them](docs/images/matrix.png) | ![The entries of feeds and one of them](docs/images/feeds.png) |
 | *Matrix: rooms, threads, reactions* | *Feeds, as elfeed reads them* |
+
+## How fast it is
+
+amacs and GNU Emacs 31.1 were given the same keys, each in a terminal of
+120 by 32, and timed by the clock on the wall from the keys to the last
+change of the screen. The file is the Rust of this repository as one file:
+63 853 lines, 2.3 MB. Both colour it with tree-sitter (`rust-ts-mode` in
+Emacs). Emacs ran with `-Q`, amacs with `-q` in a release build; the
+times are medians of seven runs on an Intel i5-9600K.
+
+| | Emacs 31.1 | amacs |
+|---|---:|---:|
+| Start, evaluate an expression and exit | 118 ms | 54 ms |
+| Open the file and show its first screen in colour | 544 ms | 343 ms |
+| Go to the end of the file | 17 ms | 19 ms |
+| A hundred pages down (`C-v`) | 93 ms | 36 ms |
+| Five hundred lines down, a key for each (`C-n`) | 121 ms | 44 ms |
+| Type 200 chars on a line | 1 960 ms | 43 ms |
+| Type 20 lines of code, 440 keys | 4 495 ms | 199 ms |
+| Memory after all that | 258 MB | 226 MB |
+
+Typing is where they differ most. In the large file a char takes Emacs
+about 10 ms and amacs about 0.2 ms; in a file of 2 000 lines it is 1.1 ms
+and 0.15 ms (224 ms and 31 ms for the 200 chars, 798 ms and 255 ms for the
+20 lines). Moving to the end of the file takes both the same time, within
+what this way of measuring can tell.
+
+Where Emacs is ahead:
+
+- **Its Lisp is faster than this Scheme.** `(fib 30)` takes 81 ms in Emacs
+  Lisp compiled to bytecode and 65 ms compiled to machine code; it takes
+  136 ms in the Scheme of amacs, which runs on a virtual machine of its
+  own. Emacs Lisp that is not compiled, as what `M-:` evaluates, takes
+  968 ms.
+- **It needs less memory with little open.** With the file of 2 000 lines,
+  Emacs holds 110 MB and amacs 148 MB: the grammars of 22 languages and
+  the whole runtime are in the one program.
+
+What the numbers leave out: Emacs in a window of its own was not measured,
+only `emacs -nw`; neither editor had a language server, an init file or
+packages; a time includes the terminal, tmux, and a few milliseconds of
+looking at the screen; and an editor may leave out frames while keys wait,
+as Emacs does. `docs/bench/bench.py` is the whole of it, to run again and
+to doubt.
 
 ## What it can do
 
