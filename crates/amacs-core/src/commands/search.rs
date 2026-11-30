@@ -2,7 +2,7 @@
 //! files, earlier kills, and actions on a candidate.
 
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use amacs_proto::Key;
 
@@ -96,8 +96,10 @@ pub fn search_lines(ed: &mut Editor) -> CmdResult {
 /// showing matches as the expression is typed, and visits the chosen one.
 pub fn search_files(ed: &mut Editor) -> CmdResult {
     ed.forbid_in_minibuffer()?;
-    let installed = Command::new("rg")
-        .arg("--version")
+    let directory = ed.project_root(ed.working_directory());
+    // On the host of the directory, where the search runs.
+    let installed = crate::process::command_in(&directory, "rg", &["--version".to_owned()])
+        .map_err(CmdError::msg)?
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -105,10 +107,9 @@ pub fn search_files(ed: &mut Editor) -> CmdResult {
         .is_ok_and(|status| status.success());
     if !installed {
         return Err(CmdError::msg(
-            "Searching files needs ripgrep (rg), which is not installed",
+            "Searching files needs ripgrep (rg), which is not installed where the files are",
         ));
     }
-    let directory = ed.project_root(ed.working_directory());
     let prompt = format!("Search {}: ", abbreviate_path(&directory));
     let completion = Completion::Grep { directory };
     ed.read_candidate(prompt, "", completion, |ed, accepted| {
@@ -117,9 +118,10 @@ pub fn search_files(ed: &mut Editor) -> CmdResult {
             Accepted::Input(_) => None,
         };
         let (path, line) = location.ok_or_else(|| CmdError::msg("No match selected"))?;
-        ed.find_file(&path)?;
-        ed.goto_line(line, 0);
-        Ok(())
+        ed.find_file_then(&path, move |ed| {
+            ed.goto_line(line, 0);
+            Ok(())
+        })
     })
 }
 

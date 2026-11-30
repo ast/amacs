@@ -133,6 +133,12 @@ impl Server {
             .unwrap_or(&self.config.program)
     }
 
+    /// The name that the editor has for a file that the server named:
+    /// a file of the host that the server runs on.
+    pub fn name_of(&self, path: &Path) -> PathBuf {
+        name_on_host_of(&self.root, path)
+    }
+
     /// Whether the server offers a capability such as `hoverProvider`.
     pub fn provides(&self, capability: &str) -> bool {
         !matches!(
@@ -265,6 +271,29 @@ pub(crate) fn summary_line(text: &str) -> &str {
     }
 }
 
+/// A file name as the host of the file knows it: the name itself for a
+/// file of this machine.
+fn host_path_of(path: &Path) -> PathBuf {
+    match crate::file_system::remote(path) {
+        Ok(Some(remote)) => remote.host_path().to_owned(),
+        _ => path.to_owned(),
+    }
+}
+
+/// The URI of a file for a server that runs on the host of the file.
+fn uri_of(path: &Path) -> String {
+    path_to_uri(&host_path_of(path))
+}
+
+/// The name that the editor has for a file that a program on the host of
+/// `place` named: the name itself if that is this machine.
+pub(crate) fn name_on_host_of(place: &Path, path: &Path) -> PathBuf {
+    match crate::file_system::remote(place) {
+        Ok(Some(remote)) => remote.name_of(path),
+        _ => path.to_owned(),
+    }
+}
+
 impl Editor {
     // Configuration
 
@@ -321,8 +350,16 @@ impl Editor {
         let (Some(file), Some(language)) = (buffer.file.clone(), buffer.language()) else {
             return Ok(());
         };
-        // A server for a file on another host would have to run there.
-        if crate::file_system::is_remote(&file) {
+        // A server for a file on another host runs there, through the
+        // connection that the file was read over. Without one there is
+        // none, and none for a file that is named from a home directory,
+        // which the server would not know by that name.
+        let far = crate::file_system::is_remote(&file);
+        if far
+            && !(crate::file_system::is_connected(&file)
+                && matches!(crate::file_system::remote(&file),
+                            Ok(Some(remote)) if remote.host_path().is_absolute()))
+        {
             return Ok(());
         }
         // A server is another program, and gets all of the text.
@@ -344,7 +381,13 @@ impl Editor {
         let server = match existing {
             Some(server) => server,
             None => {
-                let environment = match self.environment(&directory) {
+                // What the project has in `.envrc` is for this machine.
+                let environment = if far {
+                    None
+                } else {
+                    self.environment(&directory)
+                };
+                let environment = match environment {
                     Some(EnvState::Loading) => {
                         // Come back when the environment is known.
                         if !self.lsp.waiting.contains(&id) {
@@ -365,7 +408,7 @@ impl Editor {
             });
         self.buffers[id].document = Some(Document {
             server,
-            uri: path_to_uri(&file),
+            uri: uri_of(&file),
             version: 0,
             encoding,
             open: false,
@@ -387,10 +430,23 @@ impl Editor {
         self.lsp.next_id += 1;
         let id = self.lsp.next_id;
         let (inbox, waker) = (self.lsp.inbox.clone(), self.waker.clone());
+        // On another host the server is run by the methods of the name
+        // of its directory, as any program is.
+        let far = crate::file_system::is_remote(&root);
+        let launch = if far {
+            let place = crate::process::Place::In(root.clone());
+            Some(self.launch(&place, &config.program, &config.args, &[], false)?)
+        } else {
+            None
+        };
+        let (program, args) = match &launch {
+            Some(launch) => (&launch.program, &launch.args),
+            None => (&config.program, &config.args),
+        };
         let client = Client::spawn(
-            &config.program,
-            &config.args,
-            &root,
+            program,
+            args,
+            (!far).then_some(root.as_path()),
             environment,
             move |incoming| {
                 if let Ok(mut inbox) = inbox.lock() {
@@ -405,15 +461,18 @@ impl Editor {
                 config.program
             ))
         })?;
-        let uri = path_to_uri(&root);
+        let uri = uri_of(&root);
+        let there = host_path_of(&root);
         let name = root
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_default();
         let params = json!({
-            "processId": std::process::id(),
+            // A server watches this process to end with it, which it
+            // cannot from another host.
+            "processId": if far { Json::Null } else { json!(std::process::id()) },
             "clientInfo": {"name": "amacs", "version": env!("CARGO_PKG_VERSION")},
-            "rootPath": root.display().to_string(),
+            "rootPath": there.display().to_string(),
             "rootUri": uri,
             "workspaceFolders": [{"uri": uri, "name": name}],
             "initializationOptions": config.options,
@@ -771,16 +830,14 @@ impl Editor {
             | "window/workDoneProgress/create"
             | "window/showMessageRequest" => Ok(Json::Null),
             "workspace/workspaceFolders" => {
-                let root = self
-                    .lsp_server(server)
-                    .map(|server| path_to_uri(&server.root));
+                let root = self.lsp_server(server).map(|server| uri_of(&server.root));
                 Ok(json!([{"uri": root, "name": ""}]))
             }
             "workspace/applyEdit" => {
                 let encoding = self
                     .lsp_server(server)
                     .map_or(Encoding::default(), |server| server.encoding);
-                let applied = self.lsp_apply_workspace_edit(&params["edit"], encoding);
+                let applied = self.lsp_apply_workspace_edit(&params["edit"], encoding, server);
                 self.commit_undo();
                 Ok(match applied {
                     Ok(_) => json!({"applied": true}),
@@ -839,7 +896,10 @@ impl Editor {
         let Some(uri) = params["uri"].as_str() else {
             return;
         };
-        let path = uri_to_path(uri);
+        let path = uri_to_path(uri).map(|path| match self.lsp_server(server) {
+            Some(server) => server.name_of(&path),
+            None => path,
+        });
         let found = self.buffers.iter().find(|(_, buffer)| {
             buffer.document.as_ref().is_some_and(|document| {
                 document.server == server

@@ -218,26 +218,64 @@ impl Editor {
                 })
             }
             Ok(Some(remote)) => {
-                let inner = amacs_remote::program_in(remote.host_path(), variables, program, args);
-                let line = amacs_remote::program_line(&remote.hops, false, terminal, inner)
-                    .map_err(|error| {
-                        CmdError::msg(format!(
-                            "cannot run {program} in {}: {error}",
-                            directory.display()
-                        ))
-                    })?;
-                let (first, rest) = line
-                    .split_first()
-                    .ok_or_else(|| CmdError::msg(format!("cannot run {program} there")))?;
+                let (first, rest) = words_there(&remote, variables, program, args, terminal)
+                    .map_err(CmdError::msg)?;
                 Ok(Launch {
-                    program: first.clone(),
-                    args: rest.to_vec(),
+                    program: first,
+                    args: rest,
                     directory: None,
                     variables: Vec::new(),
                     remote: Some(directory),
                 })
             }
             Err(error) => Err(CmdError::msg(error.to_string())),
+        }
+    }
+}
+
+/// The program and arguments that run a program on this machine so that
+/// it runs in a directory of another host: the command of the methods of
+/// the directory's name, `ssh` say.
+fn words_there(
+    remote: &amacs_remote::Remote,
+    variables: &[(String, String)],
+    program: &str,
+    args: &[String],
+    terminal: bool,
+) -> Result<(String, Vec<String>), String> {
+    let inner = amacs_remote::program_in(remote.host_path(), variables, program, args);
+    let mut line = amacs_remote::program_line(&remote.hops, false, terminal, inner)
+        .map_err(|error| format!("cannot run {program} on {}: {error}", remote.host()))?;
+    if line.is_empty() {
+        return Err(format!("cannot run {program} there"));
+    }
+    let first = line.remove(0);
+    Ok((first, line))
+}
+
+/// A command that runs a program in a directory, on the host that the
+/// directory is on, with the environment of the editor: for the programs
+/// that the editor itself runs to look at files, as ripgrep. A host is
+/// reached through a connection that is there already; nothing is asked.
+pub(crate) fn command_in(
+    directory: &Path,
+    program: &str,
+    args: &[String],
+) -> Result<Command, String> {
+    match crate::file_system::remote(directory).map_err(|error| error.to_string())? {
+        None => {
+            let mut command = Command::new(program);
+            command.args(args).current_dir(directory);
+            Ok(command)
+        }
+        Some(remote) => {
+            if !crate::file_system::is_connected(directory) {
+                return Err(format!("There is no connection to {}", remote.host()));
+            }
+            let (first, rest) = words_there(&remote, &[], program, args, false)?;
+            let mut command = Command::new(first);
+            command.args(rest);
+            Ok(command)
         }
     }
 }

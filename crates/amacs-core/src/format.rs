@@ -14,6 +14,8 @@ use std::time::{Duration, Instant};
 use crate::editor::Editor;
 use crate::env::{EnvState, Environment};
 use crate::error::{CmdError, CmdResult};
+use crate::file_system;
+use crate::process::Place;
 use crate::script::Value;
 
 /// A formatter that takes longer than this is given up on.
@@ -29,29 +31,39 @@ pub struct Formatter {
     pub args: Vec<String>,
 }
 
-/// Runs a formatter over `input`. Fails with the formatter's complaint.
-fn run(
-    formatter: &Formatter,
-    input: String,
-    file: &Path,
-    directory: &Path,
-    environment: &Environment,
-) -> Result<String, String> {
-    let program = &formatter.program;
-    let mut command = Command::new(program);
-    for arg in &formatter.args {
-        command.arg(arg.replace("{file}", &file.display().to_string()));
+impl Formatter {
+    /// The arguments for a file, by the name that the formatter knows it
+    /// by: on another host, its name there.
+    fn args_for(&self, file: &Path) -> Vec<String> {
+        let name = file.display().to_string();
+        self.args
+            .iter()
+            .map(|arg| arg.replace("{file}", &name))
+            .collect()
     }
-    for (name, value) in environment {
-        match value {
-            Some(value) => command.env(name, value),
-            None => command.env_remove(name),
-        };
+
+    /// The command that runs the formatter on this machine.
+    fn command(&self, file: &Path, directory: &Path, environment: &Environment) -> Command {
+        let mut command = Command::new(&self.program);
+        command.args(self.args_for(file));
+        for (name, value) in environment {
+            match value {
+                Some(value) => command.env(name, value),
+                None => command.env_remove(name),
+            };
+        }
+        // A buffer that visits no file may have a directory that is not
+        // there.
+        if directory.is_dir() {
+            command.current_dir(directory);
+        }
+        command
     }
-    // A buffer that visits no file may have a directory that is not there.
-    if directory.is_dir() {
-        command.current_dir(directory);
-    }
+}
+
+/// Runs the command of a formatter, a program, over `input`. Fails with
+/// the formatter's complaint.
+fn run(program: &str, mut command: Command, input: String) -> Result<String, String> {
     let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -139,7 +151,7 @@ impl Editor {
         let formatter = self
             .buffer_formatter()?
             .ok_or_else(|| CmdError::msg("No formatter is set for this buffer"))?;
-        let directory = self.local_directory()?;
+        let directory = self.working_directory().to_owned();
         let file = self
             .buffer()
             .file
@@ -148,6 +160,15 @@ impl Editor {
 
         // The formatter may come from the project's environment. Saving is
         // worth a short wait for that.
+        let before = self.text().to_string();
+        if file_system::is_remote(&directory) {
+            let after = self.format_there(&formatter, before.clone(), &file, &directory)?;
+            if after == before {
+                return Ok(false);
+            }
+            self.replace_text(&before, &after)?;
+            return Ok(true);
+        }
         let started = Instant::now();
         let environment = loop {
             match self.environment(&directory) {
@@ -160,14 +181,45 @@ impl Editor {
             }
         };
 
-        let before = self.text().to_string();
-        let after = run(&formatter, before.clone(), &file, &directory, &environment)
-            .map_err(CmdError::msg)?;
+        let command = formatter.command(&file, &directory, &environment);
+        let after = run(&formatter.program, command, before.clone()).map_err(CmdError::msg)?;
         if after == before {
             return Ok(false);
         }
         self.replace_text(&before, &after)?;
         Ok(true)
+    }
+
+    /// Runs a formatter over text on the host of a directory, where the
+    /// file is and where what the formatter reads of the project is: its
+    /// settings, and the formatter itself. The host is reached through a
+    /// connection that is there, as it is for a buffer whose file was read
+    /// from it; nothing is asked for on the way.
+    fn format_there(
+        &mut self,
+        formatter: &Formatter,
+        input: String,
+        file: &Path,
+        directory: &Path,
+    ) -> CmdResult<String> {
+        if !file_system::is_connected(directory) {
+            return Err(CmdError::msg(format!(
+                "There is no connection to the host of {}",
+                directory.display()
+            )));
+        }
+        let there = match file_system::remote(file) {
+            Ok(Some(remote)) => remote.host_path().to_owned(),
+            _ => file.to_owned(),
+        };
+        let launch = self.launch(
+            &Place::In(directory.to_owned()),
+            &formatter.program,
+            &formatter.args_for(&there),
+            &[],
+            false,
+        )?;
+        run(&formatter.program, launch.command(), input).map_err(CmdError::msg)
     }
 
     /// Changes the buffer's text from `before` to `after` by replacing the
@@ -209,11 +261,8 @@ impl Editor {
         if !matches!(self.option("format-on-save"), Ok(value) if value != Value::Bool(false)) {
             return None;
         }
-        // Formatters are programs, which are not run on other hosts yet,
-        // and are not given what is secret.
-        if crate::file_system::is_remote(self.working_directory())
-            || self.is_secret(self.window().buffer)
-        {
+        // Formatters are programs, and are not given what is secret.
+        if self.is_secret(self.window().buffer) {
             return None;
         }
         match self.buffer_formatter() {

@@ -36,21 +36,24 @@ pub struct Client {
 }
 
 impl Client {
-    /// Starts `program` in `directory`. `environment` lists variables to set
+    /// Starts `program` in `directory`, or where the editor is if there
+    /// is none, as for a program that goes to another host. `environment` lists variables to set
     /// (`Some`) or remove (`None`) relative to the editor's own. Everything
     /// the server sends is passed to `on_incoming`, which runs on a thread
     /// of its own.
     pub fn spawn(
         program: &str,
         args: &[String],
-        directory: &Path,
+        directory: Option<&Path>,
         environment: &[(String, Option<String>)],
         on_incoming: impl Fn(Incoming) + Send + 'static,
     ) -> io::Result<Self> {
         let mut command = Command::new(program);
+        if let Some(directory) = directory {
+            command.current_dir(directory);
+        }
         command
             .args(args)
-            .current_dir(directory)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());

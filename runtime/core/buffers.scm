@@ -148,6 +148,12 @@ this returns."
      [(file-handler name) (%visit-handled (expand-file-name name))]
      [else (%find-file name anyway)])))
 
+;; The editor comes here to visit a file that is shown later, where it
+;; has something to do in the buffer after that, as going to a place.
+(define (%visit-then path)
+  (find-file path)
+  (%after-visit path))
+
 ;;; Files whose bytes are not their text
 
 ;; Lists of the end of a name, the procedure that reads, the one that

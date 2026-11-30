@@ -742,8 +742,9 @@ kind: `.tar.zst`, `.tar.gz`, `.tgz`, `.tar.xz`, `.tar.bz2`, `.tar` or `.zip`.
 text in a buffer that cannot be saved back, `m` `u` `U` mark, `C` copies
 members out to a directory, `Z` unpacks the whole archive, `^` goes to the
 directory it is in and `q` leaves. The programs that do the work, `tar`,
-`zip`, `unzip` and the compressors, run on this machine only: files on
-another host are copied here first. For other code: `(archive-file? name)`,
+`zip`, `unzip` and the compressors, run where the files are: an archive on
+another host is listed, unpacked and packed by the programs of that host,
+and what goes into or comes out of it is on that host too. For other code: `(archive-file? name)`,
 `(archive-members file)`, `(archive-open file)`.
 
 The first line, which names the directory, leads upward: a press on a part

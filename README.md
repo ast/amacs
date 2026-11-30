@@ -848,8 +848,7 @@ can only be for the password: no host is on the way, and `ssh` knows the
 key of the host (`ssh-keygen -F`). A question goes off the screen when
 `ssh` gives up. One answer serves for as long as the connection is kept. `sudo`
 must still ask no password: because it never does, or because it was
-used in a terminal a moment ago. Not there yet either: programs on the host, so a
-remote buffer has no `M-!`, terminal, git, formatter or language server.
+used in a terminal a moment ago.
 
 The methods are not built in. `ssh`, `sudo`, `podman` and `docker` are
 each a few lines of `runtime/lib/remote.scm`: a command line with holes
@@ -886,6 +885,19 @@ link or a file (`start-process`), `gpg` and `age`, the password store,
 arguments)` and `'directory 'local` of `make-process` say so, and
 `(run-process-in directory ...)` runs on the host of a directory. A coding
 agent is not started for a project on another host.
+
+What the editor does with programs, it does on the host of the files. A
+directory there is in a project as one here is, so `C-c p f` lists its
+files and `C-c /` searches them, with the `rg` of that host. A buffer is
+formatted on saving by the formatter there, which reads the settings of
+the project. The file manager lists, unpacks and packs archives with the
+`tar`, `zip` and `unzip` of the host, and what is copied from one place of
+a host to another is copied by its `cp`, not through this machine. A
+language server runs on the host too, started as it is here, by
+`lsp-ensure` on the hook of a mode, and must be installed there: it has
+the files and the tools of the project at hand. What it renames is
+changed in the buffers that are open; files of the host that no buffer
+visits are not changed.
 
 **Git**: `C-x g` shows the status of the repository of the current buffer,
 in sections that `TAB` folds. `s` and `u` stage and unstage the file or hunk

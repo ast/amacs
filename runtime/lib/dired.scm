@@ -423,11 +423,12 @@ act on the files. Start it with M-x dired.")
 ;; nonsense.
 (define (%dired-visit path)
   (cond
+   ;; What is in an archive is listed, by programs on the host of the
+   ;; archive: runtime/lib/archive.scm.
+   [(archive-file? path) (archive-open path)]
    ;; On another host, finding out what a file is and reading it are one
    ;; errand.
    [(file-remote? path) (%visit-remote path #f #t)]
-   ;; What is in an archive is listed: runtime/lib/archive.scm.
-   [(archive-file? path) (archive-open path)]
    ;; A file whose bytes are not its text, such as an encrypted one, is
    ;; read by its handler.
    [(file-handler path) (find-file path)]
@@ -698,20 +699,36 @@ the flagged files."
                   (string-append (abbreviate-file-name (%dired-other-directory)) "/"))))
     (%dired-carry-out (%dired-destinations paths answer) transfer done from)))
 
-(define (%dired-run program . arguments)
-  ;; For files of this machine: those of other hosts go by copy-file.
-  (let ((result (run-process-in 'local program arguments)))
+;; Runs a program on the host of a file, the place, with file names as
+;; that host knows them.
+(define (%dired-run place program . arguments)
+  (let ((result (run-process-in
+                 (if (file-remote? place) (file-name-directory place) 'local)
+                 program arguments)))
     (unless (eqv? (car result) 0)
       (error (string-append program ": " (string-trim (caddr result)))))))
 
-;; Programs run on this machine, in the directory of this buffer if that
-;; is here: cp and mv are for files that are both here.
+;; cp and mv are for files that are both on this machine.
 (define (%dired-here? . paths)
-  (not (any file-remote? (cons (working-directory) paths))))
+  (not (any file-remote? paths)))
+
+;; Whether two files are on one other host, as one user: what a program
+;; there can do between them need not travel through this machine.
+(define (%dired-same-host? from to)
+  (and (file-remote? from)
+       (equal? (file-remote-prefix from) (file-remote-prefix to))))
 
 (define (%dired-copy from to)
   (cond
-   [(%dired-here? from to) (%dired-run "cp" "-a" "-T" "--" from to)]
+   [(%dired-here? from to) (%dired-run from "cp" "-a" "-T" "--" from to)]
+   [(%dired-same-host? from to)
+    (message "Copying " (file-name-nondirectory from) "...")
+    (when (file-exists? to)
+      (error (string-append (file-name-nondirectory to) " exists already")))
+    ;; The host's own cp, which may be one that knows less than ours: if
+    ;; it made nothing, the editor copies.
+    (guard (e ((not (file-exists? to)) (copy-file from to)))
+      (%dired-run from "cp" "-a" "--" (file-local-name from) (file-local-name to)))]
    [else
     (message "Copying " (file-name-nondirectory from) "...")
     (copy-file from to)]))
@@ -721,7 +738,7 @@ the flagged files."
    [(%dired-here? from to)
     ;; Renaming is at once and cannot leave half a file; between file
     ;; systems it is not possible, and the files are moved instead.
-    (guard (e (#t (%dired-run "mv" "-T" "--" from to)))
+    (guard (e (#t (%dired-run from "mv" "-T" "--" from to)))
       (rename-file from to))]
    [else
     (message "Moving " (file-name-nondirectory from) "...")

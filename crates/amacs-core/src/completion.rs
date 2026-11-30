@@ -6,7 +6,7 @@
 
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -547,18 +547,22 @@ fn start_search(
     injector: Injector<Candidate>,
     waker: Waker,
 ) -> Option<RunningSearch> {
-    let mut child = Command::new("rg")
-        .args([
-            "--null",
-            "--line-number",
-            "--no-heading",
-            "--color=never",
-            "--smart-case",
-        ])
-        .args(["--max-columns=300", "--max-columns-preview", "--regexp"])
-        .arg(query)
-        .arg("./")
-        .current_dir(directory)
+    let args = [
+        "--null",
+        "--line-number",
+        "--no-heading",
+        "--color=never",
+        "--smart-case",
+        "--max-columns=300",
+        "--max-columns-preview",
+        "--regexp",
+        query,
+        "./",
+    ]
+    .map(str::to_owned);
+    // On the host of the directory, where its files are.
+    let mut child = crate::process::command_in(directory, "rg", &args)
+        .ok()?
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())

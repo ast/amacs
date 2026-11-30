@@ -70,12 +70,19 @@ impl Editor {
         &mut self,
         edit: &Json,
         encoding: Encoding,
+        server: u64,
     ) -> Result<usize, String> {
+        // The files are named as the host of the server knows them.
+        let root = self.lsp_server(server).map(|server| server.root.clone());
         let mut by_file: BTreeMap<PathBuf, Vec<Json>> = BTreeMap::new();
         let mut add = |uri: &Json, edits: &Json| -> Result<(), String> {
             let path = uri
                 .as_str()
                 .and_then(uri_to_path)
+                .map(|path| match &root {
+                    Some(root) => super::name_on_host_of(root, &path),
+                    None => path,
+                })
                 .ok_or_else(|| format!("cannot edit {uri}: not a file"))?;
             let edits = edits.as_array().cloned().unwrap_or_default();
             by_file.entry(path).or_default().extend(edits);
@@ -101,10 +108,16 @@ impl Editor {
             if edits.is_empty() {
                 continue;
             }
-            let id = self
-                .visit_file(&path, false)
-                .map_err(|error| error.to_string())?
-                .0;
+            // A file on another host is edited if a buffer visits it: it
+            // is not read here, where nothing can wait for it.
+            let id = match self.buffer_visiting(&path) {
+                Some(id) => id,
+                None => {
+                    self.visit_file(&path, false)
+                        .map_err(|error| error.to_string())?
+                        .0
+                }
+            };
             self.lsp_apply_text_edits(id, &edits, encoding)
                 .map_err(|error: CmdError| error.to_string())?;
             changed += 1;

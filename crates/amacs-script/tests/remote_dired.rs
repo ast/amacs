@@ -362,3 +362,74 @@ fn files_on_another_host_are_moved_deleted_and_made() {
     assert!(root.join("a.rs").exists() && !here_root.join("b.rs").exists());
     assert!(!root.join("c.rs").exists());
 }
+
+/// The programs that pack and unpack run on the host of the files, with
+/// the names that the host knows them by: `runtime/lib/archive.scm`.
+#[test]
+fn archives_on_another_host_are_packed_listed_and_unpacked_there() {
+    let (_dir, root, mut h) = setup();
+    let top = there(&root);
+    open(&mut h, &top);
+    wait_for_names(&mut h, "(\"link\" \"sub\" \"a.rs\" \"b.txt\")");
+
+    // z on the directory sub packs it into a zip file next to it.
+    h.keys("n z C-a C-k")
+        .type_text(&format!("{top}/packed.zip"))
+        .keys("RET");
+    h.wait_until(|h| h.echo() == "Packed sub into packed.zip");
+    assert!(root.join("packed.zip").exists());
+    wait_for_names(
+        &mut h,
+        "(\"link\" \"sub\" \"a.rs\" \"b.txt\" \"packed.zip\")",
+    );
+
+    // RET on it lists what is in it, and RET there shows a member.
+    h.keys("RET");
+    h.wait_until(|h| h.mode_line().contains("(Archive)"));
+    assert_eq!(
+        h.eval("(map archive-member-name (vector->list (archive-state-members (archive-state))))"),
+        "(\"sub\" \"sub/inner.txt\")"
+    );
+    h.keys("n RET");
+    h.wait_until(|h| h.text() == "inside\n");
+    h.keys("C-x k RET");
+
+    // Z unpacks it there: sub is taken, so into a directory of its name.
+    h.wait_until(|h| h.mode_line().contains("(Archive)"));
+    h.keys("Z");
+    h.wait_until(|h| h.echo() == "Unpacked packed.zip: packed");
+    assert_eq!(
+        fs::read_to_string(root.join("packed/sub/inner.txt")).unwrap(),
+        "inside\n"
+    );
+
+    // Members do not go from the archive to another host.
+    h.eval(&format!("(archive-open {:?})", format!("{top}/packed.zip")));
+    h.wait_until(|h| h.mode_line().contains("(Archive)"));
+    let here = tempfile::tempdir().unwrap();
+    h.keys("C C-a C-k")
+        .type_text(&here.path().display().to_string())
+        .keys("M-RET");
+    h.wait_until(|h| h.echo().starts_with("Files on different hosts"));
+}
+
+/// What is copied from one place of a host to another does not travel
+/// through this machine: the host's own cp does it.
+#[test]
+fn a_copy_within_another_host_is_made_there() {
+    let (_dir, root, mut h) = setup();
+    let top = there(&root);
+    open(&mut h, &top);
+    wait_for_names(&mut h, "(\"link\" \"sub\" \"a.rs\" \"b.txt\")");
+    // The editor's own copying is out of the way.
+    h.eval("(set! copy-file (lambda (from to) (error \"copied through this machine\")))");
+    h.keys("n C C-a C-k")
+        .type_text(&format!("{top}/twin"))
+        .keys("M-RET");
+    h.wait_until(|h| h.echo() == "Copied 1 file");
+    assert_eq!(
+        fs::read_to_string(root.join("twin/inner.txt")).unwrap(),
+        "inside\n"
+    );
+    wait_for_names(&mut h, "(\"link\" \"sub\" \"twin\" \"a.rs\" \"b.txt\")");
+}

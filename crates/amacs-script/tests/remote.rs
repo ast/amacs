@@ -823,3 +823,99 @@ fn git_works_on_a_repository_there() {
     assert!(h.text().contains("new.txt"), "{}", h.text());
     assert!(h.text().contains("Start the notes"), "{}", h.text());
 }
+
+/// A formatter runs on the host of the file, in its directory, and is
+/// told the name of the file as that host knows it.
+#[test]
+fn a_remote_buffer_is_formatted_on_its_host() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = fs::canonicalize(dir.path()).unwrap();
+    let path = root.join("notes.txt");
+    fs::write(&path, "over there\n").unwrap();
+    let name = there(&path);
+
+    let mut h = Harness::new(100, 12);
+    h.eval(
+        r#"(define-formatter 'upper "sh"
+             '("-c" "tr a-z A-Z; printf '%s in %s\n' \"$1\" \"$PWD\"" "sh" "{file}"))
+           (format-on-save! 'text-mode 'upper)"#,
+    );
+    visit(&mut h, &name);
+    h.wait_until(|h| h.text() == "over there\n");
+    h.type_text("now ").keys("C-x C-s");
+    h.wait_until(|h| h.echo().starts_with("Wrote"));
+    let formatted = format!("NOW OVER THERE\n{} in {}\n", path.display(), root.display());
+    assert_eq!(h.text(), formatted);
+    assert_eq!(fs::read_to_string(&path).unwrap(), formatted);
+}
+
+/// A project on another host is one: its files are listed and searched
+/// by ripgrep there.
+#[test]
+fn a_project_on_another_host_is_found_listed_and_searched() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = fs::canonicalize(dir.path()).unwrap();
+    fs::create_dir(root.join(".git")).unwrap();
+    fs::create_dir_all(root.join("src/deep")).unwrap();
+    fs::write(root.join("src/deep/notes.txt"), "over there\n").unwrap();
+    fs::write(root.join("README"), "a needle in here\n").unwrap();
+    let top = there(&root);
+
+    let mut h = Harness::new(100, 12);
+    assert_eq!(h.eval("(project-root)"), "#f");
+    visit(&mut h, &format!("{top}/src/deep/notes.txt"));
+    h.wait_until(|h| h.text() == "over there\n");
+    assert_eq!(h.eval("(project-root)"), format!("{top:?}"));
+
+    // C-c p f offers the files of the project, which the host lists.
+    h.keys("C-c p f");
+    assert_eq!(h.prompt(), format!("1/2 Find file in {top}:"));
+    h.type_text("READ").keys("RET");
+    h.wait_until(|h| h.text() == "a needle in here\n");
+    assert_eq!(file_name(&mut h), format!("{top}/README"));
+
+    // C-c / searches them there.
+    h.keys("C-c /");
+    assert!(
+        h.prompt().ends_with(&format!("Search {top}:")),
+        "{}",
+        h.prompt()
+    );
+    h.type_text("over th");
+    h.wait_until(|h| h.screen.text().contains("src/deep/notes.txt:1: over there"));
+    h.keys("RET");
+    h.wait_until(|h| h.text() == "over there\n");
+    assert_eq!(file_name(&mut h), format!("{top}/src/deep/notes.txt"));
+}
+
+/// The language server of a file on another host runs there, and knows
+/// the files by the names that the host has for them. The server is the
+/// fake one of `amacs-testkit`, which `cargo test` of the workspace builds.
+#[test]
+fn a_language_server_runs_on_the_host_of_the_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = fs::canonicalize(dir.path()).unwrap();
+    fs::create_dir(root.join(".git")).unwrap();
+    fs::write(root.join("main.rs"), "let a = BUG;\nextern_fn\n").unwrap();
+    fs::write(root.join("other.txt"), "first\n   extern_fn here\n").unwrap();
+    let top = there(&root);
+
+    let mut h = Harness::new(100, 12);
+    h.eval(&format!(
+        "(lsp-server! \"rust\" (list {:?})) (add-hook! 'rust-mode-hook lsp-ensure)",
+        amacs_testkit::fake_lsp_path().display().to_string()
+    ));
+    visit(&mut h, &format!("{top}/main.rs"));
+    h.wait_until(|h| h.text() == "let a = BUG;\nextern_fn\n");
+    // What the server says of the file is shown in its buffer.
+    h.wait_until(|h| h.mode_line().ends_with("[fake-lsp] E1"));
+
+    // A definition in a file that is not read yet: point goes to the
+    // place when the file is there.
+    h.keys("C-n M-.");
+    h.wait_until(|h| h.text() == "first\n   extern_fn here\n");
+    assert_eq!(file_name(&mut h), format!("{top}/other.txt"));
+    h.wait_until(|h| h.eval("(list (line-number-at-pos) (current-column))") == "(2 3)");
+    h.keys("M-,");
+    assert_eq!(file_name(&mut h), format!("{top}/main.rs"));
+}

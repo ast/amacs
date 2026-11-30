@@ -1033,19 +1033,6 @@ impl Editor {
             .unwrap_or(&self.default_directory)
     }
 
-    /// The working directory, for what runs only on this machine, as a
-    /// formatter does: an error if it is on another host.
-    pub fn local_directory(&self) -> CmdResult<PathBuf> {
-        let directory = self.working_directory();
-        if file_system::is_remote(directory) {
-            return Err(CmdError::msg(format!(
-                "This is not done on other hosts yet, and this buffer is in {}",
-                directory.display()
-            )));
-        }
-        Ok(directory.to_owned())
-    }
-
     /// Shows `path` in the selected window, reading it if no buffer visits it
     /// yet. A path that does not exist gives an empty buffer for a new file.
     pub fn find_file(&mut self, path: &Path) -> CmdResult {
@@ -1056,6 +1043,48 @@ impl Editor {
     /// that reading it takes a while.
     pub fn find_file_anyway(&mut self, path: &Path) -> CmdResult {
         self.find_file_with(path, true)
+    }
+
+    /// Visits a file and then does something in its buffer, as going to a
+    /// place in it. A file that is shown later, because it is read in the
+    /// background or by a handler, has that done when it is shown; if it
+    /// could not be shown, it is not done. One such errand waits at a
+    /// time: a later one takes the place of one that still waits.
+    pub fn find_file_then(
+        &mut self,
+        path: &Path,
+        then: impl FnOnce(&mut Editor) -> CmdResult + 'static,
+    ) -> CmdResult {
+        let later = self.has_script_host()
+            && self.buffer_visiting(path).is_none()
+            && (file_system::is_remote(path)
+                || self.file_is_handled(path)
+                || self.reads_in_background(path));
+        if !later {
+            self.find_file(path)?;
+            return then(self);
+        }
+        self.after_visit = Some((path.to_owned(), Box::new(then)));
+        self.queue_named("%visit-then", vec![path.display().to_string().into()]);
+        Ok(())
+    }
+
+    /// What [`Editor::find_file_then`] left to be done in the buffer of a
+    /// file, now that Scheme has shown it: done if the current buffer is
+    /// that of the file.
+    pub fn after_visit(&mut self, path: &Path) -> CmdResult {
+        match self.after_visit.take() {
+            Some((waiting, then))
+                if waiting == path && self.buffer().file.as_deref() == Some(path) =>
+            {
+                then(self)
+            }
+            Some(other) if other.0 != path => {
+                self.after_visit = Some(other);
+                Ok(())
+            }
+            _ => Ok(()),
+        }
     }
 
     /// Visits a file for a person who can be asked: about a large one, a
@@ -1320,7 +1349,7 @@ impl Editor {
         self.written(id, path.to_owned(), modified, Some(tick), None);
     }
 
-    fn buffer_visiting(&self, path: &Path) -> Option<BufferId> {
+    pub(crate) fn buffer_visiting(&self, path: &Path) -> Option<BufferId> {
         self.buffer_ids()
             .find(|id| self.buffers[*id].file.as_deref() == Some(path))
     }

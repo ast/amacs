@@ -538,6 +538,12 @@ pub const API: &[ApiFn] = api! {
             let path = expand_path(string(args, 0)?, ed.working_directory());
             Ok(Value::Int(ed.fetch_file_promise(path, boolean(args, 1), boolean(args, 2)) as i64))
         };
+    "%after-visit" (1, Some(1)) "Do what the editor left to be done in the buffer of a file when it is shown, as going to a place in it, if the current buffer is that of the file. See %visit-then." =>
+        |ed, args| {
+            let path = expand_path(string(args, 0)?, ed.working_directory());
+            ed.after_visit(&path)?;
+            Ok(Value::Void)
+        };
     "%send-buffer" (1, Some(1)) "Start writing the current buffer to a file in the background, as files on other hosts are written, and make that its file when it is written, without running before-save-hook. Returns a promise for #t, or for a string that says what went wrong." =>
         |ed, args| {
             let path = expand_path(string(args, 0)?, ed.working_directory());

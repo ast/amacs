@@ -1,8 +1,8 @@
 ;;; Compressed files and archives in the file manager: Z compresses or
 ;;; uncompresses each file where it is, z packs files into one archive, and
 ;;; visiting an archive lists what is in it. The work is done by tar, zip,
-;;; unzip and the compressors, which must be installed; files on another
-;;; host are not handled, as programs do not run there.
+;;; unzip and the compressors, which must be installed where the files are:
+;;; the files of another host are worked on there.
 
 (define-option 'archive-compress-extension "zst"
   "What the file manager compresses with when Z is pressed on a file that
@@ -50,21 +50,29 @@ archive, compressed or not, or a zip file."
 ;; when the locale is one of UTF-8, whatever the editor was started with.
 (define %archive-utf-8 "LC_ALL=C.UTF-8")
 
-;; Runs a program and returns what it wrote. It is an error if it failed.
-(define (%archive-run program . arguments)
-  (let ((result (if (equal? program "unzip")
-                    (run-process-in 'local "env" (cons %archive-utf-8 (cons program arguments)))
-                    (run-process-in 'local program arguments))))
+;; Runs a program on the host of a file, the place, and returns what it
+;; wrote. It is an error if it failed. The file names among the arguments
+;; are to be as that host knows them: see %archive-there.
+(define (%archive-run place program . arguments)
+  (let* ((directory (if (file-remote? place) (file-name-directory place) 'local))
+         (result (if (equal? program "unzip")
+                     (run-process-in directory "env" (cons %archive-utf-8 (cons program arguments)))
+                     (run-process-in directory program arguments))))
     (cond
       [(eqv? (car result) 0) (cadr result)]
       [(string-null? (string-trim (caddr result)))
        (error (string-append program " could not be run, or failed without saying why"))]
       [else (error (string-append program ": " (string-trim (caddr result))))])))
 
-;; Programs run on this machine only.
-(define (%archive-here! paths)
-  (when (any file-remote? (cons (working-directory) paths))
-    (error "Files on another host cannot be packed or unpacked: copy them here first")))
+;; A file name as the program that works on the file is given it.
+(define %archive-there file-local-name)
+
+;; A program runs on one host, and sees the files of that host only.
+(define (%archive-one-host! paths)
+  (unless (every (lambda (path)
+                   (equal? (file-remote-prefix path) (file-remote-prefix (car paths))))
+                 paths)
+    (error "Files on different hosts cannot be packed or unpacked together: copy them to one host first")))
 
 (define (%archive-free! path)
   (when (file-exists? path)
@@ -190,13 +198,12 @@ file), archive-member-size, archive-member-changed and archive-member-link."
   (let ((format (%archive-format path)))
     (unless (and format (symbol? (cadr format)))
       (error (string-append (file-name-nondirectory path) " is not an archive")))
-    (%archive-here! (list path))
     (filter-map
      (if (eq? (cadr format) 'zip) %archive-zip-member %archive-tar-member)
      (string-split
       (if (eq? (cadr format) 'zip)
-          (%archive-run "unzip" "-Z" "-T" "-U" path)
-          (%archive-run "tar" "--quoting-style=literal" "-tvf" path))
+          (%archive-run path "unzip" "-Z" "-T" "-U" (%archive-there path))
+          (%archive-run path "tar" "--quoting-style=literal" "-tvf" (%archive-there path)))
       #\newline))))
 
 ;; unzip takes names as patterns: these chars stand for themselves after a
@@ -228,16 +235,17 @@ file), archive-member-size, archive-member-changed and archive-member-link."
 ;; `members` is empty. What is in the way is replaced.
 (define (%archive-extract path members directory)
   (if (eq? (cadr (%archive-format path)) 'zip)
-      (apply %archive-run "unzip" "-q" "-o" path
-             (append (%archive-zip-names members) (list "-d" directory)))
-      (apply %archive-run "tar" "-xf" path "-C" directory "--"
+      (apply %archive-run path "unzip" "-q" "-o" (%archive-there path)
+             (append (%archive-zip-names members) (list "-d" (%archive-there directory))))
+      (apply %archive-run path "tar" "-xf" (%archive-there path)
+             "-C" (%archive-there directory) "--"
              (map archive-member-name members))))
 
 ;; The text of a member that is a file.
 (define (%archive-member-text path member)
   (if (eq? (cadr (%archive-format path)) 'zip)
-      (%archive-run "unzip" "-p" path (%archive-zip-pattern (archive-member-name member)))
-      (%archive-run "tar" "-xOf" path "--" (archive-member-name member))))
+      (%archive-run path "unzip" "-p" (%archive-there path) (%archive-zip-pattern (archive-member-name member)))
+      (%archive-run path "tar" "-xOf" (%archive-there path) "--" (archive-member-name member))))
 
 ;; The first part of a member's name: what unpacking it leaves in a
 ;; directory.
@@ -283,23 +291,24 @@ file), archive-member-size, archive-member-changed and archive-member-link."
       [(file-directory? path)
        (let ((out (string-append path ".tar" (car compressor))))
          (%archive-free! out)
-         (%archive-run "tar" "-caf" out "-C" (file-name-directory path)
+         (%archive-run path "tar" "-caf" (%archive-there out)
+                       "-C" (%archive-there (file-name-directory path))
                        "--" (file-name-nondirectory path))
          (list "Packed" out))]
       [(not format)
        (let ((out (string-append path (car compressor))))
          (%archive-free! out)
          (if (equal? (cadr compressor) "zstd")
-             (%archive-run "zstd" "-q" "--rm" "--" path)
-             (%archive-run (cadr compressor) "--" path))
+             (%archive-run path "zstd" "-q" "--rm" "--" (%archive-there path))
+             (%archive-run path (cadr compressor) "--" (%archive-there path)))
          (list "Compressed" out))]
       [(symbol? (cadr format)) (list "Unpacked" (%archive-unpack path))]
       [else
        (let ((out (%archive-stem path)))
          (%archive-free! out)
          (if (equal? (cadr format) "zstd")
-             (%archive-run "zstd" "-d" "-q" "--rm" "--" path)
-             (%archive-run (cadr format) "-d" "--" path))
+             (%archive-run path "zstd" "-d" "-q" "--rm" "--" (%archive-there path))
+             (%archive-run path (cadr format) "-d" "--" (%archive-there path)))
          (list "Uncompressed" out))])))
 
 ;; After files have changed: drops the marks on them in a buffer of the
@@ -321,7 +330,6 @@ compressed the way the archive-compress-extension option says, and a
 directory is packed into a tar archive compressed that way and stays."
   (let ((paths (dired-marked-files))
         (from (buffer-name)))
-    (%archive-here! paths)
     (message "Working on " (%dired-describe paths) "...")
     ;; A large file takes its time, and nothing is asked afterwards.
     (release-input!)
@@ -371,7 +379,7 @@ also go to a name that ends in .zst, .gz, .xz or .bz2. The files stay."
          (out (expand-file-name answer))
          (format (%archive-format out))
          (names (map (lambda (path) (%archive-relative path directory)) paths)))
-    (%archive-here! (cons out paths))
+    (%archive-one-host! (cons out paths))
     (when (member out paths)
       (error "An archive cannot hold itself"))
     (unless (or (and format (symbol? (cadr format)))
@@ -384,14 +392,16 @@ also go to a name that ends in .zst, .gz, .xz or .bz2. The files stay."
     (message "Packing " (%dired-describe paths) "...")
     (release-input!)
     (case (cadr format)
-      [(tar) (apply %archive-run "tar" "-caf" out "-C" directory "--" names)]
+      [(tar) (apply %archive-run out "tar" "-caf" (%archive-there out)
+                    "-C" (%archive-there directory) "--" names)]
       ;; zip stores the names it is given, so it runs in the directory.
-      [(zip) (apply %archive-run "sh" "-c"
+      [(zip) (apply %archive-run out "sh" "-c"
                     (string-append "cd \"$1\" && shift && " %archive-utf-8
                                    " exec zip -q -r \"$@\"")
-                    "sh" directory out "--" names)]
-      [else (%archive-run "sh" "-c" "exec \"$1\" -c -- \"$2\" > \"$3\""
-                          "sh" (cadr format) (car paths) out)])
+                    "sh" (%archive-there directory) (%archive-there out) "--" names)]
+      [else (%archive-run out "sh" "-c" "exec \"$1\" -c -- \"$2\" > \"$3\""
+                          "sh" (cadr format) (%archive-there (car paths))
+                          (%archive-there out))])
     (%archive-settle from paths out)
     (message "Packed " (%dired-describe paths) " into " (file-name-nondirectory out))))
 
@@ -640,7 +650,7 @@ and each member keeps the directories of its name."
                           (file-exists? (expand-file-name (archive-member-name member)
                                                           directory)))
                         members)))
-    (%archive-here! (list directory))
+    (%archive-one-host! (list path directory))
     (unless (file-directory? directory)
       (if (y-or-n? (string-append "Create the directory " answer "?"))
           (make-directory directory)

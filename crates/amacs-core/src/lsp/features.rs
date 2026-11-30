@@ -140,15 +140,26 @@ impl Editor {
 
     fn goto_location(&mut self, location: &Location) -> CmdResult {
         self.push_place();
-        self.find_file(&location.path)?;
-        let pos = lsp_offset(
-            self.text(),
-            location.line,
-            location.units,
-            location.encoding,
-        );
-        self.set_point(pos);
-        Ok(())
+        let place = location.clone();
+        // A file that is not read yet, as one on another host, is gone
+        // into when it is there.
+        self.find_file_then(&location.path, move |ed| {
+            let pos = lsp_offset(ed.text(), place.line, place.units, place.encoding);
+            ed.set_point(pos);
+            Ok(())
+        })
+    }
+
+    /// The places that a server answered with, each in a file by the name
+    /// that the editor has for it: on the host of the server.
+    fn lsp_locations(&self, server: u64, result: &Json) -> Vec<Location> {
+        let mut locations = parse_locations(result, self.server_encoding(server));
+        if let Some(server) = self.lsp_server(server) {
+            for location in &mut locations {
+                location.path = server.name_of(&location.path);
+            }
+        }
+        locations
     }
 
     /// Lets the user pick one of several places and goes there.
@@ -232,7 +243,7 @@ impl Editor {
     }
 
     pub(crate) fn lsp_definition_response(&mut self, server: u64, result: &Json) {
-        let locations = parse_locations(result, self.server_encoding(server));
+        let locations = self.lsp_locations(server, result);
         self.visit_locations("definition", server, locations);
     }
 
@@ -250,7 +261,7 @@ impl Editor {
     }
 
     pub(crate) fn lsp_references_response(&mut self, server: u64, result: &Json) {
-        let locations = parse_locations(result, self.server_encoding(server));
+        let locations = self.lsp_locations(server, result);
         // One reference is still listed: it says there are no others.
         let result = if locations.is_empty() {
             Err(CmdError::msg("No references found"))
@@ -368,7 +379,7 @@ impl Editor {
     }
 
     pub(crate) fn lsp_rename_response(&mut self, server: u64, result: &Json) {
-        let applied = self.lsp_apply_workspace_edit(result, self.server_encoding(server));
+        let applied = self.lsp_apply_workspace_edit(result, self.server_encoding(server), server);
         self.commit_undo();
         match applied {
             Ok(0) => self.message("Nothing to rename"),
@@ -457,7 +468,7 @@ impl Editor {
 
     fn lsp_run_action(&mut self, server: u64, action: &Json) -> CmdResult {
         if !action["edit"].is_null() {
-            self.lsp_apply_workspace_edit(&action["edit"], self.server_encoding(server))
+            self.lsp_apply_workspace_edit(&action["edit"], self.server_encoding(server), server)
                 .map_err(CmdError::msg)?;
         }
         // An action is a command itself, or carries one to run after its edit.
@@ -600,12 +611,11 @@ impl Editor {
     }
 
     pub(crate) fn lsp_workspace_symbols_response(&mut self, server: u64, result: &Json) {
-        let encoding = self.server_encoding(server);
         let locations: Vec<Location> = result
             .as_array()
             .into_iter()
             .flatten()
-            .flat_map(|symbol| parse_locations(&symbol["location"], encoding))
+            .flat_map(|symbol| self.lsp_locations(server, &symbol["location"]))
             .collect();
         self.visit_locations("symbol", server, locations);
     }

@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::ops::Range;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use amacs_proto::{InputEvent, Key, KeyCode, Mods, NamedKey};
@@ -147,6 +147,9 @@ const SCRATCH: &str = "*scratch*";
 /// How long a prefix key waits before the keys that can follow are shown.
 const KEY_HINT_DELAY: Duration = Duration::from_millis(600);
 
+/// Something to do in the buffer of a file once it is shown.
+pub(crate) type AfterVisit = Box<dyn FnOnce(&mut Editor) -> crate::error::CmdResult>;
+
 /// All editor state. It is driven by [`Editor::handle_event`] and observed
 /// through [`Editor::redisplay`].
 pub struct Editor {
@@ -193,6 +196,13 @@ pub struct Editor {
     /// Snippets by the mode they belong to, each a name and its template.
     pub(crate) snippets: HashMap<String, Vec<(String, Vec<Value>)>>,
     pub(crate) formatters: HashMap<String, Formatter>,
+    /// What is known of the projects of other hosts: for a directory,
+    /// the root of its project or that it has none, and when that was
+    /// asked. See `project_there`.
+    /// What is to be done in the buffer of a file when it is shown: see
+    /// `find_file_then`.
+    pub(crate) after_visit: Option<(PathBuf, AfterVisit)>,
+    pub(crate) projects_there: Mutex<HashMap<PathBuf, (Option<PathBuf>, Instant)>>,
     /// Labels of places to jump to, while the user picks one.
     pub(crate) labels: Option<Labels>,
     /// Where the pointer is and what was last done with it.
@@ -294,6 +304,8 @@ impl Editor {
             snippet: None,
             snippets: HashMap::new(),
             formatters: HashMap::new(),
+            after_visit: None,
+            projects_there: Mutex::new(HashMap::new()),
             labels: None,
             mouse: Mouse::default(),
             undo_view: None,

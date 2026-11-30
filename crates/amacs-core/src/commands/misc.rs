@@ -631,9 +631,10 @@ pub fn bookmark_jump(ed: &mut Editor) -> CmdResult {
             .into_iter()
             .find(|(bookmark, _, _)| *bookmark == name)
             .ok_or_else(|| CmdError::msg(format!("No bookmark named {name}")))?;
-        ed.find_file(&file)?;
-        ed.set_point(pos);
-        Ok(())
+        ed.find_file_then(&file, move |ed| {
+            ed.set_point(pos);
+            Ok(())
+        })
     })
 }
 
