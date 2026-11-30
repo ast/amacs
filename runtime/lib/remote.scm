@@ -412,9 +412,11 @@ can follow, so that a chain such as ssh:evo|sudo:: needs no memory."
              (and (string-prefix? "/" typed)
                   (not (string-search typed "/" 1))
                   (remote-name-offers (substring typed 1 (string-length typed))))))
-        (if offers
-            (apply set-prompt-offers! input offers)
-            (set-prompt-offers! input #f))))))
+        ;; Failing those, what the prompt was given to suggest.
+        (let ((offers (or offers (%prompt-suggested-offers kind input))))
+          (if offers
+              (apply set-prompt-offers! input offers)
+              (set-prompt-offers! input #f)))))))
 
 (add-hook! 'prompt-change-hook %remote-prompt-changed)
 

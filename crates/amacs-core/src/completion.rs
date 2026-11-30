@@ -311,6 +311,10 @@ impl Session {
 
     /// Narrows to a new input. Called whenever the minibuffer text changes.
     pub fn update(&mut self, input: &str, now: Instant) {
+        // Whether places are offered whole for this input: none of them
+        // is chosen before the user chooses, since the input is an
+        // answer as it stands.
+        let mut suggested = false;
         let pattern = match &mut self.source {
             Source::Static => literal_pattern(input),
             Source::Files {
@@ -334,7 +338,13 @@ impl Session {
                     None => dir.to_owned(),
                 };
                 let pattern = match offers {
-                    Some(offers) if offers.input == input => offers.pattern.clone(),
+                    Some(offers) if offers.input == input => {
+                        suggested = offers
+                            .candidates
+                            .iter()
+                            .any(|candidate| candidate.value.is_some());
+                        offers.pattern.clone()
+                    }
                     _ => name.to_owned(),
                 };
                 if listed.as_deref() != Some(key.as_str()) {
@@ -396,7 +406,7 @@ impl Session {
             self.pattern = Some(pattern);
         }
         self.index = 0;
-        self.on_input = false;
+        self.on_input = suggested;
         self.scroll = 0;
         self.tick(10);
     }

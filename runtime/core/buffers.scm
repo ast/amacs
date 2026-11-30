@@ -279,6 +279,33 @@ editor goes on working meanwhile. It is an error if something has the new
 name already."
   (%file-job 'move from to))
 
+(define (start-copy from to)
+  "Starts copying a file as copy-file does and returns at once, with a
+promise for when it is done. (await promise) gives a list: #t, or #f and
+what went wrong. Meanwhile (file-job-progress promise) says how far it is
+and (cancel-file-job! promise) stops it."
+  (%start-file-job 'copy from to))
+
+(define (start-move from to)
+  "Starts moving a file as move-file does and returns at once, with a
+promise as start-copy gives."
+  (%start-file-job 'move from to))
+
+(define (file-job-progress promise)
+  "How far a copy or a move has come that start-copy or start-move began:
+a list of the bytes copied, the bytes of the files found so far, the
+number of files that are whole, and whether the bytes found are all there
+is: #t for one file, and #f for a directory, of which more is found as it
+is read. #f once the work is done."
+  (%file-job-progress promise))
+
+(define (cancel-file-job! promise)
+  "Stops a copy or a move that start-copy or start-move began. The files
+that are whole stay, the one it was at is not left half made, and a move
+deletes nothing of the original. The promise then gives #f and
+\"cancelled\" in what went wrong. Returns whether the work was going on."
+  (%cancel-file-job! promise))
+
 (define (sleep-for milliseconds)
   "Waits, while the editor goes on working."
   (await (%timer milliseconds)))

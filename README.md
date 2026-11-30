@@ -773,7 +773,10 @@ in, with point on the file. `RET` visits, `^` goes up, `TAB` opens a directory i
 `/` narrows to the names that contain a text, `.` hides the dot files and
 `s` changes the order. `m`, `u`, `U` and `t` mark; `C` copies, `R` moves or
 renames and `D` deletes the marked files or the one at point, and with two
-listings side by side the other one is offered as where to. `+` makes a
+listings side by side the other one is offered as where to. Under it are
+listed the other places that may be meant, before the directories that
+completion offers: the directories of the `dired-quick-access` option and
+where files went before, which `C-n` or `M-n` and `RET` take. `+` makes a
 directory, `b` goes to a directory of the `dired-quick-access` option and
 `r` to one shown before.
 
@@ -821,7 +824,10 @@ In the file manager, `C`, `R`, `D` and `+` work on the host, and with a
 listing of this machine beside one of a host, `C` and `R` carry files
 from one to the other, directories with what is in them. All of it
 happens in the background: the editor does not stand still for a slow
-line, and says so within seconds when a host does not answer.
+line, and says so within seconds when a host does not answer. A copy or
+a move between hosts goes on while the editor is used, several at a time
+if more are started: the mode line of the file manager says how far each
+is, and `C-c C-k` stops one, leaving no file half made.
 
 Nothing is installed on the host. The editor runs `ssh` itself and talks
 SFTP to it, so what `ssh host` needs to work in a terminal is all that is

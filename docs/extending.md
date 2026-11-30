@@ -550,8 +550,18 @@ of code in Markdown or Org that names such a language is drawn by its rules.
 `(copy-file from to)` copies a file, or a directory with what is in it, and
 `(move-file from to)` moves one where `rename-file` cannot; both work in the
 background, so they do not hold the editor up.
+`(start-copy from to)` and `(start-move from to)` start the same and return
+at once with a promise: `(file-job-progress promise)` says how far the work
+is, in bytes and files, `(cancel-file-job! promise)` stops it, and
+`(await promise)` gives a list of `#t`, or of `#f` and what went wrong.
 `(read-file-name "Prompt: ")` and `(read-directory-name "Prompt: ")` ask for
-names with completion.
+names with completion. `read-directory-name` takes the input to start with
+and then a list of suggestions, each a list of a directory and a few words
+about it, which are listed before the completions until something is
+typed: `(read-directory-name "Send to: " "~/" '(("~/Downloads/" "Downloads")))`.
+`(history-entries 'kind)` is what was answered at prompts of a kind, the
+newest first, and `(history-add! 'kind "answer")` adds to it; both are kept
+from one run to the next.
 
 All of these take the name of a file on another host as tramp writes it,
 `/ssh:user@host:/path`. `(file-remote? name)` says whether a name is one,
@@ -578,7 +588,8 @@ A prompt tells Scheme when its input changes: the functions of
 `(set-prompt-hint! input "A sentence.")`, which shows a row under the
 input, and, for a prompt for file names, with `(set-prompt-offers! input
 stage pattern candidates only?)`, which adds candidates for the last part
-of the name. The offers for remote names (`remote-name-offers`) are made
+of the name; a candidate with a fourth part stands for that whole name
+instead. The offers for remote names (`remote-name-offers`) are made
 this way and can be advised or replaced. What takes long on another
 host (listing, copying, moving, deleting) waits as `run-process` does,
 while the editor goes on working.

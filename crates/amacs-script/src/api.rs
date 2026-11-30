@@ -1449,7 +1449,7 @@ pub const API: &[ApiFn] = api! {
             ed.set_prompt_hint(string(args, 0)?, args[1].as_name().map(str::to_owned));
             Ok(Value::Void)
         };
-    "set-prompt-offers!" (2, Some(5)) "Give the open prompt for a file name candidates for the last part of its input, besides the entries of the directory. The arguments: the input that they are for (nothing happens if the input is another by now); a name for what is offered, which stays the same while the candidates do, or #f to offer nothing; the text that narrows them; the candidates, each a list of its text, a few words about it and whether it is only the start of a name, which RET then goes on from; and whether the entries of the directory are left out. For functions of prompt-change-hook." =>
+    "set-prompt-offers!" (2, Some(5)) "Give the open prompt for a file name candidates for the last part of its input, besides the entries of the directory. The arguments: the input that they are for (nothing happens if the input is another by now); a name for what is offered, which stays the same while the candidates do, or #f to offer nothing; the text that narrows them; the candidates, each a list of its text, a few words about it, whether it is only the start of a name, which RET then goes on from, and, if it stands for a whole name and not for the last part of one, that name; and whether the entries of the directory are left out. For functions of prompt-change-hook." =>
         |ed, args| {
             let input = string(args, 0)?;
             let offers = match args.get(1).and_then(Value::as_name) {
@@ -1462,7 +1462,7 @@ pub const API: &[ApiFn] = api! {
                         Value::List(parts) if !parts.is_empty() => Ok(amacs_core::Candidate {
                             text: parts[0].as_name().unwrap_or_default().to_owned(),
                             annotation: parts.get(1).and_then(Value::as_name).unwrap_or_default().to_owned(),
-                            value: None,
+                            value: parts.get(3).and_then(Value::as_name).map(str::to_owned),
                             continues: parts.get(2).is_some_and(|more| *more != Value::Bool(false)),
                         }),
                         _ => Err(CmdError::msg("a candidate is a list of its text, its words and whether it goes on")),
@@ -1477,6 +1477,17 @@ pub const API: &[ApiFn] = api! {
                 }
             };
             ed.set_prompt_offers(input, offers);
+            Ok(Value::Void)
+        };
+    "history-entries" (1, Some(1)) "What was answered before at prompts of a kind, the newest first: the kind is a symbol or a string, as completing-read takes for its category. The inputs are kept from one run of the editor to the next." =>
+        |ed, args| {
+            let kind = args[0].as_name().ok_or_else(|| CmdError::msg("the kind is a symbol or a string"))?;
+            Ok(Value::List(ed.history_entries(kind).into_iter().map(Value::from).collect()))
+        };
+    "history-add!" (2, Some(2)) "Record a string as the newest answer of a kind of prompt, as if it had been typed there: see history-entries. One that is there already moves up." =>
+        |ed, args| {
+            let kind = args[0].as_name().ok_or_else(|| CmdError::msg("the kind is a symbol or a string"))?;
+            ed.history_add(kind, string(args, 1)?.to_owned());
             Ok(Value::Void)
         };
     "remote-places" (0, Some(0)) "The places on other hosts whose files were reached before, the latest first, each as the start of the names of its files: \"/ssh:evo|sudo::\". They are kept from one run of the editor to the next, and offered first where the name of a file is typed." =>
@@ -1514,6 +1525,24 @@ pub const API: &[ApiFn] = api! {
                 _ => return Err(CmdError::msg("no such work on files, or not with that many names")),
             };
             Ok(Value::Int(ed.file_job_promise(job) as i64))
+        };
+    "%file-job-progress" (1, Some(1)) "How far a copy or a move has come that %start-file-job started, by its promise: a list of the bytes copied, the bytes of the files found so far, the files that are whole, and whether the bytes found are all there is. #f once it is done, and for other work. See file-job-progress." =>
+        |ed, args| {
+            let promise = u64::try_from(int(args, 0)?).unwrap_or(0);
+            Ok(match ed.file_job_progress(promise) {
+                Some((bytes, total, files, whole)) => Value::List(vec![
+                    Value::Int(bytes as i64),
+                    Value::Int(total as i64),
+                    Value::Int(files as i64),
+                    whole.into(),
+                ]),
+                None => Value::Bool(false),
+            })
+        };
+    "%cancel-file-job!" (1, Some(1)) "Stop a copy or a move that %start-file-job started, by its promise. Returns whether it was going on. See cancel-file-job!." =>
+        |ed, args| {
+            let promise = u64::try_from(int(args, 0)?).unwrap_or(0);
+            Ok(ed.cancel_file_job(promise).into())
         };
     "write-file" (2, Some(2)) "Write a string to a file, replacing what the file held." =>
         |ed, args| {

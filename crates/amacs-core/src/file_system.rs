@@ -17,6 +17,7 @@
 use std::fs::{self, File};
 use std::io::{self, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use std::cell::Cell;
 use std::time::{Duration, SystemTime};
@@ -592,6 +593,90 @@ fn same_host(a: &Path, b: &Path) -> io::Result<bool> {
 /// name or not there, but a directory that could not be copied whole is
 /// left as far as it got. It is an error if something has the new name.
 pub fn copy(from: &Path, to: &Path) -> io::Result<()> {
+    copy_with(from, to, None)
+}
+
+/// How far a copy has come, for whoever watches it from another thread,
+/// and the means to stop it.
+#[derive(Debug, Default)]
+pub struct Progress {
+    /// The bytes copied.
+    bytes: AtomicU64,
+    /// The bytes of the files found so far: all there is to copy once
+    /// every directory has been read.
+    total: AtomicU64,
+    /// The files that are whole.
+    files: AtomicU64,
+    /// Whether what is copied is one file, so that the bytes found are
+    /// all there is from the start.
+    whole: AtomicBool,
+    cancelled: AtomicBool,
+}
+
+impl Progress {
+    /// The bytes copied, the bytes of the files found so far, and the
+    /// files that are whole.
+    pub fn counts(&self) -> (u64, u64, u64) {
+        (
+            self.bytes.load(Ordering::Relaxed),
+            self.total.load(Ordering::Relaxed),
+            self.files.load(Ordering::Relaxed),
+        )
+    }
+
+    /// Whether the bytes found are all there is to copy: so it is from
+    /// the start for one file, and for a directory not before the end.
+    pub fn knows_total(&self) -> bool {
+        self.whole.load(Ordering::Relaxed)
+    }
+
+    /// Stops the copy at the next piece of a file: the file it was at is
+    /// not left half made.
+    pub fn cancel(&self) {
+        self.cancelled.store(true, Ordering::Relaxed);
+    }
+
+    /// Whether [`Progress::cancel`] was called.
+    pub fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::Relaxed)
+    }
+
+    fn check(&self) -> io::Result<()> {
+        if self.is_cancelled() {
+            Err(io::Error::other(CANCELLED))
+        } else {
+            Ok(())
+        }
+    }
+}
+
+/// What the error of a copy that was stopped says.
+pub const CANCELLED: &str = "cancelled";
+
+/// Reads a file that is copied, counting the bytes and failing once the
+/// copy is cancelled.
+struct Counted<'a> {
+    reader: &'a mut dyn Read,
+    progress: &'a Progress,
+}
+
+impl Read for Counted<'_> {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        // Not `Interrupted`, which readers take as a reason to try again.
+        if self.progress.is_cancelled() {
+            return Err(io::Error::other(CANCELLED));
+        }
+        let count = self.reader.read(buffer)?;
+        self.progress
+            .bytes
+            .fetch_add(count as u64, Ordering::Relaxed);
+        Ok(count)
+    }
+}
+
+/// [`copy`], with its progress counted in `progress`, which can also stop
+/// it.
+pub fn copy_with(from: &Path, to: &Path, progress: Option<&Progress>) -> io::Result<()> {
     if symlink_metadata(to).is_ok() {
         return Err(io::Error::new(
             io::ErrorKind::AlreadyExists,
@@ -604,13 +689,25 @@ pub fn copy(from: &Path, to: &Path) -> io::Result<()> {
             "a directory is not copied into itself",
         ));
     }
-    copy_tree(from, to, None)
+    let meta = symlink_metadata(from)?;
+    if let Some(progress) = progress {
+        progress.whole.store(meta.is_file(), Ordering::Relaxed);
+    }
+    copy_tree(from, to, Some(meta), progress)
 }
 
 /// Copies what [`copy`] has found may be copied. `known` is what the
 /// source is, of a link the link itself, where the listing of its
 /// directory has said so already.
-fn copy_tree(from: &Path, to: &Path, known: Option<Metadata>) -> io::Result<()> {
+fn copy_tree(
+    from: &Path,
+    to: &Path,
+    known: Option<Metadata>,
+    progress: Option<&Progress>,
+) -> io::Result<()> {
+    if let Some(progress) = progress {
+        progress.check()?;
+    }
     let meta = match known {
         Some(meta) => meta,
         None => symlink_metadata(from)?,
@@ -624,19 +721,28 @@ fn copy_tree(from: &Path, to: &Path, known: Option<Metadata>) -> io::Result<()> 
                 &from.join(&entry.name),
                 &to.join(&entry.name),
                 entry.metadata,
+                progress,
             )?;
         }
         // Last, so that a directory that may not be written to can be
         // filled, and its time is not that of the filling.
         set_attributes(to, Some(meta.mode), meta.modified)
     } else if meta.is_file() {
+        if let Some(progress) = progress {
+            progress.total.fetch_add(meta.len, Ordering::Relaxed);
+        }
         read_with(from, |reader| {
             on(to, |files, to| {
-                files.write_new(to, meta.mode, meta.modified, &mut |out| {
-                    io::copy(reader, out).map(drop)
+                files.write_new(to, meta.mode, meta.modified, &mut |out| match progress {
+                    Some(progress) => io::copy(&mut Counted { reader, progress }, out).map(drop),
+                    None => io::copy(reader, out).map(drop),
                 })
             })
-        })
+        })?;
+        if let Some(progress) = progress {
+            progress.files.fetch_add(1, Ordering::Relaxed);
+        }
+        Ok(())
     } else {
         Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -650,6 +756,12 @@ fn copy_tree(from: &Path, to: &Path, known: Option<Metadata>) -> io::Result<()> 
 /// original once the copy is whole. It is an error if something has the
 /// new name.
 pub fn move_to(from: &Path, to: &Path) -> io::Result<()> {
+    move_to_with(from, to, None)
+}
+
+/// [`move_to`], with the progress of a copy counted in `progress`, which
+/// can also stop it: nothing of the original is deleted then.
+pub fn move_to_with(from: &Path, to: &Path, progress: Option<&Progress>) -> io::Result<()> {
     if symlink_metadata(to).is_ok() {
         return Err(io::Error::new(
             io::ErrorKind::AlreadyExists,
@@ -658,7 +770,7 @@ pub fn move_to(from: &Path, to: &Path) -> io::Result<()> {
     }
     match rename(from, to) {
         Err(error) if error.kind() == io::ErrorKind::CrossesDevices => {
-            copy(from, to)?;
+            copy_with(from, to, progress)?;
             delete(from)
         }
         result => result,
@@ -961,6 +1073,40 @@ mod tests {
             Some(("/ssh:me@evo:".to_owned(), PathBuf::new()))
         );
         assert_eq!(split(&root), None);
+    }
+
+    #[test]
+    fn a_copy_is_counted_and_can_be_stopped() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = |name: &str| dir.path().join(name);
+        fs::create_dir(at("tree")).unwrap();
+        fs::write(at("tree/one"), "12345").unwrap();
+        fs::create_dir(at("tree/sub")).unwrap();
+        fs::write(at("tree/sub/two"), "678").unwrap();
+
+        let progress = Progress::default();
+        copy_with(&at("tree"), &at("twin"), Some(&progress)).unwrap();
+        assert_eq!(progress.counts(), (8, 8, 2));
+        assert!(!progress.knows_total());
+        assert_eq!(fs::read(at("twin/sub/two")).unwrap(), b"678");
+
+        let progress = Progress::default();
+        copy_with(&at("tree/one"), &at("one"), Some(&progress)).unwrap();
+        assert_eq!(progress.counts(), (5, 5, 1));
+        assert!(progress.knows_total());
+
+        // Stopped, nothing is made, and nothing that was to be moved
+        // to another place is lost.
+        let progress = Progress::default();
+        progress.cancel();
+        let stopped = copy_with(&at("tree/one"), &at("other"), Some(&progress)).unwrap_err();
+        assert_eq!(stopped.to_string(), CANCELLED);
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 3);
+        let far = PathBuf::from(format!("/sftp-test::{}", at("moved").display()));
+        let stopped = move_to_with(&at("tree"), &far, Some(&progress)).unwrap_err();
+        assert_eq!(stopped.to_string(), CANCELLED);
+        assert!(at("tree/sub/two").exists());
+        assert!(!at("moved").exists());
     }
 
     #[test]

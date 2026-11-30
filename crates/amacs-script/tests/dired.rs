@@ -246,7 +246,7 @@ fn marked_files_are_copied_to_the_other_pane() {
         h.prompt()
     );
     h.keys("RET");
-    h.wait_until(|h| h.echo() == "Copied 2 files");
+    h.wait_until(|h| h.echo().starts_with("Copied 2 files to "));
     assert_eq!(
         std::fs::read_to_string(root.join("sub/b.txt")).unwrap(),
         "hello"
@@ -266,7 +266,7 @@ fn marked_files_are_copied_to_the_other_pane() {
     h.keys("C-a C-k")
         .type_text(&format!("{}/empty/", root.display()))
         .keys("RET");
-    h.wait_until(|h| h.echo() == "Copied 1 file");
+    h.wait_until(|h| h.echo().starts_with("Copied sub to "));
     assert!(root.join("empty/sub/inner.txt").exists());
     h.keys("n n n C RET");
     assert!(
@@ -276,6 +276,79 @@ fn marked_files_are_copied_to_the_other_pane() {
     );
     h.keys("n");
     h.wait_until(|h| h.echo() == "Copied 0 files");
+}
+
+/// Where files may go is listed under the prompt for it: the places of
+/// the dired-quick-access option, and where files went before.
+#[test]
+fn places_are_offered_where_files_are_copied_to() {
+    let (dir, mut h) = setup();
+    let root = dir.path();
+    let place = tempfile::tempdir().unwrap();
+    let place_shown = format!("{}/", shown(&mut h, place.path()));
+    h.eval(&format!(
+        "(set-option! 'dired-quick-access '((\"d\" {:?} \"Downloads\")))",
+        place.path().display().to_string()
+    ));
+    let top = shown(&mut h, root);
+
+    // The prompt starts as it did, and the place is listed first, before
+    // the directories in this one.
+    h.keys("n n n n C");
+    assert!(
+        h.prompt().ends_with(&format!("Copy b.txt to: {top}/")),
+        "{}",
+        h.prompt()
+    );
+    let listed = h.screen.text();
+    let place_at = listed.find(&place_shown).expect("the place is listed");
+    assert!(listed[place_at..].contains("Downloads"), "{listed}");
+    assert!(place_at < listed.rfind("empty/").unwrap(), "{listed}");
+    // Typing leaves what the name completes to.
+    h.type_text("e");
+    assert!(!h.screen.text().contains(&place_shown));
+    assert!(h.screen.text().contains("empty/"));
+    h.keys("DEL");
+    assert!(h.screen.text().contains(&place_shown));
+
+    // Chosen, the place is the answer; tab puts it up to go on from.
+    h.keys("C-n TAB");
+    assert!(
+        h.prompt().ends_with(&format!("to: {place_shown}")),
+        "{}",
+        h.prompt()
+    );
+    h.keys("C-g C C-n RET");
+    h.wait_until(|h| h.echo().starts_with("Copied b.txt to "));
+    assert_eq!(
+        std::fs::read_to_string(place.path().join("b.txt")).unwrap(),
+        "hello"
+    );
+    // The key for the next of the inputs that were given goes on to
+    // what is listed.
+    h.keys("p C M-n RET");
+    h.wait_until(|h| h.echo().starts_with("Copied a.rs to "));
+    assert!(place.path().join("a.rs").exists());
+
+    // Where files went that is no such place is offered the next time.
+    h.keys("C").type_text("sub/").keys("RET");
+    h.wait_until(|h| h.echo().starts_with("Copied a.rs to "));
+    assert!(root.join("sub/a.rs").exists());
+    h.keys("C");
+    let listed = h.screen.text();
+    let recent = listed
+        .lines()
+        .find(|line| line.starts_with(&format!("{top}/sub/")))
+        .expect("where files went is listed");
+    assert!(recent.ends_with("recent"), "{recent}");
+    // Untouched, the input is the answer, whatever is listed.
+    h.keys("RET");
+    assert!(
+        h.echo().ends_with("a.rs exists; replace it? (y or n)"),
+        "{}",
+        h.echo()
+    );
+    h.keys("n");
 }
 
 #[test]
@@ -291,7 +364,7 @@ fn files_are_renamed_moved_deleted_and_made() {
         h.prompt()
     );
     h.type_text("c.txt").keys("RET");
-    h.wait_until(|h| h.echo() == "Moved 1 file");
+    h.wait_until(|h| h.echo().starts_with("Moved b.txt to "));
     assert!(root.join("c.txt").exists() && !root.join("b.txt").exists());
     assert_eq!(
         names(&mut h),
@@ -301,7 +374,7 @@ fn files_are_renamed_moved_deleted_and_made() {
     h.keys("R").type_text("new/").keys("RET");
     assert!(h.echo().starts_with("Create the directory"), "{}", h.echo());
     h.keys("y");
-    h.wait_until(|h| h.echo() == "Moved 1 file");
+    h.wait_until(|h| h.echo().starts_with("Moved c.txt to "));
     assert!(root.join("new/c.txt").exists());
 
     h.keys("+").type_text("made/deep").keys("RET");
@@ -395,7 +468,7 @@ fn files_are_dragged_into_a_directory_of_the_listing() {
     h.keys("y");
     assert!(root.join("sub/b.txt").exists());
     assert!(!root.join("b.txt").exists());
-    assert_eq!(h.echo(), "Moved 1 file");
+    assert!(h.echo().starts_with("Moved b.txt to "), "{}", h.echo());
     assert_eq!(names(&mut h), "(\"empty\" \"sub\" \".hidden\" \"a.rs\")");
 
     // Let go where it came from, nothing happens; answered no, neither.
@@ -415,7 +488,7 @@ fn files_are_dragged_into_a_directory_of_the_listing() {
     h.press("<mouse-1>", 30, 4)
         .drag_to(30, 1)
         .release(30, 1, amacs_proto::Mods::CTRL);
-    h.wait_until(|h| h.echo() == "Copied 2 files");
+    h.wait_until(|h| h.echo().starts_with("Copied 2 files to "));
     assert!(root.join("empty/a.rs").exists() && root.join("empty/.hidden").exists());
     assert!(root.join("a.rs").exists());
 

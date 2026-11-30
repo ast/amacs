@@ -1,10 +1,10 @@
 //! Visiting and saving files.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant, SystemTime};
 
 use amacs_text::Text;
@@ -297,16 +297,22 @@ enum Outcome {
 }
 
 impl FileJob {
-    fn run(self) -> Result<Outcome, String> {
+    /// Whether the work is a copy or a move, which may take long and is
+    /// counted and can be stopped.
+    fn is_transfer(&self) -> bool {
+        matches!(self, Self::Copy(..) | Self::Move(..))
+    }
+
+    fn run(self, progress: Option<&file_system::Progress>) -> Result<Outcome, String> {
         let said = |verb: &str, path: &Path| {
             let about = format!("cannot {verb} {}", abbreviate_path(path));
             move |error: io::Error| format!("{about}: {error}")
         };
         match self {
-            Self::Copy(from, to) => file_system::copy(&from, &to)
+            Self::Copy(from, to) => file_system::copy_with(&from, &to, progress)
                 .map(|()| Outcome::Nothing)
                 .map_err(said("copy", &from)),
-            Self::Move(from, to) => file_system::move_to(&from, &to)
+            Self::Move(from, to) => file_system::move_to_with(&from, &to, progress)
                 .map(|()| Outcome::Nothing)
                 .map_err(said("move", &from)),
             Self::Rename(from, to) => {
@@ -379,6 +385,9 @@ pub(crate) struct FileJobs {
     /// Buffers whose files are being read again.
     rereading: HashSet<BufferId>,
     remote_revert_due: Option<Instant>,
+    /// How far the copies and moves that are going on have come, by
+    /// their promises.
+    transfers: HashMap<u64, Arc<file_system::Progress>>,
 }
 
 impl Default for FileJobs {
@@ -389,6 +398,7 @@ impl Default for FileJobs {
             done,
             rereading: HashSet::new(),
             remote_revert_due: None,
+            transfers: HashMap::new(),
         }
     }
 }
@@ -859,11 +869,40 @@ impl Editor {
     pub fn file_job_promise(&mut self, job: FileJob) -> u64 {
         let promise = self.new_promise();
         self.await_program(promise);
+        let progress = job.is_transfer().then(|| {
+            let progress = Arc::new(file_system::Progress::default());
+            self.file_jobs.transfers.insert(promise, progress.clone());
+            progress
+        });
         self.in_background(move || Done::Job {
             promise,
-            outcome: job.run(),
+            outcome: job.run(progress.as_deref()),
         });
         promise
+    }
+
+    /// How far a copy or a move that [`Editor::file_job_promise`] started
+    /// has come: the bytes copied, the bytes of the files found so far,
+    /// the files that are whole, and whether the bytes found are all
+    /// there is, as they are for one file. `None` once it is done, and
+    /// for other work.
+    pub fn file_job_progress(&self, promise: u64) -> Option<(u64, u64, u64, bool)> {
+        let progress = self.file_jobs.transfers.get(&promise)?;
+        let (bytes, total, files) = progress.counts();
+        Some((bytes, total, files, progress.knows_total()))
+    }
+
+    /// Stops a copy or a move that is going on, at the next piece of a
+    /// file: what is whole stays, the file it was at is not left half
+    /// made, and nothing of the original of a move is deleted. Its
+    /// promise resolves with what went wrong being that it was
+    /// cancelled. Returns whether there was such work.
+    pub fn cancel_file_job(&self, promise: u64) -> bool {
+        self.file_jobs
+            .transfers
+            .get(&promise)
+            .map(|progress| progress.cancel())
+            .is_some()
     }
 
     /// Notes the host of a file that was reached, so that it is offered
@@ -879,6 +918,7 @@ impl Editor {
         while let Ok(done) = self.file_jobs.done.try_recv() {
             match done {
                 Done::Job { promise, outcome } => {
+                    self.file_jobs.transfers.remove(&promise);
                     let result = match outcome {
                         Ok(Outcome::Nothing) => vec![true.into()],
                         Ok(Outcome::Name(path)) => {

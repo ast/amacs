@@ -104,7 +104,7 @@ fn a_directory_on_another_host_is_listed_and_walked() {
     h.keys("E");
     assert_eq!(
         h.echo(),
-        "a.rs is on another host: copy it here to open it with xdg-open"
+        "a.rs is on another host: copy it here with C to open it with xdg-open"
     );
 
     // What another program made is there after g.
@@ -224,7 +224,7 @@ fn files_are_copied_between_this_machine_and_another_host() {
         h.prompt()
     );
     h.keys("RET");
-    h.wait_until(|h| h.echo() == "Copied 3 files");
+    h.wait_until(|h| h.echo().starts_with("Copied 3 files to "));
     assert_eq!(
         fs::read_to_string(far_root.join("sub/inner.txt")).unwrap(),
         "inside\n"
@@ -246,7 +246,7 @@ fn files_are_copied_between_this_machine_and_another_host() {
     h.keys("C-a C-k")
         .type_text(&format!("{}/fetched.rs", root.display()))
         .keys("RET");
-    h.wait_until(|h| h.echo() == "Copied 1 file");
+    h.wait_until(|h| h.echo().starts_with("Copied a.rs to "));
     assert_eq!(
         fs::read_to_string(root.join("fetched.rs")).unwrap(),
         "fn main() {}\n"
@@ -258,7 +258,7 @@ fn files_are_copied_between_this_machine_and_another_host() {
         .keys("RET");
     h.wait_until(|h| h.echo().ends_with("a.rs exists; replace it? (y or n)"));
     h.keys("y");
-    h.wait_until(|h| h.echo() == "Copied 1 file");
+    h.wait_until(|h| h.echo().starts_with("Copied a.rs to "));
     assert_eq!(
         fs::read_to_string(root.join("a.rs")).unwrap(),
         "changed there\n"
@@ -293,7 +293,7 @@ fn files_on_another_host_are_moved_deleted_and_made() {
         h.prompt()
     );
     h.type_text("c.txt").keys("RET");
-    h.wait_until(|h| h.echo() == "Moved 1 file");
+    h.wait_until(|h| h.echo().starts_with("Moved b.txt to "));
     assert!(root.join("c.txt").exists() && !root.join("b.txt").exists());
     wait_for_names(&mut h, "(\"link\" \"sub\" \"a.rs\" \"c.txt\")");
 
@@ -301,7 +301,7 @@ fn files_on_another_host_are_moved_deleted_and_made() {
     h.keys("R").type_text("new/").keys("RET");
     h.wait_until(|h| h.echo().starts_with("Create the directory"));
     h.keys("y");
-    h.wait_until(|h| h.echo() == "Moved 1 file");
+    h.wait_until(|h| h.echo().starts_with("Moved c.txt to "));
     assert_eq!(fs::read_to_string(root.join("new/c.txt")).unwrap(), "hello");
 
     // To this machine: the directory arrives whole and is gone there.
@@ -309,7 +309,7 @@ fn files_on_another_host_are_moved_deleted_and_made() {
     h.keys("C-a C-k")
         .type_text(&format!("{}/", here_root.display()))
         .keys("RET");
-    h.wait_until(|h| h.echo() == "Moved 1 file");
+    h.wait_until(|h| h.echo().starts_with("Moved "));
     assert_eq!(
         fs::read_to_string(here_root.join("sub/inner.txt")).unwrap(),
         "inside\n"
@@ -426,10 +426,102 @@ fn a_copy_within_another_host_is_made_there() {
     h.keys("n C C-a C-k")
         .type_text(&format!("{top}/twin"))
         .keys("M-RET");
-    h.wait_until(|h| h.echo() == "Copied 1 file");
+    h.wait_until(|h| h.echo().starts_with("Copied "));
     assert_eq!(
         fs::read_to_string(root.join("twin/inner.txt")).unwrap(),
         "inside\n"
     );
     wait_for_names(&mut h, "(\"link\" \"sub\" \"twin\" \"a.rs\" \"b.txt\")");
+}
+
+/// A file of a size that takes a moment to copy, and no room on a disk
+/// that knows of holes.
+fn large_file(path: &Path, megabytes: u64) {
+    fs::File::create(path)
+        .unwrap()
+        .set_len(megabytes * 1024 * 1024)
+        .unwrap();
+}
+
+/// Copies the file on the line to a directory of this machine.
+fn copy_to(h: &mut Harness, directory: &Path) {
+    h.keys("C C-a C-k")
+        .type_text(&format!("{}/", directory.display()))
+        .keys("M-RET");
+}
+
+/// A copy between hosts goes on while the editor is used, the mode line
+/// says how far it is, and a second one can be started beside it.
+#[test]
+fn copies_between_hosts_go_on_while_the_editor_is_used() {
+    let (_dir, root, mut h) = setup();
+    let near = tempfile::tempdir().unwrap();
+    for name in ["a.rs", "b.txt", "link"] {
+        fs::remove_file(root.join(name)).unwrap();
+    }
+    fs::remove_dir_all(root.join("sub")).unwrap();
+    large_file(&root.join("one.bin"), 128);
+    large_file(&root.join("two.bin"), 128);
+    open(&mut h, &there(&root));
+    wait_for_names(&mut h, "(\"one.bin\" \"two.bin\")");
+
+    copy_to(&mut h, near.path());
+    assert_eq!(h.eval("(length %dired-transfers)"), "1");
+    assert!(
+        h.eval("(mode-line-text)").starts_with("\"Copying one.bin"),
+        "{}",
+        h.eval("(mode-line-text)")
+    );
+    // Of one file, all that is to come is known once it is found.
+    h.wait_until(|h| {
+        h.eval("(file-job-progress (dired-transfer-promise (car %dired-transfers)))")
+            .ends_with(&format!("{} 0 #t)", 128 * 1024 * 1024))
+    });
+
+    // Keys are taken meanwhile: the next line, and a copy of its file.
+    h.keys("n");
+    copy_to(&mut h, near.path());
+    assert_eq!(h.eval("(length %dired-transfers)"), "2");
+    assert!(
+        h.eval("(mode-line-text)").contains(" · Copying two.bin"),
+        "{}",
+        h.eval("(mode-line-text)")
+    );
+
+    h.wait_until(|h| h.eval("(length %dired-transfers)") == "0" && h.echo().starts_with("Copied "));
+    assert_eq!(h.eval("(mode-line-text)"), "#f");
+    for name in ["one.bin", "two.bin"] {
+        assert_eq!(
+            fs::metadata(near.path().join(name)).unwrap().len(),
+            128 * 1024 * 1024
+        );
+    }
+}
+
+/// A copy between hosts that is stopped leaves nothing half made.
+#[test]
+fn a_copy_between_hosts_is_stopped() {
+    let (_dir, root, mut h) = setup();
+    let near = tempfile::tempdir().unwrap();
+    large_file(&root.join("big.bin"), 512);
+    open(&mut h, &there(&root));
+    wait_for_names(&mut h, "(\"link\" \"sub\" \"a.rs\" \"b.txt\" \"big.bin\")");
+    h.keys("C-c C-k");
+    assert_eq!(h.echo(), "Nothing is being copied or moved between hosts");
+
+    // A small file first, which arrives, and then the large one.
+    h.keys("n n n m m C C-a C-k")
+        .type_text(&format!("{}/", near.path().display()))
+        .keys("M-RET");
+    h.wait_until(|h| h.eval("(mode-line-text)").starts_with("\"Copying 2/2"));
+    h.keys("C-c C-k");
+    h.wait_until(|h| h.echo() == "Cancelled: copied 1 of 2 files");
+    assert_eq!(h.eval("(mode-line-text)"), "#f");
+    let left: Vec<_> = fs::read_dir(near.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert_eq!(left, ["b.txt"]);
+    // The marks went with the transfer.
+    assert_eq!(h.eval("(length (dired-marked-files))"), "1");
 }

@@ -16,7 +16,8 @@ buffer, rather than leaving a buffer for each directory visited.")
 (define-option 'dired-quick-access
   '(("h" "~" "Home") ("d" "~/Downloads" "Downloads") ("s" "~/src" "Source"))
   "Directories that the file manager goes to by a key: lists of the key, the
-directory and a name for it.")
+directory and a name for it. They are also offered as where to when files
+are copied or moved.")
 
 (define-option 'dired-open-program "xdg-open"
   "The program that the file manager opens files with that are not text,
@@ -411,9 +412,12 @@ act on the files. Start it with M-x dired.")
   (let ((program (option 'dired-open-program))
         (far (filter file-remote? paths)))
     (unless (null? far)
-      (error (string-append (file-name-nondirectory (car far))
-                            " is on another host: copy it here to open it with "
-                            program)))
+      (error (string-append
+              (file-name-nondirectory (car far))
+              " is on another host: copy it here"
+              (let ((keys (command-keys 'dired-do-copy)))
+                (if (null? keys) "" (string-append " with " (car keys))))
+              " to open it with " program)))
     (for-each (lambda (path) (start-process program (list path))) paths)
     (message "Opened " (%dired-describe paths) " with " program)))
 
@@ -607,6 +611,12 @@ the flagged files."
       (file-name-nondirectory (car paths))
       (string-append (number->string (length paths)) " files")))
 
+;; The name of a directory as a prompt offers it: short, with a slash at
+;; its end.
+(define (%dired-as-destination directory)
+  (let ((short (abbreviate-file-name directory)))
+    (if (string-suffix? "/" short) short (string-append short "/"))))
+
 (define (%dired-clear-marks! paths)
   (let ((marks (dired-state-marks (dired-state))))
     (for-each (lambda (path) (hash-table-delete! marks path)) paths)))
@@ -670,34 +680,266 @@ the flagged files."
       [(null? (cdr paths)) (list (cons (car paths) destination))]
       [else (error "Several files can only go into a directory")])))
 
+;;; Transfers
+;;;
+;;; A copy or a move between hosts takes the time that the line gives it.
+;;; It goes on while the editor is used, and the mode lines of the buffers
+;;; that show where it comes from and goes to say how far it is.
+
+;; A copy or move of some files that goes on: "Copying" or "Moving", the
+;; pairs of a file and its new name, how many have arrived, the promise of
+;; the one on its way, and whether the user has stopped it.
+(define-record-type dired-transfer
+  (%make-dired-transfer verb pairs arrived promise cancelled)
+  dired-transfer?
+  (verb dired-transfer-verb)
+  (pairs dired-transfer-pairs)
+  (arrived dired-transfer-arrived %dired-set-transfer-arrived!)
+  (promise dired-transfer-promise %dired-set-transfer-promise!)
+  (cancelled dired-transfer-cancelled? %dired-set-transfer-cancelled!))
+
+;; The transfers that go on, oldest first.
+(define %dired-transfers '())
+
+;; Whether a timer is set that shows how far they are.
+(define %dired-transfers-shown #f)
+
+;; Whether a file goes from one host to another, which the editor does
+;; itself and which may take long.
+(define (%dired-crosses? pair)
+  (not (or (%dired-here? (car pair) (cdr pair))
+           (%dired-same-host? (car pair) (cdr pair)))))
+
+;; What a transfer is of and where to, for telling several apart.
+(define (%dired-transfer-name transfer)
+  (let ((pairs (dired-transfer-pairs transfer)))
+    (string-append (dired-transfer-verb transfer) " "
+                   (%dired-describe (map car pairs)) " to "
+                   (abbreviate-file-name (file-name-directory (cdar pairs))))))
+
+;; How far a transfer is, for a mode line: "Copying big.iso 41%", or
+;; "Copying 2/7 12.3M" where the size of what is on its way is not known,
+;; as of a directory.
+(define (%dired-transfer-text transfer)
+  (let* ((pairs (dired-transfer-pairs transfer))
+         (count (length pairs))
+         (promise (dired-transfer-promise transfer))
+         (progress (and promise (file-job-progress promise))))
+    (string-append
+     (dired-transfer-verb transfer) " "
+     (if (= count 1)
+         (file-name-nondirectory (caar pairs))
+         (string-append
+          (number->string (min count (+ 1 (dired-transfer-arrived transfer))))
+          "/" (number->string count)))
+     (cond
+      [(not progress) ""]
+      [(and (cadddr progress) (> (cadr progress) 0))
+       (string-append
+        " " (number->string (quotient (* 100 (car progress)) (cadr progress))) "%")]
+      [else (string-append " " (%dired-size (car progress)))]))))
+
+;; Whether a transfer takes files from or to a directory or below it.
+(define (%dired-transfer-in? transfer directory)
+  (let ((start (if (string-suffix? "/" directory)
+                   directory
+                   (string-append directory "/"))))
+    (any (lambda (pair)
+           (or (string-prefix? start (car pair)) (string-prefix? start (cdr pair))))
+         (dired-transfer-pairs transfer))))
+
+;; Writes how far the transfers are into the mode lines of the buffers
+;; that show their directories.
+(define (%dired-show-transfers!)
+  (for-each
+   (lambda (name)
+     (when (member name (buffer-list))
+       (let* ((directory (dired-state-directory (hash-table-ref %dired-buffers name)))
+              (texts (map %dired-transfer-text
+                          (filter (lambda (transfer)
+                                    (%dired-transfer-in? transfer directory))
+                                  %dired-transfers))))
+         (with-current-buffer name
+           (set-mode-line-text! (and (pair? texts) (string-join texts " · ")))))))
+   (hash-table-keys %dired-buffers)))
+
+;; Shows how far the transfers are, now and four times a second for as
+;; long as there are any.
+(define (%dired-watch-transfers!)
+  (%dired-show-transfers!)
+  (set! %dired-transfers-shown (pair? %dired-transfers))
+  (when %dired-transfers-shown
+    (run-after 250 %dired-watch-transfers!)))
+
+;; Does one pair of a transfer and waits for it. What goes between hosts
+;; is started so that it can be watched and stopped.
+(define (%dired-transfer-one! transfer pair each)
+  (if (%dired-crosses? pair)
+      (let ((promise ((if (equal? (dired-transfer-verb transfer) "Moving")
+                          start-move
+                          start-copy)
+                      (car pair) (cdr pair))))
+        (%dired-set-transfer-promise! transfer promise)
+        (let ((outcome (await promise)))
+          (%dired-set-transfer-promise! transfer #f)
+          (unless (car outcome) (error (cadr outcome)))))
+      (each (car pair) (cdr pair))))
+
+;; What is to be done once files have been moved or copied: the marks on
+;; them go, in the buffer `from` that they were marked in, and the buffers
+;; show what there is now.
+(define (%dired-carried! pairs from)
+  (when (member from (buffer-list))
+    (with-current-buffer from (%dired-clear-marks! (map car pairs))))
+  (%dired-refresh-all))
+
+(define (%dired-files count)
+  (string-append (number->string count) (if (= count 1) " file" " files")))
+
+;; What to say when files have been moved or copied: `done` is "Copied" or
+;; "Moved", and the pairs are those that were carried out. One file is
+;; named, and so is its new name if that is another; several are counted,
+;; as the prompt counted them, whatever they are. All of them went into
+;; one directory.
+(define (%dired-carried-message done pairs)
+  (cond
+   [(null? pairs) (string-append done " 0 files")]
+   [(null? (cdr pairs))
+    (let ((name (file-name-nondirectory (caar pairs)))
+          (to (cdar pairs)))
+      (string-append
+       done " " name " to "
+       (if (equal? (file-name-nondirectory to) name)
+           (%dired-as-destination (file-name-directory to))
+           (abbreviate-file-name to))))]
+   [else
+    (string-append done " " (%dired-files (length pairs)) " to "
+                   (%dired-as-destination (file-name-directory (cdar pairs))))]))
+
+;; Carries out pairs of which some go between hosts, while the editor is
+;; used: see %dired-carry-out for the arguments.
+(define (%dired-carry-across pairs replaced each done from)
+  (let ((transfer (%make-dired-transfer (if (eq? each %dired-move) "Moving" "Copying")
+                                        pairs 0 #f #f))
+        (problem #f))
+    (set! %dired-transfers (append %dired-transfers (list transfer)))
+    (if %dired-transfers-shown
+        (%dired-show-transfers!)
+        (%dired-watch-transfers!))
+    (guard (e (#t (set! problem (error-object-message e))))
+      (for-each
+       (lambda (pair)
+         (unless (dired-transfer-cancelled? transfer)
+           (when (member pair replaced) (delete-file (cdr pair)))
+           (%dired-transfer-one! transfer pair each)
+           (%dired-set-transfer-arrived! transfer
+                                         (+ 1 (dired-transfer-arrived transfer)))))
+       pairs))
+    (set! %dired-transfers (remove (lambda (other) (eq? other transfer))
+                                   %dired-transfers))
+    (%dired-show-transfers!)
+    (%dired-carried! pairs from)
+    (let ((arrived (dired-transfer-arrived transfer)))
+      (cond
+       [(dired-transfer-cancelled? transfer)
+        (message "Cancelled: " (string-downcase done) " " arrived " of "
+                 (%dired-files (length pairs)))]
+       [problem
+        (message problem " (" (string-downcase done) " " arrived " of "
+                 (%dired-files (length pairs)) ")")]
+       [else (message (%dired-carried-message done pairs))]))))
+
 ;; Moves or copies files, given pairs of a file and its new full name,
 ;; with `transfer` doing each one. A file that is in the way is replaced
-;; only after asking. `from` is the buffer whose marks on the files go.
+;; only after asking, and all that is asked first. `from` is the buffer
+;; whose marks on the files go. If a file goes from one host to another,
+;; this returns when the work has started: it goes on while the editor is
+;; used, and dired-cancel-transfer stops it.
 (define (%dired-carry-out pairs transfer done from)
-  (let ((count 0))
+  (let* ((replaced '())
+         (wanted (filter
+                  (lambda (pair)
+                    (or (not (file-exists? (cdr pair)))
+                        (and (y-or-n? (string-append (abbreviate-file-name (cdr pair))
+                                                     " exists; replace it?"))
+                             (begin (set! replaced (cons pair replaced)) #t))))
+                  pairs)))
+    (cond
+     [(any %dired-crosses? wanted)
+      (release-input!)
+      (%dired-carry-across wanted replaced transfer done from)]
+     [else
+      (for-each (lambda (pair)
+                  (when (member pair replaced) (delete-file (cdr pair)))
+                  (transfer (car pair) (cdr pair)))
+                wanted)
+      (%dired-carried! pairs from)
+      (message (%dired-carried-message done wanted))])))
+
+(define-command (dired-cancel-transfer)
+  "Stop a copy or a move between hosts that is going on. The files that
+have arrived stay, the one on its way is not left half made, and nothing
+that was to be moved is deleted. If several go on, asks which."
+  (when (null? %dired-transfers)
+    (error "Nothing is being copied or moved between hosts"))
+  (let* ((names (map %dired-transfer-name %dired-transfers))
+         (transfer
+          (if (null? (cdr %dired-transfers))
+              (car %dired-transfers)
+              (let ((chosen (completing-read "Stop: " names)))
+                (let loop ((names names) (transfers %dired-transfers))
+                  (cond [(null? names) (error "There is no such transfer")]
+                        [(equal? (car names) chosen) (car transfers)]
+                        [else (loop (cdr names) (cdr transfers))])))))
+         (promise (dired-transfer-promise transfer)))
+    (%dired-set-transfer-cancelled! transfer #t)
+    (when promise (cancel-file-job! promise))
+    (message "Stopping: " (%dired-transfer-name transfer))))
+
+;; How many of the places that files went to before are offered.
+(define %dired-recent-destinations 5)
+
+;; Where files may go, for a prompt to suggest besides `initial`, which it
+;; starts with: the other panes, the places of the dired-quick-access
+;; option, and where files went before. Each is a list of a directory and
+;; a few words about it.
+(define (%dired-suggested-destinations initial)
+  (let ((seen (list initial (%dired-as-destination (dired-directory))))
+        (found '()))
+    (define (suggest! directory words)
+      (let ((name (%dired-as-destination directory)))
+        (unless (member name seen)
+          (set! seen (cons name seen))
+          (set! found (cons (list name words) found)))))
     (for-each
-     (lambda (pair)
-       (when (or (not (file-exists? (cdr pair)))
-                 (and (y-or-n? (string-append (abbreviate-file-name (cdr pair))
-                                              " exists; replace it?"))
-                      (begin (delete-file (cdr pair)) #t)))
-         (transfer (car pair) (cdr pair))
-         (set! count (+ count 1))))
-     pairs)
-    (when (member from (buffer-list))
-      (with-current-buffer from (%dired-clear-marks! (map car pairs))))
-    (%dired-refresh-all)
-    (message done " " count (if (= count 1) " file" " files"))))
+     (lambda (window)
+       (let ((state (hash-table-ref %dired-buffers (window-buffer window))))
+         (when state (suggest! (dired-state-directory state) "other pane"))))
+     (cdr (window-list)))
+    (for-each (lambda (entry) (suggest! (expand-file-name (cadr entry)) (caddr entry)))
+              (option 'dired-quick-access))
+    (let loop ((recent (history-entries 'dired-destination))
+               (left %dired-recent-destinations))
+      (when (and (pair? recent) (> left 0))
+        (suggest! (car recent) "recent")
+        (loop (cdr recent) (- left 1))))
+    (reverse found)))
 
 ;; Copies or moves the marked files to where the user says, with `transfer`
 ;; doing each one: it gets a file and its new name.
 (define (%dired-transfer verb done transfer)
   (let* ((paths (dired-marked-files))
          (from (buffer-name))
+         (initial (%dired-as-destination (%dired-other-directory)))
          (answer (read-directory-name
                   (string-append verb " " (%dired-describe paths) " to: ")
-                  (string-append (abbreviate-file-name (%dired-other-directory)) "/"))))
-    (%dired-carry-out (%dired-destinations paths answer) transfer done from)))
+                  initial
+                  (%dired-suggested-destinations initial)))
+         (pairs (%dired-destinations paths answer)))
+    ;; A directory that files went into is offered the next time.
+    (when (file-directory? (expand-file-name answer))
+      (history-add! 'dired-destination (%dired-as-destination (expand-file-name answer))))
+    (%dired-carry-out pairs transfer done from)))
 
 ;; Runs a program on the host of a file, the place, with file names as
 ;; that host knows them.
@@ -746,12 +988,16 @@ the flagged files."
 
 (define-command (dired-do-copy)
   "Copy the marked files, or the file on this line. The other pane of the
-file manager is offered as where to."
+file manager is offered as where to, and listed under it are the other
+places that may be meant: more panes, the directories of the
+dired-quick-access option, and where files went before. C-n or M-n and
+RET takes one of them."
   (%dired-transfer "Copy" "Copied" %dired-copy))
 
 (define-command (dired-do-rename)
   "Move or rename the marked files, or the file on this line. The other pane
-of the file manager is offered as where to."
+of the file manager is offered as where to, with other places listed
+under it as dired-do-copy lists them."
   (%dired-transfer "Move" "Moved" %dired-move))
 
 (define-command (dired-create-directory)
@@ -1028,7 +1274,8 @@ shows something else is visited there."
    ("m" dired-mark) ("u" dired-unmark) ("U" dired-unmark-all)
    ("t" dired-toggle-marks) ("d" dired-flag-file-deletion)
    ("x" dired-do-flagged-delete) ("D" dired-do-delete)
-   ("C" dired-do-copy) ("R" dired-do-rename) ("+" dired-create-directory)))
+   ("C" dired-do-copy) ("R" dired-do-rename) ("+" dired-create-directory)
+   ("C-c C-k" dired-cancel-transfer)))
 
 (for-each
  (lambda (binding) (define-key 'dired-mode (car binding) (cadr binding)))

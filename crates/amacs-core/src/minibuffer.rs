@@ -300,6 +300,17 @@ impl Editor {
         places.iter().rev().cloned().collect()
     }
 
+    /// What was answered before at prompts of a kind, the newest first.
+    pub fn history_entries(&self, kind: &str) -> Vec<String> {
+        self.history.entries(kind).iter().rev().cloned().collect()
+    }
+
+    /// Records an answer as the newest of its kind, as if it had been
+    /// typed at a prompt of that kind.
+    pub fn history_add(&mut self, kind: &str, entry: String) {
+        self.history.add(kind, entry);
+    }
+
     /// What the open prompt has been given to say about its input as it
     /// is now: see [`Editor::set_prompt_hint`]. `None` in a frame that
     /// the prompt is not in.
@@ -510,9 +521,10 @@ impl Editor {
     pub(crate) fn candidate_at_point(&self) -> Option<(String, Candidate)> {
         let session = self.minibuffer.as_ref()?.session.as_ref()?;
         let candidate = session.selected_candidate()?;
-        // A file candidate is only the last component of the path.
+        // A file candidate is only the last component of the path,
+        // unless it was offered as a whole one.
         let candidate = match session.file_base() {
-            Some(_) => {
+            Some(_) if candidate.value.is_none() => {
                 let input = self.minibuffer_input();
                 let path = format!("{}{}", split_path(&input).0, candidate.text);
                 Candidate {
@@ -520,7 +532,7 @@ impl Editor {
                     ..candidate
                 }
             }
-            None => candidate,
+            _ => candidate,
         };
         Some((session.category.clone(), candidate))
     }
@@ -531,12 +543,22 @@ impl Editor {
 pub fn exit_minibuffer(ed: &mut Editor) -> CmdResult {
     ed.settle_minibuffer();
     let input = ed.minibuffer_input();
+    // A place that was offered whole, and chosen, is the answer.
+    let suggested = ed.session_mut().is_some_and(|session| {
+        session.file_base().is_some()
+            && session
+                .selected_candidate()
+                .is_some_and(|candidate| candidate.value.is_some())
+    });
     let Some((category, candidate)) = ed.candidate_at_point() else {
         return ed.accept(Accepted::Input(input));
     };
     // Where to put something: a directory as typed is the answer, and a
     // name being typed is completed to a directory.
     if category == "directory" {
+        if suggested {
+            return ed.accept(Accepted::Input(candidate.value().to_owned()));
+        }
         if input.is_empty() || input.ends_with('/') {
             return ed.accept(Accepted::Input(input));
         }
@@ -623,7 +645,7 @@ pub fn insert_candidate(ed: &mut Editor) -> CmdResult {
     ed.settle_minibuffer();
     match ed.candidate_at_point() {
         // A file candidate's value is the whole path so far.
-        Some((category, candidate)) if category == "file" => {
+        Some((category, candidate)) if category == "file" || category == "directory" => {
             ed.set_minibuffer_input(candidate.value())
         }
         Some((_, candidate)) => ed.set_minibuffer_input(&candidate.text),
@@ -658,6 +680,15 @@ fn step_history(ed: &mut Editor, older: bool) -> CmdResult {
         (None, false) => None,
     };
     let Some(index) = index else {
+        // Past the newest input are the candidates, if the prompt has
+        // any: what it suggests comes first among them.
+        if !older
+            && let Some(session) = ed.session_mut()
+            && session.count() > 0
+        {
+            session.move_selection(1);
+            return Ok(());
+        }
         let end = if older { "Beginning" } else { "End" };
         return Err(CmdError::msg(format!("{end} of history")));
     };

@@ -28,17 +28,48 @@ is typed start the name anew, and what is before them is not returned."
                             (car initial))
                         'file))))
 
-(define (read-directory-name prompt . initial)
+;; What the open prompt for a directory suggests: the input that it
+;; started with and the suggestions, or #f.
+(define %prompt-suggestions #f)
+
+(define (%prompt-suggested-offers kind input)
+  "The arguments after the input for set-prompt-offers!, if the open
+prompt is one of read-directory-name that was given suggestions and its
+input is still what it started with; else #f."
+  (and %prompt-suggestions
+       (equal? kind "directory")
+       (equal? input (car %prompt-suggestions))
+       (list "suggestions" ""
+             (map (lambda (suggestion)
+                    (list (car suggestion)
+                          (if (null? (cdr suggestion)) "" (cadr suggestion))
+                          #f
+                          (car suggestion)))
+                  (cdr %prompt-suggestions))
+             #f)))
+
+(define (read-directory-name prompt . more)
   "Reads where to put something: the name of a directory, or a new name in
 one. Directories are offered as completions; RET takes a name that ends in
 a slash as it stands, and otherwise completes it. As in Emacs, // and /~
-in what is typed start the name anew."
-  (%typed-file-name
-   (await (%read-string prompt
-                        (if (null? initial)
-                            (string-append (working-directory) "/")
-                            (car initial))
-                        'directory))))
+in what is typed start the name anew.
+
+The input starts as the optional second argument, or else as the working
+directory. The optional third argument is a list of suggestions, each a
+list of a directory and a few words about it: they are listed before the
+entries of the directory for as long as the input is untouched, and RET on
+one that was chosen takes it."
+  (let ((initial (if (or (null? more) (not (car more)))
+                     (string-append (working-directory) "/")
+                     (car more)))
+        (suggestions (if (and (pair? more) (pair? (cdr more))) (cadr more) '()))
+        (before %prompt-suggestions))
+    (dynamic-wind
+      (lambda ()
+        (set! %prompt-suggestions (and (pair? suggestions) (cons initial suggestions))))
+      (lambda ()
+        (%typed-file-name (await (%read-string prompt initial 'directory))))
+      (lambda () (set! %prompt-suggestions before)))))
 
 (define (read-buffer-name prompt)
   "Reads a buffer name, with completion."
