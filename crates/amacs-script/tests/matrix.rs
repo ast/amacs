@@ -190,6 +190,61 @@ fn a_room_that_is_looked_at_is_read() {
     h.wait_until(|h| h.screen.row(9) == "      Work");
 }
 
+/// Sends a message of a line from the buffer of a room.
+fn say(h: &mut Harness, text: &str) {
+    h.keys("RET");
+    h.type_text(text).keys("RET");
+    let shown = format!("Me: {text}");
+    h.wait_until(|h| h.screen.text().contains(&shown));
+}
+
+#[test]
+fn a_message_of_the_user_says_what_became_of_it() {
+    let mut h = harness("@me:example.org");
+    start(&mut h);
+    h.keys("M-> C-p RET");
+    h.wait_until(|h| h.screen.text().contains("kettle on?"));
+    let row = |h: &Harness, n: usize| h.screen.row(n)[6..].to_owned();
+
+    say(&mut h, "one");
+    say(&mut h, "read that");
+    say(&mut h, "after");
+    say(&mut h, "slow");
+    say(&mut h, "lost");
+    // Only the newest message that is read says so, with the names of who
+    // has read it: the name of a message, or else of the id.
+    assert_eq!(row(&h, 5), "Me: one");
+    assert_eq!(row(&h, 6), "Me: read that (read by Ada, cy)");
+    assert_eq!(row(&h, 7), "Me: after");
+    assert_eq!(row(&h, 8), "Me: slow (sending)");
+    assert_eq!(row(&h, 9), "Me: lost (not sent)");
+
+    // Who writes has read what is before. A message that the server does
+    // not have is read by nobody.
+    h.eval(
+        "(%matrix-event \"timeline\" (json-object 'room \"!tea:example.org\" 'op \"append\"
+           'items (vector (json-object 'id \"$9\" 'sender \"@brook:example.org\"
+             'sender_name \"Brook\" 'time 3900 'kind \"text\" 'body \"Thanks\"
+             'edited #f))))",
+    );
+    h.wait_until(|h| h.screen.text().contains("Brook: Thanks"));
+    assert_eq!(row(&h, 6), "Me: read that");
+    // The note names who has read that message, not who has read less.
+    assert_eq!(row(&h, 7), "Me: after (read by Brook)");
+    assert_eq!(row(&h, 8), "Me: slow (sending)");
+    assert_eq!(row(&h, 9), "Me: lost (not sent)");
+}
+
+#[test]
+fn a_talk_with_one_person_does_not_say_who_has_read() {
+    let mut h = harness("@me:example.org");
+    start(&mut h);
+    h.eval("(%matrix-show-view! (hash-table-ref %matrix-rooms \"!ada:example.org\" #f) #f)");
+    h.wait_until(|h| h.screen.text().contains("kettle on?"));
+    say(&mut h, "read that");
+    h.wait_until(|h| h.screen.text().contains("Me: read that (read)"));
+}
+
 #[test]
 fn rooms_of_the_same_name_have_buffers_of_their_own() {
     let mut h = harness("@me:example.org");

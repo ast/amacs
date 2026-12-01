@@ -53,6 +53,7 @@ draws pictures. 0 is to show no pictures, only their names.")
 (set-face! 'matrix-note 'fg 'fg-dim 'italic #t)
 (set-face! 'matrix-quote 'fg 'fg-dim)
 (set-face! 'matrix-reaction 'fg 'yellow)
+(set-face! 'matrix-failed 'fg 'fg-removed 'bold #t)
 
 ;;; State
 
@@ -468,13 +469,77 @@ draws pictures. 0 is to show no pictures, only their names.")
          (file-exists? path)
          path)))
 
+;;; Who has read a message
+;;
+;; The program tells, for each person, the last message that the person has
+;; read: `read_by` of that message. Who has read a message has read the ones
+;; before it, and who has written a message has read the ones before that.
+;; Thus only one message of the user's own says that it is read: the newest
+;; that someone has read. The ones before it are read too, and the ones
+;; after it are not.
+
+(define (%matrix-sent? item)
+  ;; Whether a message is the user's own and the server has it.
+  (and (eq? (json-ref item 'own) #t)
+       (not (%matrix-get item 'send_state))))
+
+(define (%matrix-readers-of item)
+  ;; The ids of the users that a message shows to have read as far as it.
+  (let ((readers (%matrix-list (%matrix-get item 'read_by)))
+        (sender (%matrix-get item 'sender)))
+    (if (and sender
+             (not (eq? (json-ref item 'own) #t))
+             (not (member (json-ref item 'kind "text") '("membership" "other"))))
+        (cons sender readers)
+        readers)))
+
+(define (%matrix-read-point items)
+  ;; The newest message of the user's own that someone has read: a pair of
+  ;; its id and the ids of the users who have read it. #f if there is none.
+  (let loop ((rest (reverse items)) (readers '()))
+    (and (pair? rest)
+         (let* ((item (car rest))
+                (readers (let add ((new (%matrix-readers-of item)) (all readers))
+                           (cond [(null? new) all]
+                                 [(member (car new) all) (add (cdr new) all)]
+                                 [else (add (cdr new) (append all (list (car new))))]))))
+           (if (and (%matrix-sent? item) (pair? readers))
+               (cons (json-ref item 'id) readers)
+               (loop (cdr rest) readers))))))
+
+(define (%matrix-user-name user items)
+  ;; The name to show for the id of a user: the one that a message of the
+  ;; user has, or else the id without its "@" and its server.
+  (let loop ((rest items))
+    (cond [(null? rest)
+           (let ((colon (string-search user ":")))
+             (if (and colon (> colon 1) (char=? (string-ref user 0) #\@))
+                 (substring user 1 colon)
+                 user))]
+          [(and (equal? (%matrix-get (car rest) 'sender) user)
+                (%matrix-get (car rest) 'sender_name))
+           => (lambda (name) name)]
+          [else (loop (cdr rest))])))
+
+(define (%matrix-read-note readers items direct)
+  ;; What a message that is read says of it. In a talk with one person there
+  ;; is no need to say who.
+  (let ((names (map (lambda (user) (%matrix-user-name user items)) readers)))
+    (cond [direct " (read)"]
+          [(> (length names) 3)
+           (string-append " (read by " (car names) ", " (cadr names) " and "
+                          (number->string (- (length names) 2)) " more)")]
+          [else (string-append " (read by " (string-join names ", ") ")")])))
+
 (define (%matrix-draw-view! name)
   ;; Draws the messages of the buffer of a room or of a thread.
   (let* ((view (hash-table-ref %matrix-views name #f))
          (builder (%matrix-builder))
+         (room (hash-table-ref %matrix-rooms (car view) #f))
          (starts '())
          (pictures '())
-         (items (hash-table-ref %matrix-timelines (%matrix-key (car view) (cdr view)) '())))
+         (items (hash-table-ref %matrix-timelines (%matrix-key (car view) (cdr view)) '()))
+         (read (%matrix-read-point items)))
     (for-each
      (lambda (item)
        (let ((kind (json-ref item 'kind "text"))
@@ -504,6 +569,17 @@ draws pictures. 0 is to show no pictures, only their names.")
            (builder 'emit (string-append ": " (%matrix-body item)) #f)])
          (when (eq? (json-ref item 'edited) #t)
            (builder 'emit " (edited)" 'matrix-note))
+         ;; What became of a message of the user's own.
+         (let ((state (%matrix-get item 'send_state)))
+           (cond
+            [(not (eq? (json-ref item 'own) #t)) #f]
+            [(equal? state "sending") (builder 'emit " (sending)" 'matrix-note)]
+            [(equal? state "failed") (builder 'emit " (not sent)" 'matrix-failed)]
+            [(and read (equal? (car read) (json-ref item 'id)))
+             (builder 'emit
+                      (%matrix-read-note (cdr read) items
+                                         (and room (eq? (json-ref room 'direct) #t)))
+                      'matrix-note)]))
          (builder 'emit "\n" #f)
          (unless (null? reactions)
            (builder 'emit
@@ -555,7 +631,10 @@ newest last. RET writes a message of a line and c one of more lines, p
 shows earlier messages and u sends a file. R and E answer and change in a
 buffer too. On a message, r answers it, e changes it if it is yours, a puts a
 reaction on it or takes yours off, d deletes it, o opens its file and t
-shows its thread.")
+shows its thread. A message of yours says (sending) until the server has
+it, and (not sent) if that failed. The newest of your messages that someone
+has read says (read), or who has read it in a room of many: the ones before
+it are read too, and the ones after it are not read yet.")
 
 (define (%matrix-row-room)
   ;; The id of the room of the line that point is on in the list of rooms.

@@ -9,7 +9,9 @@
 //! back as one of the room, and "paginate-back" gives one earlier message,
 //! once. A message of the user's own can be changed, and any can be
 //! answered, reacted to and deleted; to "ping me" it tells of a message
-//! that names the user. To "start" with the user "@nobody:example.org" it says that
+//! that names the user. The message "slow" stays one that is being sent,
+//! "lost" is one that was not sent, and "read that" is read by two people
+//! at once. To "start" with the user "@nobody:example.org" it says that
 //! nobody is logged in, and "login" then logs in.
 
 use std::io::{self, BufRead, Write};
@@ -147,11 +149,22 @@ fn main() {
                 let body = params["body"].as_str().unwrap_or_default();
                 let mut own = item(&format!("$sent{sent}"), "Me", 3840, "text", body);
                 own["own"] = json!(true);
+                match body {
+                    "slow" => own["send_state"] = json!("sending"),
+                    "lost" => own["send_state"] = json!("failed"),
+                    _ => {}
+                }
                 send(&json!({
                     "event": "timeline", "room": room_id, "thread": params["thread"],
                     "op": "append",
-                    "items": [own],
+                    "items": [own.clone()],
                 }));
+                if body == "read that" {
+                    own["read_by"] = json!(["@ada:example.org", "@cy:example.org"]);
+                    send(&json!({
+                        "event": "timeline", "room": room_id, "op": "update", "items": [own],
+                    }));
+                }
                 if body == "ping me" {
                     send(&json!({
                         "event": "notify", "room": room_id, "sender_name": "Ada",
@@ -168,7 +181,10 @@ fn main() {
                         "event": "timeline", "room": room_id, "op": "remove", "ids": ["$2"],
                     }));
                 }
-                room(&room_id, "Tea", 0, 0, 400);
+                // The talk with one person stays as it was told of.
+                if room_id != "!ada:example.org" {
+                    room(&room_id, "Tea", 0, 0, 400);
+                }
             }
             "paginate-back" => {
                 if earlier {

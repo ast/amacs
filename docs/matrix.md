@@ -115,6 +115,14 @@ your account say to tell you of shows in the echo area and, unless
 `matrix-notify` is `#f`, on the desktop through `matrix-notify-program`. A
 room is read when its buffer is the one in use and point is at its end.
 
+A message of yours says what became of it. `(sending)` is there until the
+server has the message, and `(not sent)` if the server did not get it.
+`(read)` is on the newest of your messages that someone has read: the
+messages before it are read too, and the ones after it are not read yet. In
+a room of more than two the note says who: `(read by Ada, Bo)`. Matrix does
+not tell when a message arrives at a device, only when it is read, and a
+person can turn that off.
+
 ## How the two programs talk
 
 Lines of JSON, one object each, on the standard input and output of
@@ -171,7 +179,10 @@ A message: `id`, `sender`, `sender_name`, `time`, `kind` (`text`, `notice`,
 `other`), `body`, `edited`, `own`, and where there is one: `reply_to`
 (`sender_name`, `body`), `reactions` (`key`, `count`, `mine`), `thread`
 (`count`, on the message that a thread starts with), `thread_root`, `file`
-(`name`, and `thumbnail`, a picture on disk to show).
+(`name`, and `thumbnail`, a picture on disk to show), `event_id`,
+`send_state` (`sending` or `failed`, for a message that the server does not
+have), `read_by` (the ids of the other users for whom this is the last
+message that they have read).
 
 Some finer points of what `amacs-matrix` does:
 

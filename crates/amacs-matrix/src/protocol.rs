@@ -258,13 +258,19 @@ pub struct Item {
     pub thread_root: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub file: Option<FileInfo>,
-    // These two are more than the editor reads.
+    /// The name that the server has for the message: not there before the
+    /// server has the message.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub event_id: Option<String>,
     /// "sending" or "failed", for a message that the server does not have
     /// yet.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub send_state: Option<&'static str>,
+    /// The users, other than the user of this program, for whom this is the
+    /// last message that they have read. Who has read a message has also
+    /// read the ones before it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub read_by: Vec<String>,
 }
 
 /// A change to the list of messages that the editor keeps of a room.
@@ -469,6 +475,7 @@ pub mod tests {
             file: None,
             event_id: None,
             send_state: None,
+            read_by: Vec::new(),
         }
     }
 
@@ -675,6 +682,8 @@ pub mod tests {
             body: "Is the kettle on?".to_owned(),
         });
         more.thread = Some(ThreadInfo { count: 2 });
+        more.send_state = Some("sending");
+        more.read_by = vec!["@ada:example.org".to_owned()];
         more.thread_root = Some("3.1".to_owned());
         more.file = Some(FileInfo {
             name: "kettle.jpg".to_owned(),
@@ -693,6 +702,8 @@ pub mod tests {
         assert_eq!(value["reply_to"]["body"], "Is the kettle on?");
         assert_eq!(value["thread"], json!({"count": 2}));
         assert_eq!(value["thread_root"], "3.1");
+        assert_eq!(value["send_state"], "sending");
+        assert_eq!(value["read_by"], json!(["@ada:example.org"]));
         // The key of the picture is for this program only, and there is no
         // picture before it is fetched.
         assert_eq!(value["file"], json!({"name": "kettle.jpg"}));

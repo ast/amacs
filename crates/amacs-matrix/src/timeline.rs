@@ -73,7 +73,7 @@ use matrix_sdk_ui::eyeball_im::VectorDiff;
 use matrix_sdk_ui::timeline::{
     AnyOtherStateEventContentChange, AttachmentConfig, EventSendState, EventTimelineItem,
     MemberProfileChange, MembershipChange, MsgLikeContent, MsgLikeKind, RoomExt as _, Timeline,
-    TimelineDetails, TimelineFocus, TimelineItem, TimelineItemContent,
+    TimelineDetails, TimelineFocus, TimelineItem, TimelineItemContent, TimelineReadReceiptTracking,
 };
 use serde_json::{Value, json};
 use tokio::sync::{broadcast, mpsc};
@@ -195,7 +195,8 @@ impl Mirror {
                         (None, Some(_)) => self.arrive(index, &mut ops, &mut reset),
                         (Some(old), Some(new)) if old.id == new.id => {
                             // The SDK also sets an item for things that the
-                            // editor is not told, such as who has read it.
+                            // editor is not told, such as where its own
+                            // user has read to.
                             if old != new {
                                 ops.push(Op::Update(vec![new]));
                             }
@@ -608,6 +609,12 @@ impl Mapper {
             file: self.file(content),
             event_id: event.event_id().map(ToString::to_string),
             send_state,
+            read_by: event
+                .read_receipts()
+                .keys()
+                .filter(|user| **user != self.own)
+                .map(ToString::to_string)
+                .collect(),
         }
     }
 
@@ -670,6 +677,8 @@ pub async fn open(
         .timeline_builder()
         .with_focus(focus)
         .with_internal_id_prefix(target.id_prefix)
+        // Who has read what: without this the items say nothing of it.
+        .track_read_marker_and_receipts(TimelineReadReceiptTracking::MessageLikeEvents)
         .build()
         .await
         .map_err(|error| explain("The messages could not be read", error))?;
@@ -1120,6 +1129,42 @@ mod tests {
             vec![Op::Update(vec![an_item("1", "a3"), an_item("3", "c2")])]
         );
         assert_eq!(pair.bodies(), ["a3", "b, with more", "c2"]);
+    }
+
+    #[test]
+    fn a_receipt_that_moves_is_an_update_of_two_messages() {
+        let mut pair = three();
+        let read = |id: &str, body: &str, by: &[&str]| {
+            let mut item = an_item(id, body);
+            item.read_by = by.iter().map(|user| (*user).to_owned()).collect();
+            item
+        };
+        let ops = pair.apply(vec![VectorDiff::Set {
+            index: 2,
+            value: Some(read("2", "b", &["@bo:example.org"])),
+        }]);
+        assert_eq!(
+            ops,
+            vec![Op::Update(vec![read("2", "b", &["@bo:example.org"])])]
+        );
+        // Bo reads on: the receipt leaves one message and comes to another.
+        let ops = pair.apply(vec![
+            VectorDiff::Set {
+                index: 2,
+                value: some("2", "b"),
+            },
+            VectorDiff::Set {
+                index: 3,
+                value: Some(read("3", "c", &["@bo:example.org"])),
+            },
+        ]);
+        assert_eq!(
+            ops,
+            vec![Op::Update(vec![
+                an_item("2", "b"),
+                read("3", "c", &["@bo:example.org"])
+            ])]
+        );
     }
 
     #[test]

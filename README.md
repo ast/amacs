@@ -1148,7 +1148,8 @@ Code's own terminal interface, such as going back to a checkpoint.
 under it, with what is not read; `RET` shows a room, and `RET` there writes
 a message. Messages are answered, changed, reacted to and deleted with a
 key each, a thread has a buffer of its own, and pictures show under their
-messages. Encrypted rooms are read and written as others are, once the
+messages. A message of yours says when it is being sent, when it was not
+sent, and when it is read. Encrypted rooms are read and written as others are, once the
 device is verified with `M-x matrix-verify` or `M-x matrix-recover`.
 
 ![The rooms of a Matrix account beside the messages of one of them](docs/images/matrix.png)
