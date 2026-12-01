@@ -244,6 +244,35 @@ fn a_message_of_the_user_says_what_became_of_it() {
 }
 
 #[test]
+fn a_room_in_a_window_that_is_not_selected_follows_its_end() {
+    let mut h = harness("@me:example.org");
+    open_tea(&mut h);
+    // The room below, and another buffer in use above it.
+    h.keys("M-> C-x 2 C-x b").type_text("*scratch*").keys("RET");
+    assert_eq!(h.eval("(buffer-name)"), "\"*scratch*\"");
+    let places = "(let ((window (car (buffer-windows \"*matrix: Tea*\"))))
+                    (list (window-point window)
+                          (with-current-buffer \"*matrix: Tea*\" (point-max))))";
+    let before = h.eval(places);
+    h.eval(
+        "(%matrix-event \"timeline\" (json-object 'room \"!tea:example.org\" 'op \"append\"
+           'items (vector (json-object 'id \"$9\" 'sender \"@brook:example.org\"
+             'sender_name \"Brook\" 'time 3900 'kind \"text\" 'body \"Thanks\"
+             'edited #f))))",
+    );
+    h.wait_until(|h| h.screen.text().contains("Brook: Thanks"));
+    let after = h.eval(places);
+    assert_ne!(before, after);
+    // Point is at the end, where it was, and the message is in sight.
+    let numbers: Vec<&str> = after
+        .trim_matches(|c| c == '(' || c == ')')
+        .split(' ')
+        .collect();
+    assert_eq!(numbers[0], numbers[1], "{after}");
+    assert_eq!(h.eval("(buffer-name)"), "\"*scratch*\"");
+}
+
+#[test]
 fn a_talk_with_one_person_does_not_say_who_has_read() {
     let mut h = harness("@me:example.org");
     start(&mut h);

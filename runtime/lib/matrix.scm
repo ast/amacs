@@ -349,16 +349,29 @@ draws pictures. 0 is to show no pictures, only their names.")
        [(eq? command 'text) (apply string-append (reverse parts))]
        [(eq? command 'faces) faces]))))
 
+;; Makes what a builder holds the text of the current buffer. Point stays
+;; where it is, or at the end if it was there and is to stay there. That
+;; is so for the point of the buffer and for that of each window that
+;; shows it, whichever is selected: replacing the text puts them all at
+;; the start, and a room is often read in one window and written to, or
+;; left alone, from another.
 (define (%matrix-fill-buffer! builder keep-end?)
-  ;; Makes what a builder holds the text of the current buffer. Point
-  ;; stays where it is, or at the end if it was there and is to stay there.
-  (let* ((old (point))
-         (at-end (and keep-end? (= old (string-length (buffer-string)))))
-         (text (builder 'text)))
+  (let* ((size (point-max))
+         (text (builder 'text))
+         (new-size (string-length text))
+         (place (lambda (old)
+                  (if (and keep-end? (= old size)) new-size (min old new-size))))
+         (own (place (point)))
+         (windows (map (lambda (window) (cons window (place (window-point window))))
+                       (buffer-windows))))
     (%replace-buffer-text! text)
     (for-each (lambda (face) (add-face! (car face) (cadr face) (caddr face)))
               (builder 'faces))
-    (goto-char (if at-end (string-length text) (min old (string-length text))))))
+    (goto-char own)
+    (for-each (lambda (window)
+                (when (window-live? (car window))
+                  (with-selected-window (car window) (goto-char (cdr window)))))
+              windows)))
 
 (define (%matrix-by-activity rooms)
   ;; The one last written in first.
