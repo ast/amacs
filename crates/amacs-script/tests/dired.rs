@@ -351,6 +351,69 @@ fn places_are_offered_where_files_are_copied_to() {
     h.keys("n");
 }
 
+/// The hash of a file is a key away, and so is whether the file is the
+/// one that a copied hash is of.
+#[test]
+fn files_are_hashed_and_checked_against_a_copied_hash() {
+    let (_dir, mut h) = setup();
+    let hello = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824";
+    // Room for a hash in the echo area.
+    let mut wide = Harness::new(120, 16);
+    std::mem::swap(&mut h, &mut wide);
+    h.eval("(set-option! 'dired-icons #f)");
+    open(&mut h, _dir.path());
+
+    // A directory has no hash.
+    h.keys("#");
+    assert_eq!(h.echo(), "empty is a directory");
+
+    h.keys("n n n n #");
+    assert!(h.prompt().ends_with("Hash b.txt with:"), "{}", h.prompt());
+    assert!(h.screen.text().contains("\nsha256"), "{}", h.screen.text());
+    h.keys("RET");
+    h.wait_until(|h| h.echo() == format!("sha256 of b.txt: {hello} (copied)"));
+    assert_eq!(h.eval("(current-kill)"), format!("{hello:?}"));
+    // Its own hash is not one to check the next file against.
+    h.keys("p #").type_text("md5").keys("RET");
+    h.wait_until(|h| h.echo().starts_with("md5 of a.rs: "));
+    // What was used last is offered first.
+    h.keys("#");
+    assert!(
+        h.screen.text().contains("with:\nmd5"),
+        "{}",
+        h.screen.text()
+    );
+    h.keys("C-g");
+
+    // A hash from elsewhere is what the file is compared with, and stays
+    // what was copied.
+    h.eval(&format!(
+        "(kill-new {:?})",
+        format!(" {}\n", hello.to_uppercase())
+    ));
+    h.keys("n #").type_text("sha256").keys("RET");
+    h.wait_until(|h| h.echo() == "sha256 of b.txt matches what was copied");
+    assert!(h.eval("(current-kill)").contains(&hello.to_uppercase()));
+    h.keys("p #").type_text("sha256").keys("RET");
+    h.wait_until(|h| {
+        h.echo()
+            .starts_with("sha256 of a.rs DIFFERS from what was copied: ")
+    });
+
+    // Several files are listed, as the programs list them.
+    h.keys("m m #").type_text("sha256").keys("RET");
+    h.wait_until(|h| h.eval("(buffer-name)") == "\"*Hashes*\"");
+    let listed = h.eval("(buffer-string)");
+    assert!(listed.contains(&format!("{hello}  b.txt\\n")), "{listed}");
+    assert_eq!(listed.matches("\\n").count(), 2, "{listed}");
+
+    // A program that is not there is named.
+    h.keys("C-x o");
+    h.eval("(set-option! 'file-hash-programs '((\"odd\" \"no-such-hasher\")))");
+    h.keys("#").keys("RET");
+    h.wait_until(|h| h.echo() == "no-such-hasher is not installed on this machine");
+}
+
 #[test]
 fn files_are_renamed_moved_deleted_and_made() {
     let (dir, mut h) = setup();

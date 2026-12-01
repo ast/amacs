@@ -1139,7 +1139,8 @@ marked files if it is one of them."
                               ("d" "Delete" dired-do-delete)
                               ("Z" "Compress or uncompress" dired-do-compress)
                               ("z" "Pack into an archive..." dired-do-compress-to)
-                              ("w" "Copy the name" dired-copy-filename)))))
+                              ("w" "Copy the name" dired-copy-filename)
+                              ("#" "Hash..." dired-do-hash)))))
       ((global-ref (car choice))))))
 
 ;; The marked files if the file at point is one of them, else that file:

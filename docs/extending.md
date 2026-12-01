@@ -554,6 +554,8 @@ background, so they do not hold the editor up.
 at once with a promise: `(file-job-progress promise)` says how far the work
 is, in bytes and files, `(cancel-file-job! promise)` stops it, and
 `(await promise)` gives a list of `#t`, or of `#f` and what went wrong.
+`(file-hash name "sha256")` is the hash of a file, computed on its host by
+the program that the `file-hash-programs` option names for the algorithm.
 `(read-file-name "Prompt: ")` and `(read-directory-name "Prompt: ")` ask for
 names with completion. `read-directory-name` takes the input to start with
 and then a list of suggestions, each a list of a directory and a few words

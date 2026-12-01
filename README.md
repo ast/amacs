@@ -778,7 +778,10 @@ listed the other places that may be meant, before the directories that
 completion offers: the directories of the `dired-quick-access` option and
 where files went before, which `C-n` or `M-n` and `RET` take. `+` makes a
 directory, `b` goes to a directory of the `dired-quick-access` option and
-`r` to one shown before.
+`r` to one shown before. `#` computes the hash of a file, sha256, blake3
+or another that it asks for, with the program for it where the file is,
+and copies it; if a hash was copied just before, it says whether the file
+matches it. The hashes of several marked files are listed in a buffer.
 
 ![A listing of the chapters of The Count of Monte Cristo, with four of them marked](docs/images/dired.png)
 

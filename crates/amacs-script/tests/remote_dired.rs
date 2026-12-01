@@ -525,3 +525,17 @@ fn a_copy_between_hosts_is_stopped() {
     // The marks went with the transfer.
     assert_eq!(h.eval("(length (dired-marked-files))"), "1");
 }
+
+/// A file of another host is hashed there.
+#[test]
+fn a_file_on_another_host_is_hashed_there() {
+    let (_dir, root, mut h) = setup();
+    open(&mut h, &there(&root));
+    wait_for_names(&mut h, "(\"link\" \"sub\" \"a.rs\" \"b.txt\")");
+    h.keys("n n n #").keys("RET");
+    h.wait_until(|h| {
+        h.echo()
+            == "sha256 of b.txt: \
+                2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824 (copied)"
+    });
+}
