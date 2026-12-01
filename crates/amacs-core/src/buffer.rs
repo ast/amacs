@@ -583,7 +583,7 @@ impl Buffer {
 
     // Editing
 
-    fn check_writable(&self) -> CmdResult {
+    pub(crate) fn check_writable(&self) -> CmdResult {
         if self.read_only {
             Err(CmdError::msg(format!("Buffer is read-only: {}", self.name)))
         } else {

@@ -1224,6 +1224,17 @@ impl Editor {
         Ok(())
     }
 
+    /// Deletes all the text of the current buffer, also what a
+    /// restriction hides, which is then no more. A buffer that cannot be
+    /// changed stays as it is, restriction and all.
+    pub fn erase_buffer(&mut self) -> CmdResult {
+        self.buffer().check_writable()?;
+        self.buffer_mut().widen();
+        let len = self.buffer().len();
+        self.delete(0..len)?;
+        Ok(())
+    }
+
     /// Deletes a range of the current buffer and returns the deleted text.
     pub fn delete(&mut self, range: Range<usize>) -> CmdResult<String> {
         self.buffer_mut().delete(range)

@@ -391,6 +391,27 @@ fn a_buffer_that_leaves_special_mode_can_be_typed_into() {
 }
 
 #[test]
+fn a_read_only_buffer_that_is_not_erased_stays_narrowed() {
+    let mut h = Harness::new(70, 8);
+    h.eval("(switch-to-buffer \"kept\") (insert \"one two three\") (narrow-to-region 4 7)");
+    h.eval("(set-buffer-read-only! #t)");
+    assert!(
+        h.eval("(guard (e (#t (error-object->string e))) (erase-buffer))")
+            .contains("read-only")
+    );
+    assert_eq!(
+        h.eval("(list (buffer-narrowed?) (point-min) (point-max))"),
+        "(#t 4 7)"
+    );
+    // One that can be changed is erased, the whole of it.
+    h.eval("(set-buffer-read-only! #f) (erase-buffer)");
+    assert_eq!(
+        h.eval("(list (buffer-narrowed?) (point-min) (point-max))"),
+        "(#f 0 0)"
+    );
+}
+
+#[test]
 fn a_program_is_given_variables_and_the_system_gives_random_bytes() {
     let mut h = Harness::new(70, 8);
     h.eval("(define out #f)");

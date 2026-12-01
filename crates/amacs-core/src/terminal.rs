@@ -64,6 +64,13 @@ fn theme_palette(faces: &crate::faces::Faces) -> Palette {
     palette
 }
 
+/// The columns and rows that a terminal can have: at least one of each,
+/// and no more than a program can be told of, which is 16 bits each.
+fn terminal_side(cols: usize, rows: usize) -> (usize, usize) {
+    let most = usize::from(u16::MAX);
+    (cols.clamp(1, most), rows.clamp(1, most))
+}
+
 impl Editor {
     /// Makes a buffer the screen of a process that runs on a
     /// pseudo-terminal, of a size in columns and rows. The buffer's text is
@@ -85,9 +92,9 @@ impl Editor {
         if self.terminals.by_buffer.contains_key(&buffer) {
             return Err(CmdError::msg("the buffer is a terminal already"));
         }
-        let rows = rows.max(1);
+        let (cols, rows) = terminal_side(cols, rows);
         let palette = theme_palette(&self.faces);
-        let term = Terminal::new(cols.max(1), rows, palette);
+        let term = Terminal::new(cols, rows, palette);
         let text = &mut self.buffers[buffer];
         text.splice_raw(0..text.len(), &"\n".repeat(rows - 1));
         text.clear_spans(None);
@@ -389,6 +396,7 @@ impl Editor {
 
     /// Gives the terminal, and the program, a new size.
     pub fn terminal_resize(&mut self, buffer: BufferId, cols: usize, rows: usize) -> CmdResult {
+        let (cols, rows) = terminal_side(cols, rows);
         let state = self.terminal_mut(buffer)?;
         if state.term.cols() == cols && state.term.rows() == rows {
             return Ok(());

@@ -134,7 +134,6 @@ fn window_arg(ed: &Editor, args: &[Value], index: usize) -> CmdResult<WindowId> 
     }
 }
 
-/// An optional buffer-name argument, defaulting to the current buffer.
 /// Where a program is to run, as an optional argument says: `#f` or
 /// nothing for the working directory, a directory, or the symbol `local`.
 fn place_arg(ed: &Editor, args: &[Value], index: usize) -> CmdResult<amacs_core::Place> {
@@ -153,6 +152,7 @@ fn place_arg(ed: &Editor, args: &[Value], index: usize) -> CmdResult<amacs_core:
     })
 }
 
+/// An optional buffer-name argument, defaulting to the current buffer.
 fn buffer_arg(ed: &Editor, args: &[Value], index: usize) -> CmdResult<BufferId> {
     if index >= args.len() {
         return Ok(ed.window().buffer);
@@ -201,7 +201,6 @@ fn strings(args: &[Value], index: usize) -> CmdResult<Vec<String>> {
     }
 }
 
-/// A list of two-element lists of names, such as palette entries.
 /// The rules of a language: a list of lists of a regular expression and
 /// (group kind) lists.
 fn rules(args: &[Value], index: usize) -> CmdResult<Vec<amacs_core::RuleSpec>> {
@@ -239,6 +238,7 @@ fn rules(args: &[Value], index: usize) -> CmdResult<Vec<amacs_core::RuleSpec>> {
         .collect()
 }
 
+/// A list of two-element lists of names, such as palette entries.
 fn name_pairs(args: &[Value], index: usize) -> CmdResult<Vec<(String, String)>> {
     let expected = "a list of (name value) lists";
     let Value::List(entries) = &args[index] else {
@@ -437,11 +437,9 @@ pub const API: &[ApiFn] = api! {
             ed.keep_from_program(buffer_arg(ed, args, 0)?)?;
             Ok(buffer(ed, args, 0)?.text().to_string().into())
         };
-    "erase-buffer" (0, Some(0)) "Delete all text in the current buffer: the whole of it, also while it is narrowed, which it then no longer is." =>
+    "erase-buffer" (0, Some(0)) "Delete all text in the current buffer: the whole of it, also while it is narrowed, which it then no longer is. A read-only buffer is an error and stays as it is, narrowed too." =>
         |ed, _| {
-            ed.buffer_mut().widen();
-            let len = ed.buffer().len();
-            ed.delete(0..len)?;
+            ed.erase_buffer()?;
             Ok(Value::Void)
         };
     "char-after" (0, Some(1)) "The character at a position (default point) as a string, or #f at the end." =>
@@ -2030,7 +2028,7 @@ pub const API: &[ApiFn] = api! {
             ed.terminal_paste(buffer, string(args, 0)?)?;
             Ok(Value::Void)
         };
-    "terminal-resize" (2, Some(3)) "Give the terminal of a buffer (default the current one), and its program, a size in columns and rows." =>
+    "terminal-resize" (2, Some(3)) "Give the terminal of a buffer (default the current one), and its program, a size in columns and rows, each from 1 to 65535: a number outside that is taken as the nearest one in it." =>
         |ed, args| {
             let (cols, rows) = (int(args, 0)?.max(1) as usize, int(args, 1)?.max(1) as usize);
             let buffer = buffer_arg(ed, args, 2)?;
