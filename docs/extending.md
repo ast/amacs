@@ -30,7 +30,8 @@ the rest. The keys are not named in it: they are read from the keymaps
 stays right when a key is bound to something else.
 
 A major mode of a buffer that is not typed into takes `special-mode` as its
-parent, which gives it `?` and `h` for that help:
+parent, which makes the buffer read-only and gives it `?` and `h` for that
+help:
 
 ```scheme
 (define-major-mode score-mode special-mode "Scores"

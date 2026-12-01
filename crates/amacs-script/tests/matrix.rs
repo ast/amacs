@@ -67,6 +67,13 @@ fn a_room_shows_its_messages_and_takes_new_ones() {
     );
     assert_eq!(row(&h, 4), "Brook: [image: kettle.jpg]");
 
+    // The messages cannot be typed into or deleted.
+    h.keys("x");
+    assert!(h.echo().contains("read-only"), "{}", h.echo());
+    h.keys("DEL");
+    assert!(h.echo().contains("read-only"), "{}", h.echo());
+    assert_eq!(row(&h, 0), "Ada: Is the kettle on?");
+
     h.keys("RET");
     assert_eq!(h.prompt(), "To Tea:");
     h.type_text("It is now").keys("RET");

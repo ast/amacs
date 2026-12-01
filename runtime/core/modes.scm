@@ -223,8 +223,16 @@ file and, if given, the first line of its text. `add-auto-mode!`,
 
 (define-major-mode special-mode #f "Special"
   "Parent of the major modes of buffers that are not typed into, such as
-lists that the editor makes, where a key alone runs a command. ? and h
-show what the keys of the mode do.")
+lists that the editor makes, where a key alone runs a command. The buffer
+is read-only: code writes it with %replace-buffer-text!. ? and h show what
+the keys of the mode do.")
+
+(define (%special-mode-read-only)
+  ;; The body of a mode does not run for the modes that come from it, and
+  ;; its hook does: thus this is a hook.
+  (set-buffer-read-only! #t))
+
+(add-hook! 'special-mode-hook %special-mode-read-only)
 
 (define-key 'special-mode "?" 'describe-mode)
 (define-key 'special-mode "h" 'describe-mode)
