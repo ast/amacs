@@ -65,6 +65,9 @@ pub struct BufferImage {
     pub view: Option<View>,
     /// What it is drawn as in the frame that was last laid out, if it is.
     pub placed: Option<Placed>,
+    /// How it was looked at when that frame was laid out: `view` may have
+    /// changed since, and what is drawn is then not what was asked for.
+    pub placed_view: Option<View>,
 }
 
 /// How a picture is looked at: at a size, around a point of it. Its cells
@@ -75,9 +78,10 @@ pub struct View {
     /// the screen for each of the picture. 0 is the size at which all of
     /// it fits, and no larger than it is.
     pub zoom: u32,
-    /// The point that is in the middle, in pixels of the file's picture.
-    /// Without one, the middle of the picture.
-    pub at: Option<(u32, u32)>,
+    /// The point that is in the middle, across and down in pixels of the
+    /// file's picture. Without one of the two, the middle of the picture
+    /// that way.
+    pub at: (Option<u32>, Option<u32>),
 }
 
 /// What is seen of a picture that is looked at.
@@ -557,10 +561,12 @@ pub(crate) fn look(
     let seen_w = (width / scale).clamp(1.0, nat_w);
     let seen_h = (height / scale).clamp(1.0, nat_h);
     let middle = |at: u32, seen: f64, all: f64| f64::from(at).clamp(seen / 2.0, all - seen / 2.0);
-    let (x, y) = match view.at {
-        Some((x, y)) if view.zoom != 0 => (middle(x, seen_w, nat_w), middle(y, seen_h, nat_h)),
-        _ => (nat_w / 2.0, nat_h / 2.0),
+    // All of a picture that fits is seen, whatever point is asked for.
+    let at = |at: Option<u32>, seen: f64, all: f64| match at {
+        Some(at) if view.zoom != 0 => middle(at, seen, all),
+        _ => all / 2.0,
     };
+    let (x, y) = (at(view.at.0, seen_w, nat_w), at(view.at.1, seen_h, nat_h));
     let part = |from: f64, seen: f64, kept: u32, all: f64| {
         let ratio = f64::from(kept.max(1)) / all;
         let start = ((from * ratio).floor() as u32).min(kept.max(1) - 1);
@@ -618,14 +624,49 @@ impl Editor {
             max_cols: max_cols.map(|cols| cols.max(1)),
             view: None,
             placed: None,
+            placed_view: None,
         });
         id
     }
 
-    /// Looks at a picture of the current buffer in a way, or only shows it
-    /// again. Returns whether there is such a picture.
-    pub fn set_image_view(&mut self, id: u64, view: Option<View>) -> bool {
+    /// Looks at a picture of the current buffer at a size, in thousandths
+    /// of its own as [`View::zoom`], around a point of it, or only shows
+    /// it again if there is no size. Where the point is not given, across
+    /// or down, it stays where it is: the point that is drawn in the
+    /// middle, or the one that was asked for last if that is not drawn
+    /// yet, or else the middle of the picture. Returns whether there is
+    /// such a picture.
+    pub fn look_at_image(
+        &mut self,
+        id: u64,
+        zoom: Option<u32>,
+        (x, y): (Option<u32>, Option<u32>),
+    ) -> bool {
+        let Some(image) = self.buffer().images().iter().find(|image| image.id == id) else {
+            return false;
+        };
+        let drawn = (image.view == image.placed_view)
+            .then_some(image.placed)
+            .flatten()
+            .and_then(|placed| placed.shown)
+            .map(|shown| (Some(shown.x), Some(shown.y)));
+        let now = drawn
+            .or(image.view.map(|view| view.at))
+            .unwrap_or((None, None));
+        let view = zoom.map(|zoom| View {
+            zoom,
+            at: (x.or(now.0), y.or(now.1)),
+        });
         self.buffer_mut().set_image_view(id, view)
+    }
+
+    /// What is seen of a picture of the current buffer that is looked at,
+    /// in the frame that was last laid out. None for a picture that is
+    /// only shown, or is not drawn.
+    pub fn image_seen(&self, id: u64) -> Option<Shown> {
+        let image = self.buffer().images().iter().find(|image| image.id == id)?;
+        image.view?;
+        image.placed?.shown
     }
 
     /// Whether the current frame's frontend draws pictures.
@@ -699,6 +740,9 @@ impl Editor {
     /// cells that they take in it: none in a frame whose frontend draws no
     /// pictures. Rows are counted with these from here on.
     pub(crate) fn place_images(&mut self) {
+        // Before anything is placed: what is placed is drawn from what is
+        // kept.
+        self.forget_whole_images();
         let cell = self.frame().cell;
         let mut used = false;
         for id in self.frame().layout.leaves() {
@@ -785,11 +829,12 @@ impl Editor {
         if used {
             self.images.trim();
         }
-        self.forget_whole_images();
     }
 
-    /// Forgets the pictures that were read to be looked at closely and
-    /// that no buffer looks at any more: they are large.
+    /// Lets go of the pictures that were read to be looked at closely and
+    /// that no buffer looks at any more: they are large. One that a buffer
+    /// still shows is read again with the pixels that showing it needs,
+    /// and stays as it is until that is done.
     fn forget_whole_images(&mut self) {
         let large = |source: &Source| {
             matches!(source, Source::Ready { picture, whole: true, .. }
@@ -798,22 +843,28 @@ impl Editor {
         if !self.images.sources.values().any(large) {
             return;
         }
-        let looked_at: HashSet<&Path> = self
-            .buffers
-            .values()
-            .flat_map(Buffer::images)
-            .filter(|image| image.view.is_some())
-            .map(|image| image.file.as_path())
-            .collect();
+        let files = |looked_at: bool| -> HashSet<PathBuf> {
+            self.buffers
+                .values()
+                .flat_map(Buffer::images)
+                .filter(|image| image.view.is_some() == looked_at)
+                .map(|image| image.file.clone())
+                .collect()
+        };
+        let (looked_at, shown) = (files(true), files(false));
         let gone: Vec<PathBuf> = self
             .images
             .sources
             .iter()
-            .filter(|(file, source)| large(source) && !looked_at.contains(file.as_path()))
+            .filter(|(file, source)| large(source) && !looked_at.contains(*file))
             .map(|(file, _)| file.clone())
             .collect();
         for file in gone {
-            self.images.forget(&file);
+            if !shown.contains(&file) {
+                self.images.forget(&file);
+            } else if !self.images.reloading.contains(&file) {
+                self.load_image(&file, false);
+            }
         }
     }
 }
@@ -874,7 +925,7 @@ mod tests {
     fn view(zoom: u32, x: u32, y: u32) -> View {
         View {
             zoom,
-            at: Some((x, y)),
+            at: (Some(x), Some(y)),
         }
     }
 
@@ -903,11 +954,20 @@ mod tests {
         // Without a point, the middle of the picture is in the middle.
         let middle = View {
             zoom: 2000,
-            at: None,
+            at: (None, None),
         };
         assert_eq!(
             look((160, 160), (160, 160), (8, 16), 10, 2, middle).part,
             near.part
+        );
+        // And so it is across where only how far down is said.
+        let down = View {
+            zoom: 2000,
+            at: (None, Some(500)),
+        };
+        assert_eq!(
+            look((160, 160), (160, 160), (8, 16), 10, 2, down).part,
+            (60, 144, 40, 16)
         );
     }
 

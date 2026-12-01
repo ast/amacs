@@ -205,3 +205,51 @@ fn a_picture_is_known_by_what_it_holds_and_not_by_its_name() {
         "(\"image/png\" #f)"
     );
 }
+
+#[test]
+fn a_large_picture_stays_shown_when_it_is_looked_at_no_more() {
+    // Larger than what is kept of a picture that is only shown: it is
+    // read again to be looked at, and once more when that is over.
+    let dir = tempfile::tempdir().unwrap();
+    picture(dir.path(), "wide.png", 2400, 600);
+    let notes = dir.path().join("notes.md");
+    std::fs::write(&notes, "# Notes\n\n![wide](wide.png)\n").unwrap();
+    let mut h = harness();
+    visit(&mut h, &notes);
+    h.keys("M-x").type_text("inline-images-mode").keys("RET");
+    h.keys("M-> C-p");
+    h.redisplay();
+    let shown = picture_rows(&h);
+    assert!(!shown.is_empty(), "the picture is shown under its line");
+
+    h.keys("C-c C-v");
+    h.redisplay();
+    assert_eq!(h.eval("(buffer-name)"), "\"*wide.png*\"");
+    h.keys("q");
+    assert_eq!(picture_rows(&h), shown);
+    assert_eq!(h.eval("(buffer-name)"), "\"notes.md\"");
+}
+
+#[test]
+fn a_view_keeps_the_point_that_was_asked_for_where_one_is_not_given() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = picture(dir.path(), "big.png", 800, 800);
+    let mut h = harness();
+    visit(&mut h, &file);
+    // Twice, with nothing drawn between: the second keeps the point of
+    // the first, and the size is its own.
+    h.eval(
+        "(let ((id (car (car (buffer-images)))))
+           (set-image-view! id 200 640 80)
+           (set-image-view! id 400))",
+    );
+    h.redisplay();
+    assert_eq!(seen(&mut h), "(400.0 640 80 118 44 800 800)");
+    // One of the two alone: the other stays.
+    h.eval("(set-image-view! (car (car (buffer-images))) 400 #f 400)");
+    h.redisplay();
+    assert_eq!(seen(&mut h), "(400.0 640 400 118 44 800 800)");
+    // A picture that is only shown is not looked at.
+    h.eval("(set-image-view! (car (car (buffer-images))) #f)");
+    assert_eq!(seen(&mut h), "#f");
+}

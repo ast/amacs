@@ -736,6 +736,16 @@ fn a_pdf_whose_start_reads_as_text_opens_with_another_program() {
         "(\"application/pdf\" #f)"
     );
 
+    // What is no file with a start is not read to find out: a pipe would
+    // keep the editor waiting.
+    assert!(
+        h.eval(&format!(
+            "(guard (e (#t (error-object->string e))) (file-type {:?}))",
+            root.display().to_string()
+        ))
+        .contains("not a regular file")
+    );
+
     h.keys("RET");
     wait_for_record(&record, &format!("{}\n", pdf.display()));
     assert!(

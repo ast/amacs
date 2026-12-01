@@ -813,7 +813,9 @@ impl Buffer {
     }
 
     pub(crate) fn place_image(&mut self, index: usize, placed: Option<crate::image::Placed>) {
-        self.images[index].placed = placed;
+        let image = &mut self.images[index];
+        image.placed = placed;
+        image.placed_view = image.view;
     }
 
     // Lines that are not shown

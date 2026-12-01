@@ -631,7 +631,7 @@ pub const API: &[ApiFn] = api! {
             ed.start_process(string(args, 0)?, &arguments)?;
             Ok(Value::Void)
         };
-    "%set-file-handler-keys!" (2, Some(2)) "Say which files Scheme reads and writes, and which it shows: two lists of keys, each key a media type, which has a slash, or the end of a name. Visiting such a file is handed to %visit-handled, and saving and reading again one of the first list to %save-handled and %revert-handled." =>
+    "%set-file-handler-keys!" (2, Some(2)) "Say which files Scheme reads and writes, and which it shows: two lists of keys, each key a media type, which has a slash and starts with neither a dot nor a slash, or the end of a name. Visiting such a file is handed to %visit-handled, and saving and reading again one of the first list to %save-handled and %revert-handled." =>
         |ed, args| {
             ed.set_file_handler_keys(strings(args, 0)?, strings(args, 1)?);
             Ok(Value::Void)
@@ -1210,41 +1210,15 @@ pub const API: &[ApiFn] = api! {
                 Some(Value::Float(n)) if *n >= 0.0 => Ok(Some(n.round() as u32)),
                 Some(other) => Err(wrong_type(index, "a number that is not below 0, or #f", other)),
             };
-            let (x, y) = (at(2)?, at(3)?);
-            // Without a point, the one that is in the middle now.
-            let now = ed
-                .buffer()
-                .images()
-                .iter()
-                .find(|image| image.id == id)
-                .and_then(|image| image.placed)
-                .and_then(|placed| placed.shown)
-                .map(|shown| (shown.x, shown.y));
-            let at = match (x, y) {
-                (None, None) => now,
-                (x, y) => Some((
-                    x.or(now.map(|at| at.0)).unwrap_or(0),
-                    y.or(now.map(|at| at.1)).unwrap_or(0),
-                )),
-            };
-            let view = zoom.map(|zoom| amacs_core::ImageView {
-                // A size that is asked for is never the one that fits.
-                zoom: if zoom == 0.0 { 0 } else { ((zoom * 10.0).round() as u32).max(1) },
-                at,
-            });
-            Ok(ed.set_image_view(id, view).into())
+            let point = (at(2)?, at(3)?);
+            // A size that is asked for is never the one that fits.
+            let zoom = zoom.map(|zoom| if zoom == 0.0 { 0 } else { ((zoom * 10.0).round() as u32).max(1) });
+            Ok(ed.look_at_image(id, zoom, point).into())
         };
     "image-view" (1, Some(1)) "What is seen of a picture of the current buffer that set-image-view! looks at, in the frame last drawn: a list of the size in hundredths of the picture's own, the point of the picture that is in the middle, the width and height of the part that is seen, and the width and height of the picture, all in pixels of the file. #f for a picture that is not looked at or not drawn, as in a terminal or while its file is read." =>
         |ed, args| {
             let id = u64::try_from(int(args, 0)?).unwrap_or(u64::MAX);
-            let shown = ed
-                .buffer()
-                .images()
-                .iter()
-                .find(|image| image.id == id)
-                .and_then(|image| image.placed)
-                .and_then(|placed| placed.shown);
-            Ok(match shown {
+            Ok(match ed.image_seen(id) {
                 None => Value::Bool(false),
                 Some(shown) => Value::List(vec![
                     Value::Float(f64::from(shown.zoom) / 10.0),

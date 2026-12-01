@@ -91,6 +91,14 @@ pub enum FileKind {
 /// What a file is, from its start: its kind, if a signature says, and
 /// whether it is text. Only the start is read. See [`sniff`].
 pub fn file_type(path: &Path) -> io::Result<Sniffed> {
+    // Reading a pipe or a device may never end, and says nothing of it.
+    // On another host the question is a trip there, and is not asked.
+    if !file_system::is_remote(path) && !file_system::metadata(path)?.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "not a regular file",
+        ));
+    }
     let mut start = Vec::with_capacity(SNIFFED_BYTES as usize);
     file_system::read_with(path, |file| {
         file.take(SNIFFED_BYTES).read_to_end(&mut start)
