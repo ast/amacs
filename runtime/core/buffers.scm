@@ -157,63 +157,97 @@ this returns."
 
 ;;; Files whose bytes are not their text
 
-;; Lists of the end of a name, the procedure that reads, the one that
-;; writes, and whether the text is a secret.
+;; What says which files a handler or a viewer is for is a key: the end of
+;; a name, such as ".gpg", or a media type, such as "image/png", which is
+;; what the start of the file says that it is (`file-type`). What a file
+;; holds says more than what it is called, so a type is looked for first.
+
+(define (%media-type-key? key)
+  (and (string-search key "/") #t))
+
+;; The media type of a file that is there, if any key of the entries is
+;; one: else the file need not be looked at.
+(define (%file-type-for entries name)
+  (and (find (lambda (entry) (%media-type-key? (car entry))) entries)
+       (guard (e (#t #f))
+         (and (file-exists? name)
+              (not (file-directory? name))
+              (file-type name)))))
+
+;; The entry for a file among lists that start with a key.
+(define (%file-entry entries name)
+  (let ((type (%file-type-for entries name)))
+    (or (and type
+             (find (lambda (entry) (string=? (car entry) type)) entries))
+        (find (lambda (entry)
+                (and (not (%media-type-key? (car entry)))
+                     (string-suffix? (car entry) name)))
+              entries))))
+
+;; Lists of a key, the procedure that reads, the one that writes, and
+;; whether the text is a secret.
 (define %file-handlers '())
 
-(define (define-file-handler suffix visit save . secret?)
-  "Makes procedures read and write the files whose names end in a suffix,
-such as \".gpg\": files whose bytes are not their text. `visit` is called
-with the name of a file and returns its text, and `save` is called with the
-name and the text and writes the file; both may wait for a program. Such a
-file is visited, saved and read again as any other. With a fourth argument
-that is not #f, the text is a secret: the buffer has the buffer-secret
-option set from the start. A file on another host is not handled."
+(define (define-file-handler key visit save . secret?)
+  "Makes procedures read and write files whose bytes are not their text.
+The key says which files: the end of their names, such as \".gpg\", or
+their media type, such as \"application/gzip\", which is what `file-type`
+says of a file from its start, whatever its name. Only a file that is
+there has a type, so a handler that is to make new files needs the end of
+a name. `visit` is called with the name of a file and returns its text,
+and `save` is called with the name and the text and writes the file; both
+may wait for a program. Such a file is visited, saved and read again as
+any other. With a fourth argument that is not #f, the text is a secret:
+the buffer has the buffer-secret option set from the start. A file on
+another host is not handled."
   (set! %file-handlers
-        (cons (list suffix visit save (and (pair? secret?) (car secret?) #t))
-              (filter (lambda (handler) (not (equal? (car handler) suffix)))
+        (cons (list key visit save (and (pair? secret?) (car secret?) #t))
+              (filter (lambda (handler) (not (equal? (car handler) key)))
                       %file-handlers)))
-  (%tell-file-suffixes!))
+  (%tell-file-keys!))
 
-;; Lists of the end of a name and the procedure that shows the file.
+;; Lists of a key and the procedure that shows the file.
 (define %file-viewers '())
 
 ;; The editor hands the files of handlers and of viewers to Scheme.
-(define (%tell-file-suffixes!)
-  (%set-file-handler-suffixes!
+(define (%tell-file-keys!)
+  (%set-file-handler-keys!
    (append (map car %file-handlers) (map car %file-viewers))))
 
-(define (define-file-viewer suffix show)
-  "Makes a procedure show the files whose names end in a suffix, such as
-\".png\": files that are no text and that the editor can show all the
-same. `show` is called with the name of a file when the file is visited, and
-shows it in a buffer of its own, which does not visit the file. A file on
-another host is not shown so."
+(define (define-file-viewer key show)
+  "Makes a procedure show files that are no text and that the editor can
+show all the same. The key says which files: their media type, such as
+\"image/png\", which is what `file-type` says of a file from its start,
+whatever its name, or the end of their names, such as \".png\". `show` is
+called with the name of a file when the file is visited, and shows it in a
+buffer of its own, which does not visit the file. A file on another host
+is not shown so."
   (set! %file-viewers
-        (cons (list suffix show)
-              (filter (lambda (viewer) (not (equal? (car viewer) suffix)))
+        (cons (list key show)
+              (filter (lambda (viewer) (not (equal? (car viewer) key)))
                       %file-viewers)))
-  (%tell-file-suffixes!))
+  (%tell-file-keys!))
 
 (define (file-viewer name)
-  "The viewer of a file, by its name: a list of the suffix and the
-procedure that shows the file. #f for a file that has none."
+  "The viewer of a file: a list of its key, which is a media type or the
+end of a name, and the procedure that shows the file. What the start of
+the file says that it is decides before its name does. #f for a file that
+has none."
   (and (not (file-remote? name))
-       (find (lambda (viewer) (string-suffix? (car viewer) name))
-             %file-viewers)))
+       (%file-entry %file-viewers name)))
 
 (define (file-handler name)
-  "The handler of a file, by its name: a list of the suffix, the procedure
-that reads, the one that writes, and whether the text is a secret. #f for
-a file that the editor reads itself."
+  "The handler of a file: a list of its key, which is a media type or the
+end of a name, the procedure that reads, the one that writes, and whether
+the text is a secret. What the start of the file says that it is decides
+before its name does. #f for a file that the editor reads itself."
   (and (not (file-remote? name))
-       (find (lambda (handler) (string-suffix? (car handler) name))
-             %file-handlers)))
+       (%file-entry %file-handlers name)))
 
 ;; The editor comes here to visit a file that has a handler or a viewer.
 ;; A file that is not there yet gives an empty buffer, as any new file
-;; does. The mode is the one that the name asks for without the handler's
-;; suffix.
+;; does. The mode is the one that the name asks for, without the suffix
+;; if that is what the handler goes by.
 (define (%visit-handled path)
   (let ((visiting (find (lambda (buffer) (equal? (buffer-file-name buffer) path))
                         (buffer-list))))
@@ -229,8 +263,10 @@ a file that the editor reads itself."
           (switch-to-buffer buffer)
           (when (eq? (major-mode) 'fundamental-mode)
             (let ((mode (auto-mode
-                         (substring path 0 (- (string-length path)
-                                              (string-length (car handler))))
+                         (if (%media-type-key? (car handler))
+                             path
+                             (substring path 0 (- (string-length path)
+                                                  (string-length (car handler)))))
                          (%buffer-first-line))))
               (when mode (call-command mode))))
           (when new? (message "(New file)")))])))

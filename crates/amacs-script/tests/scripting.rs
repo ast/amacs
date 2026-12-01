@@ -286,6 +286,44 @@ fn a_file_whose_bytes_are_not_its_text_is_read_and_written_by_a_handler() {
 }
 
 #[test]
+fn a_handler_takes_files_by_what_they_hold() {
+    // The key is a media type: the name of the file says nothing.
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("page.txt");
+    std::fs::write(&path, "%!PS-Adobe-3.0\nshowpage\n").unwrap();
+    let other = dir.path().join("plain.txt");
+    std::fs::write(&other, "showpage\n").unwrap();
+    let mut h = Harness::new(70, 8);
+    h.eval(
+        "(define-file-handler \"application/postscript\"
+           (lambda (path) (string-upcase (read-file path)))
+           (lambda (path text) (write-file path text)))",
+    );
+    h.eval(&format!("(find-file {:?})", path.display().to_string()));
+    h.wait_until(|h| h.mode_line().contains("page.txt"));
+    assert_eq!(h.text(), "%!PS-ADOBE-3.0\nSHOWPAGE\n");
+    assert!(
+        h.mode_line().contains("(Text"),
+        "the mode of the whole name: {}",
+        h.mode_line()
+    );
+    h.keys("M->").type_text("more").keys("C-x C-s");
+    h.wait_until(|h| h.echo().starts_with("Wrote "));
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        "%!PS-ADOBE-3.0\nSHOWPAGE\nmore"
+    );
+
+    // A file of the same name that holds something else is read as it is.
+    h.eval(&format!("(find-file {:?})", other.display().to_string()));
+    assert_eq!(h.text(), "showpage\n");
+    assert_eq!(
+        h.eval(&format!("(file-handler {:?})", other.display().to_string())),
+        "#f"
+    );
+}
+
+#[test]
 fn a_program_is_given_variables_and_the_system_gives_random_bytes() {
     let mut h = Harness::new(70, 8);
     h.eval("(define out #f)");

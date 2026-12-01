@@ -373,9 +373,11 @@ are found otherwise says where they are, and has the command for nothing:
 (define-key 'my-mode "v" 'view-image-at-point)
 ```
 
-`(define-file-viewer ".png" view-image)` is how the files of a suffix come
-to a procedure that shows them, in place of the editor reading them as
-text. `runtime/lib/image-view.scm` is all of the viewer.
+`(define-file-viewer "image/png" view-image)` is how the files of a kind
+come to a procedure that shows them, in place of the editor reading them
+as text. The kind is the media type that `file-type` says from the start
+of the file, so that a picture is one whatever it is called; the end of a
+name, such as `".png"`, can be given in its place. `runtime/lib/image-view.scm` is all of the viewer.
 
 ## Lines that are hidden
 
@@ -651,7 +653,12 @@ name))` starts a program and leaves it to itself, where `run-process`
 waits for it to end.
 
 A file whose bytes are not its text, as one that is encrypted or
-compressed, is read and written by a handler, by the end of its name:
+compressed, is read and written by a handler. Which files are its files
+is said by the end of their names, or by their media type, as
+`"application/gzip"`, which is what `file-type` says from the start of a
+file whatever its name. Of a file that both fit, the type decides. Only a
+file that is there has a type, so a handler that is to make new files
+goes by the end of a name:
 
 ```scheme
 (define-file-handler ".gz"
@@ -662,7 +669,8 @@ compressed, is read and written by a handler, by the end of its name:
 The first procedure gets the name and returns the text, the second gets the
 name and the text and writes the file, and both may wait for a program.
 Visiting, saving and `revert-buffer` then work as for any file, and the
-mode is the one that the name asks for without the suffix. With a fourth
+mode is the one that the name asks for without the suffix, or the whole
+name for a handler that goes by a type. With a fourth
 argument that is not `#f` the text is a secret.
 
 ## Secrets

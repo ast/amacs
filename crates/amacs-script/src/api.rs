@@ -631,9 +631,9 @@ pub const API: &[ApiFn] = api! {
             ed.start_process(string(args, 0)?, &arguments)?;
             Ok(Value::Void)
         };
-    "%set-file-handler-suffixes!" (1, Some(1)) "Say which files Scheme reads and writes: a list of the ends of their names. Visiting, saving and reading again such a file is handed to %visit-handled, %save-handled and %revert-handled." =>
+    "%set-file-handler-keys!" (1, Some(1)) "Say which files Scheme reads and writes or shows: a list of keys, each a media type, which has a slash, or the end of a name. Visiting, saving and reading again such a file is handed to %visit-handled, %save-handled and %revert-handled." =>
         |ed, args| {
-            ed.set_file_handler_suffixes(strings(args, 0)?);
+            ed.set_file_handler_keys(strings(args, 0)?);
             Ok(Value::Void)
         };
     "%adopt-text!" (3, Some(3)) "Make a buffer visit a file with a text that a file handler made of the file: the file's name, the text, and whether the text is a secret. A buffer that visits the file already gets the text, as after reading the file again. The buffer is not shown. Returns its name." =>

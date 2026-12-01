@@ -258,9 +258,10 @@ pub struct Editor {
     /// The secret that the editor put on the clipboard, until it is
     /// cleared from there.
     clipboard_secret: Option<String>,
-    /// The ends of the names of the files that Scheme reads and writes:
-    /// their bytes are not their text. See `define-file-handler`.
-    pub(crate) file_handler_suffixes: Vec<String>,
+    /// The keys of the files that Scheme reads and writes or shows: media
+    /// types, which have a slash, and the ends of names. See
+    /// `define-file-handler` and `define-file-viewer`.
+    pub(crate) file_handler_keys: Vec<String>,
     /// Set by vertical motion commands to keep the goal column.
     pub(crate) keep_goal: bool,
     exit: bool,
@@ -335,7 +336,7 @@ impl Editor {
             clipboard: None,
             clipboard_synced: None,
             clipboard_secret: None,
-            file_handler_suffixes: Vec::new(),
+            file_handler_keys: Vec::new(),
             keep_goal: false,
             exit: false,
             next_serial: 1,

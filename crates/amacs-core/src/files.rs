@@ -1350,22 +1350,32 @@ impl Editor {
         (id, note)
     }
 
-    /// Whether Scheme reads and writes a file, by the end of its name: see
-    /// `define-file-handler`. A file on another host is not one of them.
+    /// Whether Scheme reads and writes a file or shows it: see
+    /// `define-file-handler` and `define-file-viewer`. A key with a slash
+    /// is a media type, which the start of the file has to say, and any
+    /// other the end of a name. A file on another host is not one of them.
     pub(crate) fn file_is_handled(&self, path: &Path) -> bool {
         if !self.has_script_host() || file_system::is_remote(path) {
             return false;
         }
         let name = path.to_string_lossy();
-        self.file_handler_suffixes
+        let (types, suffixes): (Vec<_>, Vec<_>) = self
+            .file_handler_keys
             .iter()
-            .any(|suffix| name.ends_with(suffix.as_str()))
+            .partition(|key| key.contains('/'));
+        suffixes.iter().any(|suffix| name.ends_with(suffix.as_str()))
+            // The file is looked at only if a type is asked about.
+            || (!types.is_empty()
+                && file_type(path)
+                    .ok()
+                    .and_then(|found| found.mime)
+                    .is_some_and(|mime| types.iter().any(|key| key.as_str() == mime)))
     }
 
-    /// Sets the ends of the names of the files that Scheme reads and
-    /// writes.
-    pub fn set_file_handler_suffixes(&mut self, suffixes: Vec<String>) {
-        self.file_handler_suffixes = suffixes;
+    /// Sets the keys of the files that Scheme reads and writes or shows:
+    /// media types and the ends of names.
+    pub fn set_file_handler_keys(&mut self, keys: Vec<String>) {
+        self.file_handler_keys = keys;
     }
 
     /// Makes a buffer that visits `path` hold `text`, which a file handler

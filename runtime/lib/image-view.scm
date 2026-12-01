@@ -262,8 +262,8 @@ in a buffer if there is one."
 
 ;;; Files that are pictures
 
+;; By what they hold and not by their names: a picture without a suffix is
+;; shown, and text that is called a picture is read as text.
 (for-each
- (lambda (suffix)
-   (define-file-viewer suffix view-image)
-   (define-file-viewer (string-upcase suffix) view-image))
- '(".png" ".jpg" ".jpeg" ".gif" ".webp"))
+ (lambda (type) (define-file-viewer type view-image))
+ '("image/png" "image/jpeg" "image/gif" "image/webp"))

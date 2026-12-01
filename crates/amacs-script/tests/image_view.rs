@@ -176,3 +176,32 @@ fn the_picture_fits_the_window_when_its_size_changes() {
     assert_eq!(picture_rows(&h), (1..8).collect::<Vec<_>>());
     assert_eq!(seen(&mut h), "(14.0 400 400 800 800 800 800)");
 }
+
+#[test]
+fn a_picture_is_known_by_what_it_holds_and_not_by_its_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let named = picture(dir.path(), "blue.png", 24, 32);
+    let plain = dir.path().join("blue");
+    std::fs::rename(&named, &plain).unwrap();
+    let notes = dir.path().join("notes.png");
+    std::fs::write(&notes, "no picture\n").unwrap();
+    let mut h = harness();
+
+    // A picture without a suffix is shown.
+    visit(&mut h, &plain);
+    assert_eq!(h.eval("(major-mode)"), "image-mode");
+    assert_eq!(h.eval("(buffer-name)"), "\"*blue*\"");
+
+    // Text that is called a picture is text.
+    visit(&mut h, &notes);
+    assert_eq!(h.eval("(buffer-name)"), "\"notes.png\"");
+    assert_eq!(h.text(), "no picture\n");
+    assert_eq!(
+        h.eval(&format!(
+            "(list (car (file-viewer {:?})) (file-viewer {:?}))",
+            plain.display().to_string(),
+            notes.display().to_string()
+        )),
+        "(\"image/png\" #f)"
+    );
+}
