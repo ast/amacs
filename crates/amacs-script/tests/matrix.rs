@@ -300,6 +300,9 @@ fn a_picture_is_shown_under_its_message_and_files_are_opened_and_sent() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("kettle.png");
     picture(&file);
+    // What was sent is another file than the small picture of the room.
+    let sent = dir.path().join("kettle-as-sent.png");
+    picture(&sent);
     let mut h = harness("@me:example.org");
     h.session.handle_event(amacs_proto::InputEvent::Resize {
         cols: 70,
@@ -307,9 +310,10 @@ fn a_picture_is_shown_under_its_message_and_files_are_opened_and_sent() {
         cell: Some((8, 16)),
     });
     h.eval(&format!(
-        "(begin (set-option! 'matrix-program '(\"env\" {:?} {:?}))
+        "(begin (set-option! 'matrix-program '(\"env\" {:?} {:?} {:?}))
                 (define opened #f) (set! browse-url (lambda (url) (set! opened url))))",
         format!("FAKE_MATRIX_PICTURE={}", file.display()),
+        format!("FAKE_MATRIX_FILE={}", sent.display()),
         amacs_testkit::example_path("fake-matrix")
             .display()
             .to_string()
@@ -326,11 +330,24 @@ fn a_picture_is_shown_under_its_message_and_files_are_opened_and_sent() {
     h.wait_until(|h| h.eval("opened") != "#f");
     assert_eq!(
         h.eval("opened"),
-        format!("{:?}", file.display().to_string())
+        format!("{:?}", sent.display().to_string())
     );
-    // A message without a file has nothing to open.
+    // v shows the picture alone in a buffer: the one that was sent, not
+    // the small one of the room. q there goes back to the room.
+    h.keys("v");
+    h.wait_until(|h| h.mode_line().contains("*kettle-as-sent.png*"));
+    assert_eq!(h.eval("(major-mode)"), "image-mode");
+    assert_eq!(
+        h.eval("(caddr (car (buffer-images)))"),
+        format!("{:?}", sent.display().to_string())
+    );
+    h.keys("q");
+    assert!(h.mode_line().contains("*matrix: Tea*"), "{}", h.mode_line());
+    // A message without a file has nothing to open or to look at.
     h.keys("M-< o");
     assert!(h.echo().contains("no file"), "{}", h.echo());
+    h.keys("v");
+    assert!(h.echo().contains("no picture"), "{}", h.echo());
 
     // u sends a file.
     h.keys("u");

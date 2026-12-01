@@ -631,8 +631,8 @@ newest last. RET writes a message of a line and c one of more lines, p
 shows earlier messages and u sends a file. R and E answer and change in a
 buffer too. On a message, r answers it, e changes it if it is yours, a puts a
 reaction on it or takes yours off, d deletes it, o opens its file, v shows
-its picture alone in a buffer to look at it closely, and t shows its
-thread. A message of yours says (sending) until the server has
+its picture alone in a buffer to look at it closely, all of it as it was
+sent, and t shows its thread. A message of yours says (sending) until the server has
 it, and (not sent) if that failed. The newest of your messages that someone
 has read says (read), or who has read it in a room of many: the ones before
 it are read too, and the ones after it are not read yet.")
@@ -840,6 +840,54 @@ that the desktop has for it. The file is fetched first."
                                      (browse-url result))
                               (%matrix-report (or problem "the file did not come")))))))
 
+(define (%matrix-view-picture quiet?)
+  ;; Shows the picture of the message at point alone in a buffer: the file
+  ;; that was sent, which is fetched first, and not the small picture that
+  ;; the room shows. `quiet?` is to say nothing where there is no picture.
+  (let* ((starts (hash-table-ref %matrix-item-starts (buffer-name) '()))
+         (item (and (pair? starts)
+                    (<= (car (car (reverse starts))) (point))
+                    (%matrix-item-at-point)))
+         (picture? (and item
+                        (%matrix-get item 'file)
+                        (equal? (json-ref item 'kind "text") "image")))
+         (small (and picture? (%matrix-thumbnail item))))
+    (cond
+     [picture?
+      (message "Matrix: getting the picture…")
+      (%matrix-on-message
+       "download"
+       (lambda (result problem)
+         (cond
+          [(and (string? result) (image-file-name? result))
+           (message "")
+           (view-image result)]
+          ;; A picture of a kind that the editor does not show, or one that
+          ;; did not come: the small picture is better than none.
+          [small
+           (message (if (string? result)
+                        "Matrix: the editor cannot show this kind of picture. This is its small copy; o opens the file."
+                        (string-append "Matrix: " (or problem "the picture did not come")
+                                       ". This is its small copy.")))
+           (view-image small)]
+          [(string? result)
+           (message "Matrix: the editor cannot show this kind of picture. Press o to open the file.")]
+          [else (%matrix-report (or problem "the picture did not come"))])))]
+     [quiet? #f]
+     [else (error "This message has no picture.")])))
+
+(define-command (matrix-view-picture)
+  "Show the picture of the message at point alone in a buffer, to look at
+it closely: all of the picture that was sent, which is fetched first. + and
+- there make it larger and smaller; see image-mode."
+  (%matrix-view-picture #f))
+
+(define-command (matrix-view-picture-at-mouse)
+  "Put point where the button was pressed, and show the picture of the
+message there alone in a buffer if it has one."
+  (call-command 'mouse-set-point)
+  (%matrix-view-picture #t))
+
 (define-command (matrix-upload)
   "Send a file to the room, or the thread, of this buffer."
   (let* ((view (%matrix-current-view))
@@ -1004,10 +1052,11 @@ longer kept up to date here."
    ("o" matrix-open-attachment) ("u" matrix-upload) ("t" matrix-open-thread)
    ("s" matrix-switch-room) ("c" matrix-compose) ("R" matrix-compose-reply)
    ("E" matrix-compose-edit)
-   ("v" view-image-at-point) ("<double-mouse-1>" view-image-at-mouse)))
+   ("v" matrix-view-picture) ("<double-mouse-1>" matrix-view-picture-at-mouse)))
 
-;; The picture of a message is that of the message that point is in, on
-;; whichever of its lines.
+;; For view-image-at-point: the picture of a message is that of the message
+;; that point is in, on whichever of its lines. It is the small picture that
+;; the room shows; matrix-view-picture fetches the one that was sent.
 (define-image-source 'matrix-room-mode
   (lambda ()
     (let ((starts (hash-table-ref %matrix-item-starts (buffer-name) '())))

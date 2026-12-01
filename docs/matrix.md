@@ -104,7 +104,7 @@ In a room, or a thread:
 | `d` | Delete it for everybody |
 | `t` | Show its thread in a buffer of its own |
 | `o` | Open its file or picture with the desktop's program |
-| `v` | Show its picture alone in a buffer, to look at it closely: `+` and `-` there make it larger and smaller |
+| `v` | Show its picture alone in a buffer, to look at it closely: all of it as it was sent, which is fetched first. `+` and `-` there make it larger and smaller |
 | `u` | Send a file |
 | `p` | Show earlier messages |
 | `l` | Go to the list of rooms |

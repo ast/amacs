@@ -3,7 +3,8 @@
 //! to no server. It has two rooms, a space with a room in it, and a talk
 //! with one person. The first message of a room has a thread, and the last
 //! is a picture, whose file is the one that the environment variable
-//! `FAKE_MATRIX_PICTURE` names. The user "@new:example.org" is on a device
+//! `FAKE_MATRIX_PICTURE` names, and what was sent is the file that
+//! `FAKE_MATRIX_FILE` names, or else the same. The user "@new:example.org" is on a device
 //! that is not verified, until the emojis are said to match or a recovery
 //! key is given. A message that is sent comes
 //! back as one of the room, and "paginate-back" gives one earlier message,
@@ -112,7 +113,13 @@ fn main() {
                     ],
                 }));
             }
-            "download" => result = json!(std::env::var("FAKE_MATRIX_PICTURE").ok()),
+            "download" => {
+                result = json!(
+                    std::env::var("FAKE_MATRIX_FILE")
+                        .or_else(|_| std::env::var("FAKE_MATRIX_PICTURE"))
+                        .ok()
+                );
+            }
             "upload" => {
                 let path = params["path"].as_str().unwrap_or_default();
                 let name = path.rsplit('/').next().unwrap_or_default();
