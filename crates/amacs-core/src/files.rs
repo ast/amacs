@@ -708,13 +708,23 @@ impl Editor {
             self.reread(id, file, None);
             return Ok(());
         }
-        if self.file_is_handled(&file) {
+        if self.file_has_handler(&file) {
             // The time is noted now, so that the file is not seen as
             // changed again before its handler has read it.
             self.buffers[id].disk_mtime = modified_time(&file);
             let name = self.buffers[id].name.as_str().into();
             self.queue_named("%revert-handled", vec![name]);
             return Ok(());
+        }
+        // Text that became something else, as a picture written over a
+        // file of notes, is not read: the buffer could only hold
+        // nonsense. The time is noted, so that this is said once.
+        if matches!(self.file_kind(&file), FileKind::Binary(_)) {
+            self.buffers[id].disk_mtime = modified_time(&file);
+            return Err(CmdError::msg(format!(
+                "{} is no text any more, and was not read again",
+                abbreviate_path(&file)
+            )));
         }
         let (text, lossy) = read_text(&file).map_err(|error| {
             CmdError::msg(format!("Cannot read {}: {error}", abbreviate_path(&file)))
@@ -1350,17 +1360,13 @@ impl Editor {
         (id, note)
     }
 
-    /// Whether Scheme reads and writes a file or shows it: see
-    /// `define-file-handler` and `define-file-viewer`. A key with a slash
-    /// that starts with neither a dot nor a slash is a media type, which
-    /// the start of the file has to say, and any other the end of a name. A file on another host is not one of them.
-    pub(crate) fn file_is_handled(&self, path: &Path) -> bool {
-        if !self.has_script_host() || file_system::is_remote(path) {
-            return false;
-        }
+    /// Whether a file is one of those that the keys stand for. A key with
+    /// a slash that starts with neither a dot nor a slash is a media
+    /// type, which the start of the file has to say, and any other the
+    /// end of a name.
+    fn keys_take(keys: &[String], path: &Path) -> bool {
         let name = path.to_string_lossy();
-        let (types, suffixes): (Vec<_>, Vec<_>) = self
-            .file_handler_keys
+        let (types, suffixes): (Vec<_>, Vec<_>) = keys
             .iter()
             .partition(|key| key.contains('/') && !key.starts_with(['.', '/']));
         suffixes.iter().any(|suffix| name.ends_with(suffix.as_str()))
@@ -1372,10 +1378,31 @@ impl Editor {
                     .is_some_and(|mime| types.iter().any(|key| key.as_str() == mime)))
     }
 
-    /// Sets the keys of the files that Scheme reads and writes or shows:
-    /// media types and the ends of names.
-    pub fn set_file_handler_keys(&mut self, keys: Vec<String>) {
-        self.file_handler_keys = keys;
+    /// Whether Scheme reads and writes a file: see `define-file-handler`.
+    /// A file on another host is not one of them.
+    pub(crate) fn file_has_handler(&self, path: &Path) -> bool {
+        self.has_script_host()
+            && !file_system::is_remote(path)
+            && Self::keys_take(&self.file_handler_keys, path)
+    }
+
+    /// Whether visiting a file is left to Scheme, which reads it with a
+    /// handler or shows it with a viewer: see `define-file-viewer`. A
+    /// viewer shows a file that is there: a name with no file yet is a
+    /// new file, whatever it ends in.
+    pub(crate) fn file_is_handled(&self, path: &Path) -> bool {
+        self.file_has_handler(path)
+            || (self.has_script_host()
+                && !file_system::is_remote(path)
+                && file_system::metadata(path).is_ok_and(|meta| meta.is_file())
+                && Self::keys_take(&self.file_viewer_keys, path))
+    }
+
+    /// Sets the keys of the files that Scheme reads and writes, and of
+    /// those that it shows: media types and the ends of names.
+    pub fn set_file_handler_keys(&mut self, handlers: Vec<String>, viewers: Vec<String>) {
+        self.file_handler_keys = handlers;
+        self.file_viewer_keys = viewers;
     }
 
     /// Makes a buffer that visits `path` hold `text`, which a file handler
@@ -1433,7 +1460,7 @@ impl Editor {
                 "Files on other hosts are not written without Scheme",
             ));
         }
-        if self.file_is_handled(path) {
+        if self.file_has_handler(path) {
             let name = self.buffer().name.as_str().into();
             let path = path.display().to_string().into();
             self.queue_named("%save-handled", vec![name, path, kill.into()]);

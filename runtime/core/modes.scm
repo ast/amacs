@@ -12,6 +12,20 @@
     (when parent (%run-mode-hooks parent))
     (run-hooks (%mode-hook-name mode))))
 
+;; Whether a mode is another one or is derived from it.
+(define (%mode-derived? mode ancestor)
+  (and mode
+       (or (eq? mode ancestor)
+           (%mode-derived? (%mode-parent mode) ancestor))))
+
+;; Gives the current buffer a major mode. A buffer that leaves the modes
+;; of special-mode, which made it read-only, can be typed into again.
+(define (%enter-major-mode! mode)
+  (when (and (%mode-derived? (major-mode) 'special-mode)
+             (not (%mode-derived? mode 'special-mode)))
+    (set-buffer-read-only! #f))
+  (%set-major-mode! mode))
+
 ;; Defines a major mode and the command that selects it:
 ;;
 ;;   (define-major-mode rust-mode prog-mode "Rust"
@@ -33,7 +47,7 @@ of the mode and its ancestors.")
        (%define-mode 'name 'parent pretty)
        (define-command (name)
          doc
-         (%set-major-mode! 'name)
+         (%enter-major-mode! 'name)
          body ...
          (%run-mode-hooks 'name)))]))
 
@@ -209,7 +223,7 @@ file and, if given, the first line of its text. `add-auto-mode!`,
 
 (define-command (fundamental-mode)
   "Major mode with no special behaviour."
-  (%set-major-mode! 'fundamental-mode)
+  (%enter-major-mode! 'fundamental-mode)
   (%run-mode-hooks 'fundamental-mode))
 
 (define-major-mode text-mode #f "Text"

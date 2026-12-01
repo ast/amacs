@@ -333,6 +333,64 @@ fn a_handler_takes_files_by_what_they_hold() {
 }
 
 #[test]
+fn handlers_and_viewers_leave_alone_what_is_not_theirs() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = Harness::new(70, 8);
+    h.eval(
+        "(define shown #f)
+         (define-file-viewer \".pic\" (lambda (path) (set! shown path)))
+         (define-file-handler \".rev\" read-file write-file)",
+    );
+
+    // A name with no file yet is a new file, whatever it ends in, and it
+    // is written as text.
+    let new = dir.path().join("new.pic");
+    h.eval(&format!("(find-file {:?})", new.display().to_string()));
+    assert!(h.mode_line().contains("new.pic"), "{}", h.mode_line());
+    assert_eq!(h.eval("shown"), "#f");
+    h.type_text("drawn").keys("C-x C-s");
+    h.wait_until(|h| h.echo().starts_with("Wrote "));
+    assert_eq!(std::fs::read_to_string(&new).unwrap(), "drawn");
+
+    // A file that is there goes to the viewer.
+    let old = dir.path().join("old.pic");
+    std::fs::write(&old, "a picture\n").unwrap();
+    h.eval(&format!("(find-file {:?})", old.display().to_string()));
+    assert_eq!(h.eval("shown"), format!("{:?}", old.display().to_string()));
+
+    // A directory is one whatever its name ends in.
+    let folder = dir.path().join("folder.rev");
+    std::fs::create_dir(&folder).unwrap();
+    h.eval(&format!("(find-file {:?})", folder.display().to_string()));
+    h.wait_until(|h| h.mode_line().contains("(Dired)"));
+}
+
+#[test]
+fn text_that_became_something_else_is_not_read_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("plot.dat");
+    std::fs::write(&path, "to come\n").unwrap();
+    let mut h = Harness::new(70, 8);
+    h.eval(&format!("(find-file {:?})", path.display().to_string()));
+    assert_eq!(h.text(), "to come\n");
+    std::fs::write(&path, b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR").unwrap();
+    h.keys("M-x").type_text("revert-buffer").keys("RET");
+    h.wait_until(|h| h.echo().contains("is no text any more"));
+    assert_eq!(h.text(), "to come\n");
+}
+
+#[test]
+fn a_buffer_that_leaves_special_mode_can_be_typed_into() {
+    let mut h = Harness::new(70, 8);
+    h.eval("(switch-to-buffer \"notes\") (special-mode)");
+    assert_eq!(h.eval("(buffer-read-only?)"), "#t");
+    h.eval("(text-mode)");
+    assert_eq!(h.eval("(buffer-read-only?)"), "#f");
+    h.type_text("typed");
+    assert_eq!(h.text(), "typed");
+}
+
+#[test]
 fn a_program_is_given_variables_and_the_system_gives_random_bytes() {
     let mut h = Harness::new(70, 8);
     h.eval("(define out #f)");

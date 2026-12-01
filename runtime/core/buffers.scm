@@ -145,6 +145,8 @@ this returns."
     (cond
      [(or (file-remote? name) (%file-read-in-background? name))
       (%visit-remote (expand-file-name name) anyway #f)]
+     ;; A directory is one whatever its name ends in.
+     [(file-directory? name) (%find-file name anyway)]
      [(or (file-handler name) (file-viewer name))
       (%visit-handled (expand-file-name name))]
      [else (%find-file name anyway)])))
@@ -215,8 +217,7 @@ another host is not handled."
 
 ;; The editor hands the files of handlers and of viewers to Scheme.
 (define (%tell-file-keys!)
-  (%set-file-handler-keys!
-   (append (map car %file-handlers) (map car %file-viewers))))
+  (%set-file-handler-keys! (map car %file-handlers) (map car %file-viewers)))
 
 (define (define-file-viewer key show)
   "Makes a procedure show files that are no text and that the editor can
@@ -224,8 +225,9 @@ show all the same. The key says which files: their media type, such as
 \"image/png\", which is what `file-type` says of a file from its start,
 whatever its name, or the end of their names, such as \".png\". `show` is
 called with the name of a file when the file is visited, and shows it in a
-buffer of its own, which does not visit the file. A file on another host
-is not shown so."
+buffer of its own, which does not visit the file. A name with no file yet
+is a new file, whatever it ends in, and a file on another host is not
+shown so."
   (set! %file-viewers
         (cons (list key show)
               (filter (lambda (viewer) (not (equal? (car viewer) key)))
@@ -238,6 +240,8 @@ end of a name, and the procedure that shows the file. What the start of
 the file says that it is decides before its name does. #f for a file that
 has none."
   (and (not (file-remote? name))
+       (file-exists? name)
+       (not (file-directory? name))
        (%file-entry %file-viewers name)))
 
 (define (file-handler name)
@@ -253,41 +257,43 @@ before its name does. #f for a file that the editor reads itself."
 ;; does. The mode is the one that the name asks for, without the suffix
 ;; if that is what the handler goes by.
 (define (%visit-handled path)
-  (let ((visiting (find (lambda (buffer) (equal? (buffer-file-name buffer) path))
-                        (buffer-list))))
+  (let ((visiting (%buffer-visiting path))
+        (handler (file-handler path)))
     (cond
      [visiting (switch-to-buffer visiting)]
-     [(and (not (file-handler path)) (file-viewer path))
-      => (lambda (viewer) ((cadr viewer) path))]
+     [handler
+      (let* ((new? (not (file-exists? path)))
+             (text (if new? "" ((cadr handler) path)))
+             (buffer (%adopt-text! path text (list-ref handler 3))))
+        (switch-to-buffer buffer)
+        (when (eq? (major-mode) 'fundamental-mode)
+          (let ((mode (auto-mode
+                       (if (%media-type-key? (car handler))
+                           path
+                           (substring path 0 (- (string-length path)
+                                                (string-length (car handler)))))
+                       (%buffer-first-line))))
+            (when mode (call-command mode))))
+        (when new? (message "(New file)")))]
+     [(file-viewer path) => (lambda (viewer) ((cadr viewer) path))]
      ;; The editor goes by the name that was asked for, and this is the
      ;; name of the file that it leads to.
-     [(not (file-handler path))
-      (error (string-append (file-name-nondirectory path)
-                            " has no handler under this name"))]
-     [else
-        (let* ((handler (file-handler path))
-               (new? (not (file-exists? path)))
-               (text (if new? "" ((cadr handler) path)))
-               (buffer (%adopt-text! path text (list-ref handler 3))))
-          (switch-to-buffer buffer)
-          (when (eq? (major-mode) 'fundamental-mode)
-            (let ((mode (auto-mode
-                         (if (%media-type-key? (car handler))
-                             path
-                             (substring path 0 (- (string-length path)
-                                                  (string-length (car handler)))))
-                         (%buffer-first-line))))
-              (when mode (call-command mode))))
-          (when new? (message "(New file)")))])))
+     [else (error (string-append (file-name-nondirectory path)
+                                 " has no handler under this name"))])))
+
+;; The name of the buffer that visits a file, or #f.
+(define (%buffer-visiting path)
+  (find (lambda (buffer) (equal? (buffer-file-name buffer) path))
+        (buffer-list)))
 
 ;; The editor comes here to save a buffer to a file that has a handler.
 ;; The text is taken while the buffer is current, and written while the
-;; editor goes on working.
+;; editor goes on working: the buffer may have another name by the time
+;; that the file is written, or be gone.
 (define (%save-handled buffer path kill?)
-  (unless (file-handler path)
-    (error (string-append (file-name-nondirectory path)
-                          " is a file that the editor shows and does not write")))
-  (let* ((handler (file-handler path))
+  (let* ((handler (or (file-handler path)
+                      (error (string-append (file-name-nondirectory path)
+                                            " has no handler to write it"))))
          (problem #f)
          (taken (%call-in-buffer
                  buffer
@@ -300,21 +306,19 @@ before its name does. #f for a file that the editor reads itself."
                            #f))
                    (cons (buffer-tick) (buffer-string))))))
     ((caddr handler) path (cdr taken))
-    (%call-in-buffer buffer (lambda () (%mark-written! path (car taken))))
+    (let ((buffer (if (member buffer (buffer-list)) buffer (%buffer-visiting path))))
+      (when buffer
+        (%call-in-buffer buffer (lambda () (%mark-written! path (car taken))))
+        (when kill? (kill-buffer buffer))))
     (when problem
-      (message "Saved, but before-save-hook failed: " problem))
-    (when kill? (kill-buffer buffer))))
+      (message "Saved, but before-save-hook failed: " problem))))
 
-;; The editor comes here to read a file that has a handler again. A file
-;; that a viewer takes by now, as text that became a picture, is not read:
-;; the buffer could only hold nonsense.
+;; The editor comes here to read a file that has a handler again.
 (define (%revert-handled buffer)
   (let* ((path (%call-in-buffer buffer buffer-file-name))
          (handler (and path (file-handler path))))
-    (cond
-     [handler (%adopt-text! path ((cadr handler) path) (list-ref handler 3))]
-     [path (message (file-name-nondirectory path)
-                    " is no text any more, and was not read again")])))
+    (when handler
+      (%adopt-text! path ((cadr handler) path) (list-ref handler 3)))))
 
 ;; Does work on files in the background and waits for it: see
 ;; %start-file-job. Returns what the work gives, or nothing.
