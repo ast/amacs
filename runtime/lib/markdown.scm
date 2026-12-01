@@ -179,6 +179,7 @@ item of a list."
  (lambda (binding) (define-key 'markdown-mode (car binding) (cadr binding)))
  '(("TAB" markdown-tab) ("S-TAB" markdown-backtab) ("RET" list-item-newline)
    ("C-c C-c" markdown-do) ("C-c |" table-insert)
+   ("C-c C-v" view-image-at-point)
    ("C-c C-n" outline-next-heading) ("C-c C-p" outline-previous-heading)
    ("C-x n s" outline-narrow-to-subtree)
    ("C-c C-u" outline-up-heading)

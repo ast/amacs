@@ -1188,6 +1188,68 @@ pub const API: &[ApiFn] = api! {
                     .collect(),
             ))
         };
+    "set-image-view!" (2, Some(4)) "Look at a picture of the current buffer, the one that add-image! returned this number for, at a size and around a point. The size is in hundredths of the picture's own: 100 is a pixel of the screen for each pixel of the file, 400 is four times that, and 0 is the size at which all of the picture fits in its rows and columns, no larger than it is. The third and fourth arguments are the point of the picture that is in the middle, in pixels of the file from its left and its top (default the point that is in the middle now, and the middle of the picture before it is drawn): the rows and columns of the picture show what they have room for around it, and no more than the picture has. A picture that is looked at is read with more of its pixels than one that is only shown. #f as the size only shows the picture again. Returns whether there is such a picture. See image-view." =>
+        |ed, args| {
+            let id = u64::try_from(int(args, 0)?).unwrap_or(u64::MAX);
+            let zoom = match &args[1] {
+                Value::Bool(false) => None,
+                Value::Int(n) if *n >= 0 => Some(*n as f64),
+                Value::Float(n) if *n >= 0.0 => Some(*n),
+                other => return Err(wrong_type(1, "a number that is not below 0, or #f", other)),
+            };
+            let at = |index: usize| match args.get(index) {
+                None | Some(Value::Bool(false)) => Ok(None),
+                Some(Value::Int(n)) if *n >= 0 => Ok(Some(u32::try_from(*n).unwrap_or(u32::MAX))),
+                Some(Value::Float(n)) if *n >= 0.0 => Ok(Some(n.round() as u32)),
+                Some(other) => Err(wrong_type(index, "a number that is not below 0, or #f", other)),
+            };
+            let (x, y) = (at(2)?, at(3)?);
+            // Without a point, the one that is in the middle now.
+            let now = ed
+                .buffer()
+                .images()
+                .iter()
+                .find(|image| image.id == id)
+                .and_then(|image| image.placed)
+                .and_then(|placed| placed.shown)
+                .map(|shown| (shown.x, shown.y));
+            let at = match (x, y) {
+                (None, None) => now,
+                (x, y) => Some((
+                    x.or(now.map(|at| at.0)).unwrap_or(0),
+                    y.or(now.map(|at| at.1)).unwrap_or(0),
+                )),
+            };
+            let view = zoom.map(|zoom| amacs_core::ImageView {
+                // A size that is asked for is never the one that fits.
+                zoom: if zoom == 0.0 { 0 } else { ((zoom * 10.0).round() as u32).max(1) },
+                at,
+            });
+            Ok(ed.set_image_view(id, view).into())
+        };
+    "image-view" (1, Some(1)) "What is seen of a picture of the current buffer that set-image-view! looks at, in the frame last drawn: a list of the size in hundredths of the picture's own, the point of the picture that is in the middle, the width and height of the part that is seen, and the width and height of the picture, all in pixels of the file. #f for a picture that is not looked at or not drawn, as in a terminal or while its file is read." =>
+        |ed, args| {
+            let id = u64::try_from(int(args, 0)?).unwrap_or(u64::MAX);
+            let shown = ed
+                .buffer()
+                .images()
+                .iter()
+                .find(|image| image.id == id)
+                .and_then(|image| image.placed)
+                .and_then(|placed| placed.shown);
+            Ok(match shown {
+                None => Value::Bool(false),
+                Some(shown) => Value::List(vec![
+                    Value::Float(f64::from(shown.zoom) / 10.0),
+                    Value::Int(shown.x.into()),
+                    Value::Int(shown.y.into()),
+                    Value::Int(shown.width.into()),
+                    Value::Int(shown.height.into()),
+                    Value::Int(shown.natural.0.into()),
+                    Value::Int(shown.natural.1.into()),
+                ]),
+            })
+        };
     "frame-draws-images?" (0, Some(0)) "Whether the current frame draws pictures: a window does, a terminal does not." =>
         |ed, _| Ok(ed.frame_draws_images().into());
     "buffer-default-face" (0, Some(1)) "The name of the default face of a buffer (default the current one), or #f for the theme's default." =>

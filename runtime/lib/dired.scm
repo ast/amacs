@@ -436,6 +436,8 @@ act on the files. Start it with M-x dired.")
    ;; A file whose bytes are not its text, such as an encrypted one, is
    ;; read by its handler.
    [(file-handler path) (find-file path)]
+   ;; A picture is shown in a buffer, in a frame that draws pictures.
+   [(and (file-viewer path) (frame-draws-images?)) (find-file path)]
    [(not (file-text? path)) (%dired-open-externally (list path))]
    [(file-large? path)
     (when (y-or-n? (string-append (file-name-nondirectory path) " is "

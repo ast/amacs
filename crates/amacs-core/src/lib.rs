@@ -64,6 +64,7 @@ pub use files::{
 };
 pub use format::Formatter;
 pub use frame::FrameId;
+pub use image::View as ImageView;
 pub use keymap::{Keymap, Lookup};
 pub use lsp::ServerConfig;
 pub use minibuffer::Accepted;

@@ -342,6 +342,41 @@ a procedure that finds the names in its text:
   (lambda () (image-links-matching "^image: (\\S+)$" 1)))
 ```
 
+A picture can be looked at closely: at a size, which can be larger than
+its own, and around a point of it. Its rows and columns then show the part
+of it that they have room for.
+
+```scheme
+(set-image-view! id 0)           ; all of it, no larger than it is
+(set-image-view! id 200)         ; twice its size, around the same point
+(set-image-view! id 200 640 80)  ; around the pixel 640, 80 of the file
+(image-view id)                  ; => (200.0 640 80 400 150 1920 1080)
+(set-image-view! id #f)          ; only shown again
+```
+
+`image-view` gives what the frame last drawn shows: the size in hundredths
+of the picture's own, the point in the middle, the width and height of the
+part that is seen, and those of the picture, in pixels of the file. A
+picture that is looked at is read with up to 8192 pixels to a side, where
+one that is only shown is kept with 2048.
+
+`(view-image file)` does all of this for the user: it shows a picture alone
+in a buffer of `image-mode`, with keys to make it larger and smaller and to
+move over it, and `find-file` of a picture comes there. `M-x
+view-image-at-point` shows the picture of the line that point is on: the
+one under the line, or the one that the line names. A mode whose pictures
+are found otherwise says where they are, and has the command for nothing:
+
+```scheme
+(define-image-source 'my-mode
+  (lambda () (my-picture-of-the-entry-at-point)))   ; a file name, or #f
+(define-key 'my-mode "v" 'view-image-at-point)
+```
+
+`(define-file-viewer ".png" view-image)` is how the files of a suffix come
+to a procedure that shows them, in place of the editor reading them as
+text. `runtime/lib/image-view.scm` is all of the viewer.
+
 ## Lines that are hidden
 
 `(hide-lines! start end)` hides the lines of the current buffer that the

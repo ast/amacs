@@ -800,6 +800,18 @@ impl Buffer {
         self.images.clear();
     }
 
+    /// Looks at a picture in a way, or only shows it again. Returns
+    /// whether there is such a picture.
+    pub(crate) fn set_image_view(&mut self, id: u64, view: Option<crate::image::View>) -> bool {
+        match self.images.iter_mut().find(|image| image.id == id) {
+            Some(image) => {
+                image.view = view;
+                true
+            }
+            None => false,
+        }
+    }
+
     pub(crate) fn place_image(&mut self, index: usize, placed: Option<crate::image::Placed>) {
         self.images[index].placed = placed;
     }

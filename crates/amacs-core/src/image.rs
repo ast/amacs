@@ -5,8 +5,13 @@
 //! is on, in frames whose frontend draws pictures, and takes whole cells.
 //! The file is read and decoded on a thread, scaled down to the cells that
 //! it gets, and sent to a frontend once.
+//!
+//! A picture can also be looked at closely: at a size that is given, which
+//! can be larger than its own, and around a point of it. What is sent to
+//! the frontend is then the part that its cells show, made here: a frontend
+//! takes no picture that is much larger than a window.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc};
@@ -14,6 +19,7 @@ use std::time::SystemTime;
 
 use amacs_proto::ImageId;
 
+use crate::buffer::Buffer;
 use crate::editor::Editor;
 
 /// No larger file is read as a picture.
@@ -24,6 +30,11 @@ const MAX_PIXELS: u64 = 64 << 20;
 /// The longer side that a decoded picture is kept with, in pixels. More
 /// than a window shows, and little enough to scale again at once.
 const KEEP_SIDE: u32 = 2048;
+/// The longer side that a picture that is looked at closely is kept with.
+const VIEW_SIDE: u32 = 8192;
+/// The smallest and the largest size that a picture is looked at with, in
+/// thousandths of its own.
+const ZOOM: (u32, u32) = (10, 32_000);
 /// How many scaled pictures are kept beyond those that are shown.
 const KEEP_SCALED: usize = 64;
 /// The rows a picture gets at most, where the code that showed it did
@@ -50,8 +61,38 @@ pub struct BufferImage {
     /// columns, as many as the window has.
     pub max_rows: usize,
     pub max_cols: Option<usize>,
+    /// How it is looked at, if it is not only shown.
+    pub view: Option<View>,
     /// What it is drawn as in the frame that was last laid out, if it is.
     pub placed: Option<Placed>,
+}
+
+/// How a picture is looked at: at a size, around a point of it. Its cells
+/// then show the part of it that they have room for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct View {
+    /// The size in thousandths of the picture's own: 1000 is a pixel of
+    /// the screen for each of the picture. 0 is the size at which all of
+    /// it fits, and no larger than it is.
+    pub zoom: u32,
+    /// The point that is in the middle, in pixels of the file's picture.
+    /// Without one, the middle of the picture.
+    pub at: Option<(u32, u32)>,
+}
+
+/// What is seen of a picture that is looked at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Shown {
+    /// The size, as [`View::zoom`], but never 0.
+    pub zoom: u32,
+    /// The point in the middle and the size of the part that is seen, in
+    /// pixels of the file's picture.
+    pub x: u32,
+    pub y: u32,
+    pub width: u32,
+    pub height: u32,
+    /// The size of the file's picture.
+    pub natural: (u32, u32),
 }
 
 /// The cells that a picture takes, and the scaled picture that fills them.
@@ -60,6 +101,8 @@ pub struct Placed {
     pub image: ImageId,
     pub cols: u16,
     pub rows: u16,
+    /// Of a picture that is looked at: what is seen of it.
+    pub shown: Option<Shown>,
 }
 
 impl BufferImage {
@@ -72,7 +115,14 @@ impl BufferImage {
 enum Source {
     /// Being read on a thread.
     Loading,
-    Ready(Arc<Picture>, Option<SystemTime>),
+    Ready {
+        picture: Arc<Picture>,
+        modified: Option<SystemTime>,
+        /// The size of the picture in the file: `picture` can be smaller.
+        natural: (u32, u32),
+        /// Whether it was read to be looked at closely.
+        whole: bool,
+    },
     /// Not a picture that can be shown. Said once, when it was found.
     Failed(Option<SystemTime>),
 }
@@ -84,13 +134,24 @@ struct Scaled {
     used: u64,
 }
 
+/// A part of a picture, in its pixels: left, top, width, height.
+type Part = (u32, u32, u32, u32);
+/// A scaled picture: the file, the size, and the part of the picture that
+/// it is of where that is not all of it.
+type ScaledKey = (PathBuf, u32, u32, Option<Part>);
+/// A file that a thread has read: whether to be looked at closely, and the
+/// picture with the size that it has in the file.
+type Read = (PathBuf, bool, Result<(Picture, (u32, u32)), String>);
+
 /// The pictures that are read, and those scaled for the frames.
 pub(crate) struct ImageStore {
-    sender: mpsc::Sender<(PathBuf, Result<Picture, String>)>,
-    done: mpsc::Receiver<(PathBuf, Result<Picture, String>)>,
+    sender: mpsc::Sender<Read>,
+    done: mpsc::Receiver<Read>,
     sources: HashMap<PathBuf, Source>,
-    scaled: HashMap<(PathBuf, u32, u32), Scaled>,
-    by_id: HashMap<ImageId, (PathBuf, u32, u32)>,
+    /// The files that are shown and are being read again, larger.
+    reloading: HashSet<PathBuf>,
+    scaled: HashMap<ScaledKey, Scaled>,
+    by_id: HashMap<ImageId, ScaledKey>,
     next_image: u32,
     next_handle: u64,
     layout: u64,
@@ -103,6 +164,7 @@ impl Default for ImageStore {
             sender,
             done,
             sources: HashMap::new(),
+            reloading: HashSet::new(),
             scaled: HashMap::new(),
             by_id: HashMap::new(),
             next_image: 0,
@@ -119,19 +181,26 @@ impl ImageStore {
         self.scaled.get(key).map(|scaled| &scaled.picture)
     }
 
-    /// The picture of a file at a size, scaled now if it was not before.
-    fn scaled(&mut self, file: &Path, source: &Arc<Picture>, width: u32, height: u32) -> ImageId {
-        let key = (file.to_owned(), width, height);
+    /// The picture of a file, or a part of it, at a size: scaled now if it
+    /// was not before.
+    fn scaled(
+        &mut self,
+        file: &Path,
+        source: &Arc<Picture>,
+        (width, height): (u32, u32),
+        part: Option<Part>,
+    ) -> ImageId {
+        let key = (file.to_owned(), width, height, part);
         if let Some(scaled) = self.scaled.get_mut(&key) {
             scaled.used = self.layout;
             return scaled.id;
         }
         let id = ImageId(self.next_image);
         self.next_image += 1;
-        let picture = if (source.width, source.height) == (width, height) {
-            Arc::clone(source)
-        } else {
-            Arc::new(scale(source, width, height))
+        let picture = match part {
+            Some(part) => Arc::new(scale_part(source, part, width, height)),
+            None if (source.width, source.height) == (width, height) => Arc::clone(source),
+            None => Arc::new(scale(source, width, height)),
         };
         self.by_id.insert(id, key.clone());
         self.scaled.insert(
@@ -146,15 +215,14 @@ impl ImageStore {
     }
 
     /// Forgets scaled pictures that no layout has used for a while, when
-    /// there are many.
+    /// there are many. The parts of pictures that are looked at are as
+    /// large as windows and change with each step: they are not kept.
     fn trim(&mut self) {
-        if self.scaled.len() <= KEEP_SCALED {
-            return;
-        }
+        let many = self.scaled.len() > KEEP_SCALED;
         let layout = self.layout;
         let by_id = &mut self.by_id;
-        self.scaled.retain(|_, scaled| {
-            let keep = scaled.used + 2 > layout;
+        self.scaled.retain(|key, scaled| {
+            let keep = scaled.used + 2 > layout || (!many && key.3.is_none());
             if !keep {
                 by_id.remove(&scaled.id);
             }
@@ -165,6 +233,12 @@ impl ImageStore {
     /// Forgets what was read of a file, and what was scaled from it.
     fn forget(&mut self, file: &Path) {
         self.sources.remove(file);
+        self.reloading.remove(file);
+        self.forget_scaled(file);
+    }
+
+    /// Forgets what was scaled from a file.
+    fn forget_scaled(&mut self, file: &Path) {
         let by_id = &mut self.by_id;
         self.scaled.retain(|key, scaled| {
             let keep = key.0 != file;
@@ -182,8 +256,9 @@ fn modified(file: &Path) -> Option<SystemTime> {
         .ok()
 }
 
-/// Reads a file as a picture, no larger than is kept.
-fn read(file: &Path) -> Result<Picture, String> {
+/// Reads a file as a picture, with a longer side of no more than `keep`
+/// pixels. With it, the size that the picture has in the file.
+fn read(file: &Path, keep: u32) -> Result<(Picture, (u32, u32)), String> {
     let size = std::fs::metadata(file)
         .map_err(|err| err.to_string())?
         .len();
@@ -192,15 +267,19 @@ fn read(file: &Path) -> Result<Picture, String> {
     }
     let bytes = std::fs::read(file).map_err(|err| err.to_string())?;
     let picture = decode(&bytes)?;
+    let natural = (picture.width, picture.height);
     let longer = picture.width.max(picture.height);
-    if longer <= KEEP_SIDE {
-        return Ok(picture);
+    if longer <= keep {
+        return Ok((picture, natural));
     }
-    let side = |side: u32| ((u64::from(side) * u64::from(KEEP_SIDE)) / u64::from(longer)).max(1);
-    Ok(scale(
-        &picture,
-        side(picture.width) as u32,
-        side(picture.height) as u32,
+    let side = |side: u32| ((u64::from(side) * u64::from(keep)) / u64::from(longer)).max(1);
+    Ok((
+        scale(
+            &picture,
+            side(picture.width) as u32,
+            side(picture.height) as u32,
+        ),
+        natural,
     ))
 }
 
@@ -359,8 +438,25 @@ fn decode_gif(bytes: &[u8]) -> Result<Picture, String> {
 /// A picture made smaller: each pixel is the mean of those that it is
 /// made of, weighted by how opaque they are.
 pub fn scale(picture: &Picture, width: u32, height: u32) -> Picture {
+    scale_part(
+        picture,
+        (0, 0, picture.width, picture.height),
+        width,
+        height,
+    )
+}
+
+/// A part of a picture at another size. Made smaller, each pixel is the
+/// mean of those that it is made of, weighted by how opaque they are; made
+/// larger, each pixel of the picture is a square of pixels, so that what is
+/// in the file is what is seen.
+pub fn scale_part(picture: &Picture, part: Part, width: u32, height: u32) -> Picture {
     let (width, height) = (width.max(1), height.max(1));
-    let (from_w, from_h) = (picture.width as usize, picture.height as usize);
+    let stride = picture.width as usize;
+    let left = (part.0 as usize).min(stride.saturating_sub(1));
+    let top = (part.1 as usize).min((picture.height as usize).saturating_sub(1));
+    let from_w = (part.2 as usize).clamp(1, stride - left);
+    let from_h = (part.3 as usize).clamp(1, picture.height as usize - top);
     let (to_w, to_h) = (width as usize, height as usize);
     let mut rgba = Vec::with_capacity(to_w * to_h * 4);
     // The pixels that one of the new ones is made of: at least one.
@@ -375,7 +471,7 @@ pub fn scale(picture: &Picture, width: u32, height: u32) -> Picture {
             let cols = span(x, to_w, from_w);
             let (mut r, mut g, mut b, mut a) = (0u64, 0u64, 0u64, 0u64);
             for row in rows.clone() {
-                let line = &picture.rgba[(row * from_w + cols.start) * 4..];
+                let line = &picture.rgba[((top + row) * stride + left + cols.start) * 4..];
                 for pixel in line.as_chunks::<4>().0.iter().take(cols.len()) {
                     let alpha = u64::from(pixel[3]);
                     r += u64::from(pixel[0]) * alpha;
@@ -422,6 +518,76 @@ pub(crate) fn fit(
     ((w as u32, h as u32), (cols, rows))
 }
 
+/// What is seen of a picture that is looked at, in a window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Look {
+    /// The part that is seen, in pixels of the picture that is kept.
+    pub part: Part,
+    /// The size that the part is drawn with, in pixels and in cells.
+    pub size: (u32, u32),
+    pub cells: (u16, u16),
+    pub shown: Shown,
+}
+
+/// What a view shows of a picture that is `natural` pixels in its file and
+/// is kept with `kept` pixels, where it has room for so many columns and
+/// rows of cells of a size.
+pub(crate) fn look(
+    natural: (u32, u32),
+    kept: (u32, u32),
+    cell: (u16, u16),
+    max_cols: usize,
+    max_rows: usize,
+    view: View,
+) -> Look {
+    let (cell_w, cell_h) = (u32::from(cell.0.max(1)), u32::from(cell.1.max(1)));
+    let (nat_w, nat_h) = (f64::from(natural.0.max(1)), f64::from(natural.1.max(1)));
+    let room_w = f64::from(cell_w) * max_cols.clamp(1, usize::from(u16::MAX)) as f64;
+    let room_h = f64::from(cell_h) * max_rows.clamp(1, usize::from(u16::MAX)) as f64;
+    let scale = if view.zoom == 0 {
+        (room_w / nat_w).min(room_h / nat_h).min(1.0)
+    } else {
+        f64::from(view.zoom.clamp(ZOOM.0, ZOOM.1)) / 1000.0
+    };
+    // The pixels of the screen that it takes: all of it, or the room.
+    let width = (nat_w * scale).round().clamp(1.0, room_w);
+    let height = (nat_h * scale).round().clamp(1.0, room_h);
+    // The pixels of the picture that those show, and where they are: the
+    // point of the view in their middle, as far as the picture reaches.
+    let seen_w = (width / scale).clamp(1.0, nat_w);
+    let seen_h = (height / scale).clamp(1.0, nat_h);
+    let middle = |at: u32, seen: f64, all: f64| f64::from(at).clamp(seen / 2.0, all - seen / 2.0);
+    let (x, y) = match view.at {
+        Some((x, y)) if view.zoom != 0 => (middle(x, seen_w, nat_w), middle(y, seen_h, nat_h)),
+        _ => (nat_w / 2.0, nat_h / 2.0),
+    };
+    let part = |from: f64, seen: f64, kept: u32, all: f64| {
+        let ratio = f64::from(kept.max(1)) / all;
+        let start = ((from * ratio).floor() as u32).min(kept.max(1) - 1);
+        let length = ((seen * ratio).round() as u32).clamp(1, kept.max(1) - start);
+        (start, length)
+    };
+    let (left, part_w) = part(x - seen_w / 2.0, seen_w, kept.0, nat_w);
+    let (top, part_h) = part(y - seen_h / 2.0, seen_h, kept.1, nat_h);
+    let size = (width as u32, height as u32);
+    Look {
+        part: (left, top, part_w, part_h),
+        size,
+        cells: (
+            size.0.div_ceil(cell_w) as u16,
+            size.1.div_ceil(cell_h) as u16,
+        ),
+        shown: Shown {
+            zoom: ((scale * 1000.0).round() as u32).max(1),
+            x: x.round() as u32,
+            y: y.round() as u32,
+            width: seen_w.round() as u32,
+            height: seen_h.round() as u32,
+            natural,
+        },
+    }
+}
+
 impl Editor {
     /// Shows the picture of a file under the line of a position of the
     /// current buffer. Returns a number by which it is removed again.
@@ -435,7 +601,7 @@ impl Editor {
         // A file that was written again since it was read is read again.
         let now = modified(file);
         let stale = match self.images.sources.get(file) {
-            Some(Source::Ready(_, then) | Source::Failed(then)) => *then != now,
+            Some(Source::Ready { modified: then, .. } | Source::Failed(then)) => *then != now,
             Some(Source::Loading) | None => false,
         };
         if stale {
@@ -450,9 +616,16 @@ impl Editor {
             file: file.to_owned(),
             max_rows: max_rows.unwrap_or(DEFAULT_MAX_ROWS).max(1),
             max_cols: max_cols.map(|cols| cols.max(1)),
+            view: None,
             placed: None,
         });
         id
+    }
+
+    /// Looks at a picture of the current buffer in a way, or only shows it
+    /// again. Returns whether there is such a picture.
+    pub fn set_image_view(&mut self, id: u64, view: Option<View>) -> bool {
+        self.buffer_mut().set_image_view(id, view)
     }
 
     /// Whether the current frame's frontend draws pictures.
@@ -462,44 +635,63 @@ impl Editor {
 
     /// Reads a file as a picture: on a thread, where there is an event
     /// loop to wake when that is done, and at once where there is none.
-    fn load_image(&mut self, file: &Path) {
+    /// `whole` is to read it to be looked at closely. A file that is read
+    /// again stays shown as it is until that is done.
+    fn load_image(&mut self, file: &Path, whole: bool) {
+        let keep = if whole { VIEW_SIDE } else { KEEP_SIDE };
         if !self.parse_in_background {
-            let source = match read(file) {
-                Ok(picture) => Source::Ready(Arc::new(picture), modified(file)),
-                Err(problem) => {
-                    self.log(&format!("{}: {problem}", file.display()));
-                    Source::Failed(modified(file))
-                }
-            };
-            self.images.sources.insert(file.to_owned(), source);
+            let outcome = read(file, keep);
+            self.take_image(file.to_owned(), whole, outcome);
             return;
         }
-        self.images.sources.insert(file.to_owned(), Source::Loading);
+        if self.images.sources.contains_key(file) {
+            self.images.reloading.insert(file.to_owned());
+        } else {
+            self.images.sources.insert(file.to_owned(), Source::Loading);
+        }
         let (sender, waker) = (self.images.sender.clone(), self.waker.clone());
         let file = file.to_owned();
         std::thread::spawn(move || {
-            let outcome = read(&file);
-            if sender.send((file, outcome)).is_ok() {
+            let outcome = read(&file, keep);
+            if sender.send((file, whole, outcome)).is_ok() {
                 waker();
             }
         });
     }
 
+    fn take_image(
+        &mut self,
+        file: PathBuf,
+        whole: bool,
+        outcome: Result<(Picture, (u32, u32)), String>,
+    ) {
+        let source = match outcome {
+            Ok((picture, natural)) => Source::Ready {
+                picture: Arc::new(picture),
+                modified: modified(&file),
+                natural,
+                whole,
+            },
+            Err(problem) => {
+                self.log(&format!("{}: {problem}", file.display()));
+                Source::Failed(modified(&file))
+            }
+        };
+        // The parts that were made of the picture that was there are of
+        // other pixels than those of this one.
+        self.images.forget_scaled(&file);
+        self.images.sources.insert(file, source);
+    }
+
     /// Takes in the pictures that threads have read.
     pub(crate) fn images_poll(&mut self) {
-        while let Ok((file, outcome)) = self.images.done.try_recv() {
+        while let Ok((file, whole, outcome)) = self.images.done.try_recv() {
             // A file that was forgotten meanwhile is asked for again.
-            if !matches!(self.images.sources.get(&file), Some(Source::Loading)) {
-                continue;
+            let wanted = self.images.reloading.remove(&file)
+                || matches!(self.images.sources.get(&file), Some(Source::Loading));
+            if wanted {
+                self.take_image(file, whole, outcome);
             }
-            let source = match outcome {
-                Ok(picture) => Source::Ready(Arc::new(picture), modified(&file)),
-                Err(problem) => {
-                    self.log(&format!("{}: {problem}", file.display()));
-                    Source::Failed(modified(&file))
-                }
-            };
-            self.images.sources.insert(file, source);
         }
     }
 
@@ -527,16 +719,61 @@ impl Editor {
                         let file = image.file.clone();
                         let max_cols = image.max_cols.map_or(width, |cols| cols.min(width));
                         let max_rows = image.max_rows;
-                        if !self.images.sources.contains_key(&file) {
-                            self.load_image(&file);
+                        let view = image.view;
+                        // A picture that is looked at is read with more
+                        // pixels than one that is only shown, if it has more.
+                        let read_again = match self.images.sources.get(&file) {
+                            None => true,
+                            Some(Source::Ready {
+                                picture,
+                                natural,
+                                whole: false,
+                                ..
+                            }) => {
+                                view.is_some()
+                                    && (picture.width, picture.height) != *natural
+                                    && !self.images.reloading.contains(&file)
+                            }
+                            Some(_) => false,
+                        };
+                        if read_again {
+                            self.load_image(&file, view.is_some());
                         }
                         match self.images.sources.get(&file) {
-                            Some(Source::Ready(picture, _)) => {
-                                let picture = Arc::clone(picture);
-                                let size = (picture.width, picture.height);
-                                let ((w, h), (cols, rows)) = fit(size, cell, max_cols, max_rows);
-                                let image = self.images.scaled(&file, &picture, w, h);
-                                Some(Placed { image, cols, rows })
+                            Some(Source::Ready {
+                                picture, natural, ..
+                            }) => {
+                                let (picture, natural) = (Arc::clone(picture), *natural);
+                                let kept = (picture.width, picture.height);
+                                match view {
+                                    None => {
+                                        let (size, (cols, rows)) =
+                                            fit(kept, cell, max_cols, max_rows);
+                                        let image = self.images.scaled(&file, &picture, size, None);
+                                        Some(Placed {
+                                            image,
+                                            cols,
+                                            rows,
+                                            shown: None,
+                                        })
+                                    }
+                                    Some(view) => {
+                                        let look =
+                                            look(natural, kept, cell, max_cols, max_rows, view);
+                                        // All of the picture at its own size
+                                        // is the picture.
+                                        let all = look.part == (0, 0, kept.0, kept.1);
+                                        let part = (!all).then_some(look.part);
+                                        let image =
+                                            self.images.scaled(&file, &picture, look.size, part);
+                                        Some(Placed {
+                                            image,
+                                            cols: look.cells.0,
+                                            rows: look.cells.1,
+                                            shown: Some(look.shown),
+                                        })
+                                    }
+                                }
                             }
                             _ => None,
                         }
@@ -547,6 +784,36 @@ impl Editor {
         }
         if used {
             self.images.trim();
+        }
+        self.forget_whole_images();
+    }
+
+    /// Forgets the pictures that were read to be looked at closely and
+    /// that no buffer looks at any more: they are large.
+    fn forget_whole_images(&mut self) {
+        let large = |source: &Source| {
+            matches!(source, Source::Ready { picture, whole: true, .. }
+                if picture.width.max(picture.height) > KEEP_SIDE)
+        };
+        if !self.images.sources.values().any(large) {
+            return;
+        }
+        let looked_at: HashSet<&Path> = self
+            .buffers
+            .values()
+            .flat_map(Buffer::images)
+            .filter(|image| image.view.is_some())
+            .map(|image| image.file.as_path())
+            .collect();
+        let gone: Vec<PathBuf> = self
+            .images
+            .sources
+            .iter()
+            .filter(|(file, source)| large(source) && !looked_at.contains(file.as_path()))
+            .map(|(file, _)| file.clone())
+            .collect();
+        for file in gone {
+            self.images.forget(&file);
         }
     }
 }
@@ -581,6 +848,75 @@ mod tests {
         let small = scale(&picture, 1, 1);
         // The clear pixels have no colour to give: only their opacity counts.
         assert_eq!(small.rgba, [255, 0, 0, 127]);
+    }
+
+    #[test]
+    fn a_part_of_a_picture_is_made_larger_as_it_is() {
+        // Two pixels by two: red, green, blue, white.
+        let picture = Picture {
+            width: 2,
+            height: 2,
+            rgba: vec![
+                255, 0, 0, 255, 0, 255, 0, 255, //
+                0, 0, 255, 255, 255, 255, 255, 255,
+            ],
+        };
+        // The right column, each pixel twice as wide and as high.
+        let large = scale_part(&picture, (1, 0, 1, 2), 2, 4);
+        assert_eq!((large.width, large.height), (2, 4));
+        let pixel = |x: usize, y: usize| large.rgba[(y * 2 + x) * 4..][..4].to_vec();
+        assert_eq!(pixel(0, 0), [0, 255, 0, 255]);
+        assert_eq!(pixel(1, 1), [0, 255, 0, 255]);
+        assert_eq!(pixel(0, 2), [255, 255, 255, 255]);
+        assert_eq!(pixel(1, 3), [255, 255, 255, 255]);
+    }
+
+    fn view(zoom: u32, x: u32, y: u32) -> View {
+        View {
+            zoom,
+            at: Some((x, y)),
+        }
+    }
+
+    #[test]
+    fn a_picture_that_is_looked_at_fits_or_fills_its_room() {
+        // Room for 80 by 32 pixels. All of a picture of 160 by 160 fits at
+        // a fifth of its size.
+        let all = look((160, 160), (160, 160), (8, 16), 10, 2, view(0, 0, 0));
+        assert_eq!(all.part, (0, 0, 160, 160));
+        assert_eq!((all.size, all.cells), ((32, 32), (4, 2)));
+        assert_eq!(all.shown.zoom, 200);
+        // A small picture is not made larger to fit.
+        let small = look((16, 16), (16, 16), (8, 16), 10, 2, view(0, 0, 0));
+        assert_eq!((small.size, small.shown.zoom), ((16, 16), 1000));
+
+        // At twice its size the room shows 40 by 16 of its pixels, around
+        // the point that is asked for.
+        let near = look((160, 160), (160, 160), (8, 16), 10, 2, view(2000, 80, 80));
+        assert_eq!(near.part, (60, 72, 40, 16));
+        assert_eq!((near.size, near.cells), ((80, 32), (10, 2)));
+        assert_eq!((near.shown.width, near.shown.height), (40, 16));
+        // The view stops at the sides of the picture.
+        let corner = look((160, 160), (160, 160), (8, 16), 10, 2, view(2000, 0, 500));
+        assert_eq!(corner.part, (0, 144, 40, 16));
+        assert_eq!((corner.shown.x, corner.shown.y), (20, 152));
+        // Without a point, the middle of the picture is in the middle.
+        let middle = View {
+            zoom: 2000,
+            at: None,
+        };
+        assert_eq!(
+            look((160, 160), (160, 160), (8, 16), 10, 2, middle).part,
+            near.part
+        );
+    }
+
+    #[test]
+    fn a_view_is_in_the_pixels_of_the_file_whatever_is_kept() {
+        // A file of 400 by 400 that is kept with 100 by 100.
+        let near = look((400, 400), (100, 100), (8, 16), 10, 2, view(1000, 200, 200));
+        assert_eq!((near.shown.width, near.shown.height), (80, 32));
+        assert_eq!(near.part, (40, 46, 20, 8));
     }
 
     #[test]

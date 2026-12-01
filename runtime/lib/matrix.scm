@@ -630,8 +630,9 @@ is of messages that name you. RET shows the room of the line.")
 newest last. RET writes a message of a line and c one of more lines, p
 shows earlier messages and u sends a file. R and E answer and change in a
 buffer too. On a message, r answers it, e changes it if it is yours, a puts a
-reaction on it or takes yours off, d deletes it, o opens its file and t
-shows its thread. A message of yours says (sending) until the server has
+reaction on it or takes yours off, d deletes it, o opens its file, v shows
+its picture alone in a buffer to look at it closely, and t shows its
+thread. A message of yours says (sending) until the server has
 it, and (not sent) if that failed. The newest of your messages that someone
 has read says (read), or who has read it in a room of many: the ones before
 it are read too, and the ones after it are not read yet.")
@@ -1002,4 +1003,14 @@ longer kept up to date here."
    ("r" matrix-reply) ("e" matrix-edit) ("a" matrix-react) ("d" matrix-delete)
    ("o" matrix-open-attachment) ("u" matrix-upload) ("t" matrix-open-thread)
    ("s" matrix-switch-room) ("c" matrix-compose) ("R" matrix-compose-reply)
-   ("E" matrix-compose-edit)))
+   ("E" matrix-compose-edit)
+   ("v" view-image-at-point) ("<double-mouse-1>" view-image-at-mouse)))
+
+;; The picture of a message is that of the message that point is in, on
+;; whichever of its lines.
+(define-image-source 'matrix-room-mode
+  (lambda ()
+    (let ((starts (hash-table-ref %matrix-item-starts (buffer-name) '())))
+      (and (pair? starts)
+           (<= (car (car (reverse starts))) (point))
+           (%matrix-thumbnail (%matrix-item-at-point))))))

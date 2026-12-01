@@ -787,9 +787,10 @@ matches it. The hashes of several marked files are listed in a buffer.
 
 *A directory in the file manager, with four files marked by `m`.*
 
-Opening a file that is not text, such as a picture or a disc image, hands
-it to `xdg-open` (the `dired-open-program` option), and `E` does that for
-any file.
+A picture opens in the editor, in a window: see Pictures. Opening another
+file that is not text, such as a disc image, hands it to `xdg-open` (the
+`dired-open-program` option), and `E` does that for any file, also a
+picture.
 
 It works with the pointer too: a second press on a file opens it,
 `C-<mouse-1>` and `S-<mouse-1>` mark, the button for menus lists what can be
@@ -1224,6 +1225,22 @@ feeds whose last fetch failed. The code is `runtime/lib/feeds.scm`.
 under the lines that name them, in a window; in a terminal the text is all
 there is. Code shows a picture with `(add-image! position file)`, which
 `docs/extending.md` describes.
+
+A file that is a picture opens in a buffer of its own, with all of the
+picture in the window. There, and for any picture that a buffer shows:
+
+| Key | |
+|---|---|
+| `+`, `-` | Make it larger and smaller, also larger than it is |
+| `1`, `0` | Its own size, and all of it again |
+| arrow keys, `C-f` `C-b` `C-n` `C-p` | Move over a picture that the window does not show all of |
+| `SPC`, `DEL` | Move a window down and up |
+| `o` | Open the file with the program of the desktop |
+| `q` | Close the buffer |
+
+`M-x view-image-at-point` opens the picture of the line that point is on in
+such a buffer: `C-c C-v` in Markdown, `C-c C-v v` in Org and `v` in a
+Matrix room. A link to a picture opens there too.
 
 ## Spelling
 

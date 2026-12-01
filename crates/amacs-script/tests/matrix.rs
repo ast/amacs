@@ -84,7 +84,8 @@ fn a_room_shows_its_messages_and_takes_new_ones() {
     h.keys("RET").type_text("edit that").keys("RET");
     h.wait_until(|h| h.screen.text().contains("(edited)"));
     assert_eq!(row(&h, 0), "Ada: Is the kettle on yet? (edited)");
-    assert!(!h.screen.text().contains("puts it on"));
+    // The deletion is told of after the edit.
+    h.wait_until(|h| !h.screen.text().contains("puts it on"));
 
     // Earlier messages come above, and then there are none.
     h.keys("p");
@@ -246,7 +247,8 @@ fn a_message_of_the_user_says_what_became_of_it() {
 fn a_talk_with_one_person_does_not_say_who_has_read() {
     let mut h = harness("@me:example.org");
     start(&mut h);
-    h.eval("(%matrix-show-view! (hash-table-ref %matrix-rooms \"!ada:example.org\" #f) #f)");
+    // The talk is on the seventh line of the list.
+    h.keys("M-< C-n C-n C-n C-n C-n C-n RET");
     h.wait_until(|h| h.screen.text().contains("kettle on?"));
     say(&mut h, "read that");
     h.wait_until(|h| h.screen.text().contains("Me: read that (read)"));

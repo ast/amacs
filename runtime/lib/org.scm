@@ -401,6 +401,8 @@ fold the whole buffer to its headings, or show it again."
    ("C-c C-t" org-todo) ("C-c ." org-time-stamp)
    ("C-c C-l" org-insert-link) ("C-c C-o" open-link-at-point)
    ("<mouse-2>" open-link-at-mouse) ("C-<mouse-1>" open-link-at-mouse)
+   ;; C-c C-v starts the keys of the blocks of code.
+   ("C-c C-v v" view-image-at-point)
    ("C-c C-n" outline-next-heading) ("C-c C-p" outline-previous-heading)
    ("C-c C-u" outline-up-heading) ("C-x n s" outline-narrow-to-subtree)
    ("C-c C-f" outline-forward-same-level) ("C-c C-b" outline-backward-same-level)

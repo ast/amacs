@@ -145,7 +145,8 @@ this returns."
     (cond
      [(or (file-remote? name) (%file-read-in-background? name))
       (%visit-remote (expand-file-name name) anyway #f)]
-     [(file-handler name) (%visit-handled (expand-file-name name))]
+     [(or (file-handler name) (file-viewer name))
+      (%visit-handled (expand-file-name name))]
      [else (%find-file name anyway)])))
 
 ;; The editor comes here to visit a file that is shown later, where it
@@ -172,7 +173,34 @@ option set from the start. A file on another host is not handled."
         (cons (list suffix visit save (and (pair? secret?) (car secret?) #t))
               (filter (lambda (handler) (not (equal? (car handler) suffix)))
                       %file-handlers)))
-  (%set-file-handler-suffixes! (map car %file-handlers)))
+  (%tell-file-suffixes!))
+
+;; Lists of the end of a name and the procedure that shows the file.
+(define %file-viewers '())
+
+;; The editor hands the files of handlers and of viewers to Scheme.
+(define (%tell-file-suffixes!)
+  (%set-file-handler-suffixes!
+   (append (map car %file-handlers) (map car %file-viewers))))
+
+(define (define-file-viewer suffix show)
+  "Makes a procedure show the files whose names end in a suffix, such as
+\".png\": files that are no text and that the editor can show all the
+same. `show` is called with the name of a file when the file is visited, and
+shows it in a buffer of its own, which does not visit the file. A file on
+another host is not shown so."
+  (set! %file-viewers
+        (cons (list suffix show)
+              (filter (lambda (viewer) (not (equal? (car viewer) suffix)))
+                      %file-viewers)))
+  (%tell-file-suffixes!))
+
+(define (file-viewer name)
+  "The viewer of a file, by its name: a list of the suffix and the
+procedure that shows the file. #f for a file that has none."
+  (and (not (file-remote? name))
+       (find (lambda (viewer) (string-suffix? (car viewer) name))
+             %file-viewers)))
 
 (define (file-handler name)
   "The handler of a file, by its name: a list of the suffix, the procedure
@@ -182,14 +210,18 @@ a file that the editor reads itself."
        (find (lambda (handler) (string-suffix? (car handler) name))
              %file-handlers)))
 
-;; The editor comes here to visit a file that has a handler. A file that
-;; is not there yet gives an empty buffer, as any new file does. The mode
-;; is the one that the name asks for without the handler's suffix.
+;; The editor comes here to visit a file that has a handler or a viewer.
+;; A file that is not there yet gives an empty buffer, as any new file
+;; does. The mode is the one that the name asks for without the handler's
+;; suffix.
 (define (%visit-handled path)
   (let ((visiting (find (lambda (buffer) (equal? (buffer-file-name buffer) path))
                         (buffer-list))))
-    (if visiting
-        (switch-to-buffer visiting)
+    (cond
+     [visiting (switch-to-buffer visiting)]
+     [(and (not (file-handler path)) (file-viewer path))
+      => (lambda (viewer) ((cadr viewer) path))]
+     [else
         (let* ((handler (file-handler path))
                (new? (not (file-exists? path)))
                (text (if new? "" ((cadr handler) path)))
@@ -201,12 +233,15 @@ a file that the editor reads itself."
                                               (string-length (car handler))))
                          (%buffer-first-line))))
               (when mode (call-command mode))))
-          (when new? (message "(New file)"))))))
+          (when new? (message "(New file)")))])))
 
 ;; The editor comes here to save a buffer to a file that has a handler.
 ;; The text is taken while the buffer is current, and written while the
 ;; editor goes on working.
 (define (%save-handled buffer path kill?)
+  (unless (file-handler path)
+    (error (string-append (file-name-nondirectory path)
+                          " is a file that the editor shows and does not write")))
   (let* ((handler (file-handler path))
          (problem #f)
          (taken (%call-in-buffer
