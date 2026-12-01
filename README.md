@@ -118,8 +118,9 @@ Files:
 - A file manager (`C-x d`) and a buffer list grouped by project (`C-x C-b`)
 - Files on other hosts over `ssh`, named as tramp names them:
   `/ssh:host:/path`, with programs, the terminal and git run there
-- A file that is not text is refused, and the editor asks before it reads
-  a very large one
+- A file is known by the signature at its start and not by its name: one
+  that is not text, such as a PDF, is refused, and the editor asks before
+  it reads a very large one
 
 Code:
 
@@ -788,7 +789,7 @@ matches it. The hashes of several marked files are listed in a buffer.
 *A directory in the file manager, with four files marked by `m`.*
 
 A picture opens in the editor, in a window: see Pictures. Opening another
-file that is not text, such as a disc image, hands it to `xdg-open` (the
+file that is not text, such as a PDF or a disc image, hands it to `xdg-open` (the
 `dired-open-program` option), and `E` does that for any file, also a
 picture.
 
@@ -1227,7 +1228,9 @@ there is. Code shows a picture with `(add-image! position file)`, which
 `docs/extending.md` describes.
 
 A file that is a picture opens in a buffer of its own, with all of the
-picture in the window. There, and for any picture that a buffer shows:
+picture in the window. What the file holds says that it is one, whatever
+its name is: PNG, JPEG, GIF or WebP. There, and for any picture that a
+buffer shows:
 
 | Key | |
 |---|---|
@@ -1335,7 +1338,8 @@ symbol at point, and `symbol-rename` renames it throughout the buffer.
 
 A buffer without changes is read again when another program changes its
 file, within five seconds; the echo area says so. Set the `auto-revert`
-option to `#f` to stop that. `M-x revert-buffer` does it on demand.
+option to `#f` to stop that. `M-x revert-buffer` does it on demand. A file
+that is no text any more, as a picture written over it, is not read again.
 
 Editing: `M-%` query-replace, `M-;` comment or uncomment the region or line,
 `move-text-up` and `move-text-down`, `M-u`, `M-l` and `M-c` for letter case,

@@ -31,7 +31,8 @@ stays right when a key is bound to something else.
 
 A major mode of a buffer that is not typed into takes `special-mode` as its
 parent, which makes the buffer read-only and gives it `?` and `h` for that
-help:
+help. A buffer that is then given a mode that is not derived from
+`special-mode` can be typed into again:
 
 ```scheme
 (define-major-mode score-mode special-mode "Scores"
@@ -350,13 +351,18 @@ of it that they have room for.
 (set-image-view! id 0)           ; all of it, no larger than it is
 (set-image-view! id 200)         ; twice its size, around the same point
 (set-image-view! id 200 640 80)  ; around the pixel 640, 80 of the file
-(image-view id)                  ; => (200.0 640 80 400 150 1920 1080)
+(set-image-view! id 200 #f 400)  ; as far across as it is, and 400 down
+(image-view id)                  ; => (200.0 640 400 400 150 1920 1080)
 (set-image-view! id #f)          ; only shown again
 ```
 
-`image-view` gives what the frame last drawn shows: the size in hundredths
+A point that is not given, across or down, stays where it is: where it is
+drawn, or where it was asked for last if nothing was drawn since, and else
+the middle of the picture. `image-view` gives what the frame last drawn
+shows: the size in hundredths
 of the picture's own, the point in the middle, the width and height of the
-part that is seen, and those of the picture, in pixels of the file. A
+part that is seen, and those of the picture, in pixels of the file. It is
+`#f` for a picture that is only shown or is not drawn. A
 picture that is looked at is read with up to 8192 pixels to a side, where
 one that is only shown is kept with 2048.
 
@@ -377,7 +383,10 @@ are found otherwise says where they are, and has the command for nothing:
 come to a procedure that shows them, in place of the editor reading them
 as text. The kind is the media type that `file-type` says from the start
 of the file, so that a picture is one whatever it is called; the end of a
-name, such as `".png"`, can be given in its place. `runtime/lib/image-view.scm` is all of the viewer.
+name, such as `".png"`, can be given in its place. A viewer shows a file
+that is there: a name with no file yet is a new file, whatever it ends in.
+`(file-viewer name)` gives the viewer of a file, or `#f`.
+`runtime/lib/image-view.scm` is all of the viewer.
 
 ## Lines that are hidden
 
@@ -647,7 +656,9 @@ start says and not its name: `(file-type name)` gives the media type of a
 file that has the signature of a format, `"application/pdf"` or
 `"image/png"`, and `#f` for one that has none, as most text. A file is
 text if it has the signature of no format that is not text and no NUL
-byte near its start. What the editor should
+byte near its start. Both read regular files only, and are an error for
+a directory, a pipe or a device. A buffer whose file is no text any more
+is not read again, and that is said. What the editor should
 not read, another program can show: `(start-process "xdg-open" (list
 name))` starts a program and leaves it to itself, where `run-process`
 waits for it to end.
@@ -656,9 +667,12 @@ A file whose bytes are not its text, as one that is encrypted or
 compressed, is read and written by a handler. Which files are its files
 is said by the end of their names, or by their media type, as
 `"application/gzip"`, which is what `file-type` says from the start of a
-file whatever its name. Of a file that both fit, the type decides. Only a
-file that is there has a type, so a handler that is to make new files
-goes by the end of a name:
+file whatever its name. Of a file that both fit, the type decides. A key
+with a slash that starts with neither a dot nor a slash is a media type,
+and any other the end of a name, which may have a directory in it:
+`"/vault.age"`. Only a file that is there has a type, so a handler that is
+to make new files goes by the end of a name. A directory is no file of a
+handler, whatever its name ends in:
 
 ```scheme
 (define-file-handler ".gz"
@@ -671,7 +685,8 @@ name and the text and writes the file, and both may wait for a program.
 Visiting, saving and `revert-buffer` then work as for any file, and the
 mode is the one that the name asks for without the suffix, or the whole
 name for a handler that goes by a type. With a fourth
-argument that is not `#f` the text is a secret.
+argument that is not `#f` the text is a secret. `(file-handler name)`
+gives the handler of a file, or `#f`.
 
 ## Secrets
 
@@ -774,7 +789,7 @@ dot files, `s` changes the order, `b` goes to a directory of the
 `dired-quick-access` option and `r` to one visited before. With two listings
 side by side, copying and moving offer the other one as where to.
 
-A file that is not text, such as a picture or a disc image, is not read:
+A file that is not text, such as a PDF or a disc image, is not read:
 `RET` hands it to the program of the `dired-open-program` option,
 `xdg-open` unless changed, which opens it with what the desktop uses for
 its kind. `E` does that for any file, text or not. A text file above
