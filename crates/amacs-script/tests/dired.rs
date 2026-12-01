@@ -712,6 +712,42 @@ fn files_that_are_not_text_open_with_another_program() {
 }
 
 #[test]
+fn a_pdf_whose_start_reads_as_text_opens_with_another_program() {
+    // Its first compressed stream comes late, so that there is no NUL
+    // byte to know it by: its signature says what it is.
+    let tools = tempfile::tempdir().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::write(
+        root.join("sheet.pdf"),
+        b"%PDF-1.7\n%\x80\x80\x80\x80\n1 0 obj\n<< /Type /Catalog >>\nendobj\n",
+    )
+    .unwrap();
+    let mut h = Harness::new(80, 12);
+    h.eval("(set-option! 'dired-icons #f)");
+    let record = recording_opener(&mut h, tools.path());
+    open(&mut h, root);
+    let pdf = root.canonicalize().unwrap().join("sheet.pdf");
+    assert_eq!(
+        h.eval(&format!(
+            "(list (file-type {0:?}) (file-text? {0:?}))",
+            pdf.display().to_string()
+        )),
+        "(\"application/pdf\" #f)"
+    );
+
+    h.keys("RET");
+    wait_for_record(&record, &format!("{}\n", pdf.display()));
+    assert!(
+        h.echo().starts_with("Opened sheet.pdf with "),
+        "{}",
+        h.echo()
+    );
+    assert!(h.mode_line().contains("(Dired)"), "{}", h.mode_line());
+    assert_eq!(h.eval("(member \"sheet.pdf\" (buffer-list))"), "#f");
+}
+
+#[test]
 fn a_large_file_is_asked_about_in_the_file_manager() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

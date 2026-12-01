@@ -640,7 +640,12 @@ the editor looks first:
 above the `large-file-threshold` option (megabytes; 50 unless changed, `#f`
 for no limit) unless called as `(find-file name #t)`. `(file-text? name)`
 and `(file-large? name)` say beforehand, from the start of the file and
-its size, and `(file-size name)` gives the bytes. What the editor should
+its size, and `(file-size name)` gives the bytes. What a file is, its
+start says and not its name: `(file-type name)` gives the media type of a
+file that has the signature of a format, `"application/pdf"` or
+`"image/png"`, and `#f` for one that has none, as most text. A file is
+text if it has the signature of no format that is not text and no NUL
+byte near its start. What the editor should
 not read, another program can show: `(start-process "xdg-open" (list
 name))` starts a program and leaves it to itself, where `run-process`
 waits for it to end.

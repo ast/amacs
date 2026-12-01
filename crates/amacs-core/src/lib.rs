@@ -19,6 +19,7 @@ mod extend;
 mod faces;
 pub mod feed;
 pub mod file_system;
+mod file_type;
 mod files;
 mod fold;
 mod format;
@@ -58,9 +59,10 @@ pub use env::EnvState;
 pub use error::{CmdError, CmdResult};
 pub use extend::window_number;
 pub use faces::{FaceSpec, Faces};
+pub use file_type::{SNIFFED_BYTES, Sniffed, sniff};
 pub use files::{
-    FileJob, FileKind, Listed, abbreviate_path, expand_path, expand_typed_path, format_size,
-    is_binary, list_directory, typed_name,
+    FileJob, FileKind, Listed, abbreviate_path, expand_path, expand_typed_path, file_type,
+    format_size, list_directory, typed_name,
 };
 pub use format::Formatter;
 pub use frame::FrameId;

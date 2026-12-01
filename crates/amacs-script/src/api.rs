@@ -578,11 +578,18 @@ pub const API: &[ApiFn] = api! {
                 .map_err(|error| CmdError::msg(format!("cannot look at {}: {error}", path.display())))?;
             Ok(Value::Int(meta.len as i64))
         };
-    "file-text?" (1, Some(1)) "Whether a file looks like text: its start holds no NUL byte. Only the start is read. A file that cannot be read is an error." =>
+    "file-text?" (1, Some(1)) "Whether a file is text, which a buffer can hold: its start has the signature of no format that is not text, such as that of a PDF, and holds no NUL byte. Only the start is read. A file that cannot be read is an error. See file-type." =>
         |ed, args| {
             let path = expand_path(string(args, 0)?, ed.working_directory());
-            amacs_core::is_binary(&path)
-                .map(|binary| (!binary).into())
+            amacs_core::file_type(&path)
+                .map(|found| found.text.into())
+                .map_err(|error| CmdError::msg(format!("cannot read {}: {error}", path.display())))
+        };
+    "file-type" (1, Some(1)) "What kind of file a file is, by the signature at its start and not by its name: a media type such as \"application/pdf\" or \"image/png\", or #f for a file that has no signature that the editor knows, as most text has none. Only the start is read. A file that cannot be read is an error. See file-text?." =>
+        |ed, args| {
+            let path = expand_path(string(args, 0)?, ed.working_directory());
+            amacs_core::file_type(&path)
+                .map(|found| found.mime.map_or(Value::Bool(false), |mime| Value::Str(mime.into())))
                 .map_err(|error| CmdError::msg(format!("cannot read {}: {error}", path.display())))
         };
     "%file-read-in-background?" (1, Some(1)) "Whether visiting a file reads it in the background: a file of this machine that no buffer visits and that is large enough for reading it to be felt." =>

@@ -13,6 +13,7 @@ use crate::buffer::{Buffer, BufferId};
 use crate::editor::Editor;
 use crate::error::{CmdError, CmdResult};
 use crate::file_system::{self, FileSystem};
+use crate::file_type::{SNIFFED_BYTES, Sniffed, sniff};
 use crate::script::{BUFFER_SECRET, LARGE_FILE_THRESHOLD, PERSISTENT_UNDO, Value};
 
 /// Expands a leading `~` and resolves a relative path against `base`,
@@ -80,18 +81,21 @@ pub fn format_size(bytes: u64) -> String {
 pub enum FileKind {
     /// Text of a size that is read without a thought, or no file yet.
     Text,
-    /// Not text: reading it would show nothing of use.
-    Binary,
+    /// Not text: reading it would show nothing of use. With the kind of
+    /// file that it is, if its start says.
+    Binary(Option<&'static str>),
     /// Text of so many bytes that reading it holds the editor up.
     Large(u64),
 }
 
-/// Whether a file is something other than text, by what git and grep go
-/// by: a NUL byte near its start. Only the start is read.
-pub fn is_binary(path: &Path) -> io::Result<bool> {
-    let mut start = Vec::with_capacity(8192);
-    file_system::read_with(path, |file| file.take(8192).read_to_end(&mut start))?;
-    Ok(start.contains(&0))
+/// What a file is, from its start: its kind, if a signature says, and
+/// whether it is text. Only the start is read. See [`sniff`].
+pub fn file_type(path: &Path) -> io::Result<Sniffed> {
+    let mut start = Vec::with_capacity(SNIFFED_BYTES as usize);
+    file_system::read_with(path, |file| {
+        file.take(SNIFFED_BYTES).read_to_end(&mut start)
+    })?;
+    Ok(sniff(&start))
 }
 
 /// Reads a file as UTF-8. Text that is not valid UTF-8 is decoded lossily;
@@ -113,8 +117,11 @@ fn kind_of(path: &Path, meta: Option<&file_system::Metadata>, limit: Option<u64>
     let Some(meta) = meta.filter(|meta| meta.is_file()) else {
         return FileKind::Text;
     };
-    if is_binary(path).unwrap_or(false) {
-        return FileKind::Binary;
+    // A file that cannot be looked at counts as text: reading it says why.
+    if let Ok(found) = file_type(path)
+        && !found.text
+    {
+        return FileKind::Binary(found.mime);
     }
     match limit {
         Some(limit) if meta.len > limit => FileKind::Large(meta.len),
@@ -163,10 +170,11 @@ pub(crate) fn fetch(path: &Path, anyway: bool, limit: Option<u64>) -> Result<Fet
         return Ok(Fetched::Directory(path));
     }
     match kind_of(&path, meta.as_ref(), limit) {
-        FileKind::Binary => {
+        FileKind::Binary(mime) => {
             return Err(format!(
-                "{} is not text ({})",
+                "{} is {}not text ({})",
                 abbreviate_path(&path),
+                mime.map(|mime| format!("{mime}, ")).unwrap_or_default(),
                 format_size(meta.map_or(0, |meta| meta.len))
             ));
         }

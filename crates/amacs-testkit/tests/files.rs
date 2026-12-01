@@ -365,6 +365,29 @@ fn killing_a_modified_file_buffer_asks_first() {
 }
 
 #[test]
+fn a_file_is_known_by_its_signature_where_its_start_reads_as_text() {
+    // A PDF whose compressed streams come late: no NUL byte near its
+    // start, and no text either.
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("sheet.pdf");
+    fs::write(
+        &path,
+        b"%PDF-1.7\n%\x80\x80\x80\x80\n1 0 obj\n<< /Type /Catalog >>\nendobj\n",
+    )
+    .unwrap();
+
+    let mut h = harness();
+    visit(&mut h, &path);
+    assert!(
+        h.echo()
+            .ends_with("sheet.pdf is application/pdf, not text (51)"),
+        "{}",
+        h.echo()
+    );
+    assert!(h.editor.find_buffer("sheet.pdf").is_none());
+}
+
+#[test]
 fn a_file_that_is_not_text_is_not_read() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("disc.iso");
