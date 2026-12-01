@@ -42,14 +42,14 @@ grows.*
 
 ## A look at it
 
-| | |
-|---|---|
-| ![Brackets in the colours of their depths](docs/images/brackets.png) | ![Errors from rust-analyzer, underlined and listed](docs/images/lsp.png) |
-| *Brackets by depth, and the partner of the one at point* | *A language server: errors as you type* |
-| ![The agenda of Org beside its file](docs/images/agenda.png) | ![A terminal beside a listing of its directory](docs/images/terminal.png) |
-| *Org and its agenda* | *A terminal that the file manager follows* |
-| ![The rooms of a Matrix account and one of them](docs/images/matrix.png) | ![The entries of feeds and one of them](docs/images/feeds.png) |
-| *Matrix: rooms, threads, reactions* | *Feeds, as elfeed reads them* |
+|                                                                          |                                                                           |
+| ------------------------------------------------------------------------ | ------------------------------------------------------------------------- |
+| ![Brackets in the colours of their depths](docs/images/brackets.png)     | ![Errors from rust-analyzer, underlined and listed](docs/images/lsp.png)  |
+| *Brackets by depth, and the partner of the one at point*                 | *A language server: errors as you type*                                   |
+| ![The agenda of Org beside its file](docs/images/agenda.png)             | ![A terminal beside a listing of its directory](docs/images/terminal.png) |
+| *Org and its agenda*                                                     | *A terminal that the file manager follows*                                |
+| ![The rooms of a Matrix account and one of them](docs/images/matrix.png) | ![The entries of feeds and one of them](docs/images/feeds.png)            |
+| *Matrix: rooms, threads, reactions*                                      | *Feeds, as elfeed reads them*                                             |
 
 ## How fast it is
 
@@ -60,16 +60,16 @@ change of the screen. The file is the Rust of this repository as one file:
 Emacs). Emacs ran with `-Q`, amacs with `-q` in a release build; the
 times are medians of seven runs on an Intel i5-9600K.
 
-| | Emacs 31.1 | amacs |
-|---|---:|---:|
-| Start, evaluate an expression and exit | 118 ms | 54 ms |
-| Open the file and show its first screen in colour | 544 ms | 343 ms |
-| Go to the end of the file | 17 ms | 19 ms |
-| A hundred pages down (`C-v`) | 93 ms | 36 ms |
-| Five hundred lines down, a key for each (`C-n`) | 121 ms | 44 ms |
-| Type 200 chars on a line | 1 960 ms | 43 ms |
-| Type 20 lines of code, 440 keys | 4 495 ms | 199 ms |
-| Memory after all that | 258 MB | 226 MB |
+|                                                   | Emacs 31.1 |  amacs |
+| ------------------------------------------------- | ---------: | -----: |
+| Start, evaluate an expression and exit            |     118 ms |  54 ms |
+| Open the file and show its first screen in colour |     544 ms | 343 ms |
+| Go to the end of the file                         |      17 ms |  19 ms |
+| A hundred pages down (`C-v`)                      |      93 ms |  36 ms |
+| Five hundred lines down, a key for each (`C-n`)   |     121 ms |  44 ms |
+| Type 200 chars on a line                          |   1 960 ms |  43 ms |
+| Type 20 lines of code, 440 keys                   |   4 495 ms | 199 ms |
+| Memory after all that                             |     258 MB | 226 MB |
 
 Typing is where they differ most. In the large file a char takes Emacs
 about 10 ms and amacs about 0.2 ms; in a file of 2 000 lines it is 1.1 ms
