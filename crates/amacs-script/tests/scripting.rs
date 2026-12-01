@@ -314,6 +314,15 @@ fn a_handler_takes_files_by_what_they_hold() {
         "%!PS-ADOBE-3.0\nSHOWPAGE\nmore"
     );
 
+    // The end of a name may have a directory in it, and is no type then.
+    assert_eq!(
+        h.eval(
+            "(define-file-handler \"/vault.age\" read-file write-file)
+             (car (file-handler \"/somewhere/vault.age\"))"
+        ),
+        "\"/vault.age\""
+    );
+
     // A file of the same name that holds something else is read as it is.
     h.eval(&format!("(find-file {:?})", other.display().to_string()));
     assert_eq!(h.text(), "showpage\n");

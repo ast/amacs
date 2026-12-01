@@ -1352,8 +1352,8 @@ impl Editor {
 
     /// Whether Scheme reads and writes a file or shows it: see
     /// `define-file-handler` and `define-file-viewer`. A key with a slash
-    /// is a media type, which the start of the file has to say, and any
-    /// other the end of a name. A file on another host is not one of them.
+    /// that starts with neither a dot nor a slash is a media type, which
+    /// the start of the file has to say, and any other the end of a name. A file on another host is not one of them.
     pub(crate) fn file_is_handled(&self, path: &Path) -> bool {
         if !self.has_script_host() || file_system::is_remote(path) {
             return false;
@@ -1362,7 +1362,7 @@ impl Editor {
         let (types, suffixes): (Vec<_>, Vec<_>) = self
             .file_handler_keys
             .iter()
-            .partition(|key| key.contains('/'));
+            .partition(|key| key.contains('/') && !key.starts_with(['.', '/']));
         suffixes.iter().any(|suffix| name.ends_with(suffix.as_str()))
             // The file is looked at only if a type is asked about.
             || (!types.is_empty()

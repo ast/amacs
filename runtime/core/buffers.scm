@@ -162,8 +162,12 @@ this returns."
 ;; what the start of the file says that it is (`file-type`). What a file
 ;; holds says more than what it is called, so a type is looked for first.
 
+;; A media type has a slash and starts with neither a dot nor a slash, as
+;; the end of a name with a directory in it may: "/vault.age".
 (define (%media-type-key? key)
-  (and (string-search key "/") #t))
+  (and (string-search key "/")
+       (not (string-prefix? "." key))
+       (not (string-prefix? "/" key))))
 
 ;; The media type of a file that is there, if any key of the entries is
 ;; one: else the file need not be looked at.
@@ -255,6 +259,11 @@ before its name does. #f for a file that the editor reads itself."
      [visiting (switch-to-buffer visiting)]
      [(and (not (file-handler path)) (file-viewer path))
       => (lambda (viewer) ((cadr viewer) path))]
+     ;; The editor goes by the name that was asked for, and this is the
+     ;; name of the file that it leads to.
+     [(not (file-handler path))
+      (error (string-append (file-name-nondirectory path)
+                            " has no handler under this name"))]
      [else
         (let* ((handler (file-handler path))
                (new? (not (file-exists? path)))
@@ -296,12 +305,16 @@ before its name does. #f for a file that the editor reads itself."
       (message "Saved, but before-save-hook failed: " problem))
     (when kill? (kill-buffer buffer))))
 
-;; The editor comes here to read a file that has a handler again.
+;; The editor comes here to read a file that has a handler again. A file
+;; that a viewer takes by now, as text that became a picture, is not read:
+;; the buffer could only hold nonsense.
 (define (%revert-handled buffer)
   (let* ((path (%call-in-buffer buffer buffer-file-name))
          (handler (and path (file-handler path))))
-    (when handler
-      (%adopt-text! path ((cadr handler) path) (list-ref handler 3)))))
+    (cond
+     [handler (%adopt-text! path ((cadr handler) path) (list-ref handler 3))]
+     [path (message (file-name-nondirectory path)
+                    " is no text any more, and was not read again")])))
 
 ;; Does work on files in the background and waits for it: see
 ;; %start-file-job. Returns what the work gives, or nothing.
@@ -433,3 +446,8 @@ error if the program fails."
 (define-command (scratch-buffer)
   "Switch to the *scratch* buffer, making it anew if it was killed."
   (switch-to-buffer "*scratch*"))
+
+;; Loading this file again empties the lists of handlers and viewers, and
+;; the editor is told, so that it does not hand over files that nothing
+;; here takes. The files that define them are then loaded again.
+(%tell-file-keys!)

@@ -466,9 +466,14 @@ are."
     (if (eq? (dired-row-kind row) 'directory)
         (begin (select-other-window) (dired-open (dired-row-path row)))
         ;; What another program shows needs no window here.
-        (begin
-          (when (file-text? (dired-row-path row)) (select-other-window))
-          (%dired-visit (dired-row-path row))))))
+        (let ((path (dired-row-path row)))
+          (when (or (file-remote? path)
+                    (archive-file? path)
+                    (file-handler path)
+                    (and (file-viewer path) (frame-draws-images?))
+                    (file-text? path))
+            (select-other-window))
+          (%dired-visit path)))))
 
 (define-command (dired-up-directory)
   "Show the directory that this one is in, with point on this one."
