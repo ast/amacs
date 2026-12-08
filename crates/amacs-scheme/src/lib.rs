@@ -30,7 +30,7 @@ mod vm;
 
 pub use error::{Error, Report};
 pub use source::Location;
-pub use value::{Handle, Object, Symbol, Value};
+pub use value::{Foreign, Handle, Object, Symbol, Value};
 pub use vm::{Core, Outcome, Rooted, Vm};
 
 /// Definitions written in Scheme itself, loaded into every interpreter.

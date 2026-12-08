@@ -62,6 +62,13 @@ fn boolean(args: &[Value], index: usize) -> bool {
     !matches!(args[index], Value::Bool(false))
 }
 
+fn marker(args: &[Value], index: usize) -> CmdResult<&amacs_core::Marker> {
+    match &args[index] {
+        Value::Marker(marker) => Ok(marker),
+        other => Err(wrong_type(index, "a marker", other)),
+    }
+}
+
 /// A process by its number.
 fn process_id(args: &[Value], index: usize) -> CmdResult<u64> {
     u64::try_from(int(args, index)?).map_err(|_| wrong_type(index, "a process", &args[index]))
@@ -76,10 +83,22 @@ fn procedure_or_false(args: &[Value], index: usize) -> CmdResult<Option<amacs_co
     }
 }
 
-/// A position in the current buffer.
+/// A position in the current buffer, given as a number or as a marker
+/// in that buffer.
 fn pos(ed: &Editor, args: &[Value], index: usize) -> CmdResult<usize> {
-    let value = int(args, index)?;
     let len = ed.buffer().len();
+    let value = match &args[index] {
+        Value::Marker(marker) => {
+            if ed.marker_buffer(marker) != Some(ed.window().buffer) {
+                return Err(CmdError::msg(format!(
+                    "argument {} is a marker of another buffer",
+                    index + 1
+                )));
+            }
+            return Ok(ed.marker_position(marker).unwrap_or(0).min(len));
+        }
+        _ => int(args, index)?,
+    };
     usize::try_from(value)
         .ok()
         .filter(|pos| *pos <= len)
@@ -673,6 +692,63 @@ pub const API: &[ApiFn] = api! {
         |ed, args| {
             let pos = pos(ed, args, 0)?;
             ed.buffer_mut().set_mark(pos);
+            Ok(Value::Void)
+        };
+    "point-marker" (0, Some(0)) "A marker at point in the current buffer. A marker is a place that moves with the text around it; where a position is asked for, a marker in the current buffer does too." =>
+        |ed, _| {
+            let buffer = ed.window().buffer;
+            let point = ed.point();
+            Ok(Value::Marker(ed.make_marker(buffer, point, false)?))
+        };
+    "copy-marker" (1, Some(2)) "A new marker: at a position of the current buffer, or where another marker is, in its buffer. With a second argument that is true, text inserted exactly at the marker goes before it, so that the marker stays after the text; else after it. A marker is a place that moves with the text around it." =>
+        |ed, args| {
+            let advances = args.len() > 1 && boolean(args, 1);
+            let (buffer, pos) = match &args[0] {
+                Value::Marker(other) => {
+                    let buffer = ed
+                        .marker_buffer(other)
+                        .ok_or_else(|| CmdError::msg("the marker's buffer is gone"))?;
+                    (buffer, ed.marker_position(other).unwrap_or(0))
+                }
+                _ => (ed.window().buffer, pos(ed, args, 0)?),
+            };
+            Ok(Value::Marker(ed.make_marker(buffer, pos, advances)?))
+        };
+    "marker?" (1, Some(1)) "Whether a value is a marker." =>
+        |_, args| Ok(matches!(args[0], Value::Marker(_)).into());
+    "marker-position" (1, Some(1)) "Where a marker is in its buffer, or #f if the buffer is gone." =>
+        |ed, args| {
+            let marker = marker(args, 0)?;
+            Ok(ed.marker_position(marker).into())
+        };
+    "marker-buffer" (1, Some(1)) "The name of the buffer a marker is in, or #f if the buffer is gone." =>
+        |ed, args| {
+            let marker = marker(args, 0)?;
+            Ok(ed
+                .marker_buffer(marker)
+                .and_then(|id| ed.buffer_by_id(id))
+                .map(|buffer| buffer.name.clone())
+                .into())
+        };
+    "marker-advances?" (1, Some(1)) "Whether text inserted exactly at a marker goes before it, as copy-marker was told." =>
+        |_, args| Ok(marker(args, 0)?.advances().into());
+    "set-marker!" (2, Some(3)) "Put a marker at a position: of the buffer named by the third argument, or of the current buffer. The position may be another marker in that buffer." =>
+        |ed, args| {
+            let marker = marker(args, 0)?.clone();
+            let buffer = buffer_arg(ed, args, 2)?;
+            let len = ed.buffer_by_id(buffer).map_or(0, Buffer::len);
+            let pos = match &args[1] {
+                Value::Marker(other) if ed.marker_buffer(other) == Some(buffer) => {
+                    ed.marker_position(other).unwrap_or(0)
+                }
+                Value::Int(n) if usize::try_from(*n).is_ok_and(|n| n <= len) => *n as usize,
+                other => {
+                    return Err(CmdError::msg(format!(
+                        "argument 2 must be a position of the buffer (0 to {len}) or a marker in it, got {other:?}"
+                    )));
+                }
+            };
+            ed.set_marker(&marker, buffer, pos)?;
             Ok(Value::Void)
         };
     "region-active?" (0, Some(0)) "Whether the region is active." =>

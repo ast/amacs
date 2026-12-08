@@ -66,6 +66,8 @@ pub enum Value {
     Func(ScriptFn),
     /// A value of the script that the core only keeps.
     Object(ScriptObject),
+    /// A place in a buffer that moves with the text.
+    Marker(crate::marker::Marker),
 }
 
 impl Value {

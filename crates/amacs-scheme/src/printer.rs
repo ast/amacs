@@ -156,7 +156,11 @@ impl Printer<'_> {
                     self.out.push('>');
                 }
                 Object::Escape(..) => self.out.push_str("#<escape>"),
-                Object::Foreign(_) => self.out.push_str("#<foreign>"),
+                Object::Foreign(foreign) => {
+                    self.out.push_str("#<");
+                    self.out.push_str(foreign.type_name());
+                    self.out.push('>');
+                }
             },
         }
     }

@@ -24,8 +24,6 @@ What I would take first, across the sections below:
 
 ## Extension surface
 
-- [ ] Markers as Scheme values.
-- [ ] Records and hash tables cannot be passed to editor primitives.
 - [ ] A long copy or move in the file manager holds typing until it is
       done or `C-g`, as any command that waits for a program does. It
       could call `(release-input!)`, at the price of the "replace it?"

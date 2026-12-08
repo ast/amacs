@@ -69,6 +69,16 @@ impl From<usize> for Value {
     }
 }
 
+/// A value of the program that embeds the interpreter, such as a marker
+/// of the editor.
+pub trait Foreign: Any {
+    /// What kind of thing it is: it is written `#<name>`, and errors call
+    /// it so.
+    fn type_name(&self) -> &'static str;
+
+    fn as_any(&self) -> &dyn Any;
+}
+
 /// A procedure written in Rust. It gets the interpreter's state and its
 /// arguments; it cannot call back into Scheme, which keeps every call
 /// stack in one place where it can be shown and suspended.
@@ -235,7 +245,7 @@ pub enum Object {
     /// escape it is, and the values to deliver.
     Escape(Value, Value),
     /// A value of the program that embeds the interpreter.
-    Foreign(Rc<dyn Any>),
+    Foreign(Rc<dyn Foreign>),
 }
 
 impl Object {
@@ -255,7 +265,7 @@ impl Object {
             Object::Fiber(_) => "coroutine",
             Object::Error(_) => "error",
             Object::Escape(..) => "escape",
-            Object::Foreign(_) => "foreign object",
+            Object::Foreign(foreign) => foreign.type_name(),
         }
     }
 }

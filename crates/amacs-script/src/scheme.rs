@@ -7,14 +7,29 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use amacs_core::{Editor, ScriptCall, ScriptFn, ScriptObject, ScriptOutcome, ScriptTarget, Value};
-use amacs_scheme::{Core, Error, Object, Outcome, Report, Rooted, Vm};
+use amacs_core::{
+    Editor, Marker, ScriptCall, ScriptFn, ScriptObject, ScriptOutcome, ScriptTarget, Value,
+};
+use amacs_scheme::{Core, Error, Foreign, Object, Outcome, Report, Rooted, Vm};
 
 use crate::api::API;
 use crate::host::{CurrentEditor, EvalError, EvalResult, InterruptHandle, current_editor};
 use crate::runtime;
 
 type Scheme = amacs_scheme::Value;
+
+/// A marker of the editor, as Scheme holds it.
+struct ForeignMarker(Marker);
+
+impl Foreign for ForeignMarker {
+    fn type_name(&self) -> &'static str {
+        "marker"
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
 
 /// A Scheme value as the editor sees it.
 fn from_scheme(core: &Core, value: Scheme) -> Result<Value, Error> {
@@ -49,6 +64,11 @@ fn from_scheme(core: &Core, value: Scheme) -> Result<Value, Error> {
                     .collect::<Result<_, _>>()?,
             ),
             _ if core.is_procedure(value) => Value::Func(ScriptFn(Rc::new(core.root(value)))),
+            Some(Object::Foreign(foreign))
+                if let Some(ForeignMarker(marker)) = foreign.as_any().downcast_ref() =>
+            {
+                Value::Marker(marker.clone())
+            }
             // What the editor does not look into it keeps, and gives back
             // as the same object.
             Some(
@@ -87,6 +107,9 @@ fn to_scheme(core: &mut Core, value: &Value) -> Scheme {
             .map(Rooted::value)
             // Not a procedure of this interpreter.
             .unwrap_or(Scheme::Void),
+        Value::Marker(marker) => {
+            core.alloc(Object::Foreign(Rc::new(ForeignMarker(marker.clone()))))
+        }
         Value::Object(ScriptObject(object)) => object
             .downcast_ref::<Rooted>()
             .map(Rooted::value)
