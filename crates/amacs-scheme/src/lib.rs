@@ -42,3 +42,10 @@ pub(crate) const PRELUDE: &str = include_str!("prelude.scm");
 pub(crate) fn deep<R>(run: impl FnOnce() -> R) -> R {
     stacker::maybe_grow(128 * 1024, 2 * 1024 * 1024, run)
 }
+
+/// The nearest float to a number: also to a big integer or a fraction,
+/// which the program embedding the interpreter may have no other way to
+/// take. `None` for what is no number.
+pub fn exact_to_float(core: &Core, value: Value) -> Option<f64> {
+    builtins::to_float(core, value)
+}

@@ -115,6 +115,7 @@ impl Marker<'_> {
                 Object::Error(error) => self.values(&error.irritants),
                 Object::Str(_)
                 | Object::Bytevector(_)
+                | Object::Exact(_)
                 | Object::Port(_)
                 | Object::Native(_)
                 | Object::RecordType { .. }

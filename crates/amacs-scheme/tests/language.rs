@@ -653,13 +653,13 @@ fn coroutines() {
 fn numbers() {
     assert_eq!(
         run("(list (+) (*) (+ 1 2.5) (- 5) (/ 6 3) (/ 1 2) (/ 2.0) (* 1.5 2))"),
-        "(0 1 3.5 -5 2 0.5 0.5 3.0)"
+        "(0 1 3.5 -5 2 1/2 0.5 3.0)"
     );
     assert_eq!(
         run(
             "(list (quotient 7 2) (remainder -7 2) (modulo -7 2) (modulo 7 -2) (expt 2 10) (expt 2 0.5) (expt 2 -1))"
         ),
-        "(3 -1 1 -1 1024 1.4142135623730951 0.5)"
+        "(3 -1 1 -1 1024 1.4142135623730951 1/2)"
     );
     assert_eq!(
         run(
@@ -675,12 +675,40 @@ fn numbers() {
         run("(list (= 1 1.0) (< 1 2 3) (< 1 3 2) (>= 2 2 1) (eqv? 1 1.0) (equal? 2 2))"),
         "(#t #t #f #t #f #t)"
     );
-    // Integers that overflow become floats rather than wrap around.
+    // Integers that outgrow 64 bits go on exactly, and come back when
+    // they fit again.
     assert_eq!(
         run(
-            "(list (* 4611686018427387904 2) (+ 9223372036854775807 1) (- -9223372036854775807 2))"
+            "(list (* 4611686018427387904 2) (+ 9223372036854775807 1) (- -9223372036854775807 2)
+                   (- (expt 2 64) (expt 2 64) -1) (exact-integer? (expt 3 100)) (expt 2 100))"
         ),
-        "(9.223372036854776e18 9.223372036854776e18 -9.223372036854776e18)"
+        "(9223372036854775808 9223372036854775808 -9223372036854775809 1 #t 1267650600228229401496703205376)"
+    );
+    // Fractions are exact, in lowest terms, and become integers when they
+    // are whole.
+    assert_eq!(
+        run(
+            "(list (+ 1/3 1/6) (* 2/3 3/2) (/ 6 4) (exact .25) (inexact 1/3) (numerator 6/4) (denominator 6/4)
+                   (floor -7/2) (round 5/2) (round 7/2) (< 1/3 0.34) (= 1/2 0.5) (max 1/2 0.25))"
+        ),
+        "(1/2 1 3/2 1/4 0.3333333333333333 3 2 -4 2 4 #t #t 0.5)"
+    );
+    // Equal numbers are eqv? and the same key, also when each is an object.
+    assert_eq!(
+        run(
+            "(define t (make-hash-table))
+             (hash-table-set! t (expt 2 70) 'big)
+             (hash-table-set! t 1/3 'third)
+             (list (eqv? (expt 2 70) (expt 2 70)) (equal? 1/3 (/ 2 6)) (memv (expt 2 70) (list 1 (expt 2 70)))
+                   (hash-table-ref t (* (expt 2 35) (expt 2 35))) (hash-table-ref t (/ 1 3)))"
+        ),
+        "(#t #t (1180591620717411303424) big third)"
+    );
+    assert_eq!(
+        run(
+            "(list (exact-integer-sqrt (expt 10 40)) (sqrt 1/4) (rationalize (exact .3) 1/10) (string->number \"#e1.2\"))"
+        ),
+        "(100000000000000000000 0 1/2 1/3 6/5)"
     );
     assert_eq!(
         run(

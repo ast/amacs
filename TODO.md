@@ -79,8 +79,11 @@ the ones that are still not there, the ones that need the core first.
 
 ## Scheme language (`crates/amacs-scheme`)
 
-- [ ] R7RS suite: 735 pass, 231 fail, 14 forms do not read. The thresholds
-      are in `tests/r7rs.rs`; raise them as failures are fixed.
+- [ ] R7RS suite: 1138 pass, 93 fail, 3 forms cannot be run. What fails is
+      left out on purpose (complex numbers, strings changed in place,
+      re-entrant continuations), but for data with labels (`#0=`), which
+      `read` and `write` could learn. The thresholds are in
+      `tests/r7rs.rs`; raise them as failures are fixed.
 - [ ] `call/cc` is escape-only. Full re-entrant continuations were left out
       on purpose; revisit only if something needs them.
 

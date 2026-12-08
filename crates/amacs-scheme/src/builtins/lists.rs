@@ -1,6 +1,6 @@
 //! Pairs and lists, and the tests for sameness.
 
-use super::{Outcome, equal, eqv, index, list, pair, wrong};
+use super::{Outcome, equal, eqv, eqv_in, index, list, pair, wrong};
 use crate::error::Error;
 use crate::value::{Object, Value};
 use crate::vm::Core;
@@ -62,7 +62,7 @@ pub(super) fn install(core: &mut Core) {
         2,
         Some(2),
         "(eqv? a b) Whether a and b are the same object, number or char.",
-        |_, args| Ok(Value::Bool(eqv(args[0], args[1]))),
+        |core, args| Ok(Value::Bool(eqv_in(core, args[0], args[1]))),
     );
     core.define_native(
         "equal?",
@@ -380,9 +380,10 @@ pub(super) fn install(core: &mut Core) {
 
     type Same = fn(&Core, Value, Value) -> bool;
     let by_identity: Same = |_, a, b| eqv(a, b);
+    let by_value: Same = eqv_in;
     let searches: [(&str, &str, Same); 3] = [
         ("memq", "assq", by_identity),
-        ("memv", "assv", by_identity),
+        ("memv", "assv", by_value),
         ("%member", "%assoc", equal),
     ];
     for (member_name, assoc_name, same) in searches {

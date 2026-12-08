@@ -22,9 +22,11 @@ its own.
 
 The dialect is R7RS-small with these differences:
 
-- Numbers are 64-bit integers and floats. There are no fractions, complex
-  numbers or integers of any size; integer arithmetic that would overflow
-  gives a float.
+- Numbers are exact integers of any size, exact fractions and floats; there
+  are no complex numbers. `(/ 1 3)` is `1/3`, and `(inexact 1/3)` or a
+  float among the arguments gives a float. An exact number that the editor
+  is given, as an argument to one of its procedures, is the nearest float
+  if it is not an integer of 64 bits.
 - `call/cc` gives an escape procedure: it works while the call that made it
   is in progress. Coroutines (`make-coroutine`, `coroutine-resume`, `yield`)
   cover what full continuations are otherwise used for.
@@ -61,9 +63,10 @@ error that names those it does, unless there is a `#:rest`, which gets
 every further argument, keywords among them. `describe` and
 `procedure-parameters` show the parameters as written.
 
-Of the 1221 tests and test forms in chibi-scheme's R7RS suite that can be
-told apart, 1073 pass; the rest exercise the parts listed above, or write
-and read data with labels (`#0=`), which this Scheme does not. `tests/r7rs.rs` holds the numbers, and
+Of the 1234 tests and test forms in chibi-scheme's R7RS suite that can be
+told apart, 1138 pass. Nearly all of the rest are about complex numbers;
+a few are about strings changed in place, re-entrant continuations, and
+data with labels (`#0=`), none of which this Scheme has. `tests/r7rs.rs` holds the numbers, and
 fails if they get worse.
 
 ## Modules

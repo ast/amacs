@@ -727,9 +727,11 @@ impl<'a> Compiler<'a> {
             Datum::Int(value) => Ok(Expr::Const(Value::Int(*value))),
             Datum::Float(value) => Ok(Expr::Const(Value::Float(*value))),
             Datum::Char(value) => Ok(Expr::Const(Value::Char(*value))),
-            Datum::Str(_) | Datum::Keyword(_) | Datum::Vector(_) | Datum::Bytevector(_) => {
-                Ok(Expr::Const(self.core.datum_value(form)))
-            }
+            Datum::Str(_)
+            | Datum::Keyword(_)
+            | Datum::Vector(_)
+            | Datum::Bytevector(_)
+            | Datum::Exact(_) => Ok(Expr::Const(self.core.datum_value(form))),
             Datum::Ident(ident) => match self.resolve(ident, env) {
                 Resolved::Var(var) => {
                     self.refer(&var);
@@ -2233,6 +2235,7 @@ impl Core {
             Datum::Bytevector(bytes) => {
                 Value::Obj(self.heap.alloc(Object::Bytevector(bytes.clone())))
             }
+            Datum::Exact(value) => Value::Obj(self.heap.alloc(Object::Exact(value.clone()))),
         }
     }
 }
@@ -2267,6 +2270,7 @@ impl Core {
             Value::Obj(handle) => match self.heap.get(handle) {
                 Object::Str(text) => Datum::Str(text.as_str().into()),
                 Object::Bytevector(bytes) => Datum::Bytevector(bytes.clone()),
+                Object::Exact(value) => Datum::Exact(value.clone()),
                 Object::Vector(items) => Datum::Vector(
                     items
                         .iter()

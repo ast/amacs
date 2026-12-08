@@ -545,9 +545,14 @@ fn comparison(kind: Intrinsic, a: Value, b: Value) -> Option<bool> {
     }
 }
 
-/// Whether two values are the same, as `eq?` and `eqv?` have it.
+/// Whether two values are the same, as `eq?` and `eqv?` have it. Two
+/// objects that are not one are left to `eqv?` itself, which looks at
+/// numbers that are objects.
 #[inline(always)]
-fn same(_: Intrinsic, a: Value, b: Value) -> Option<bool> {
+fn same(kind: Intrinsic, a: Value, b: Value) -> Option<bool> {
+    if kind == Intrinsic::Eqv && a != b && matches!((a, b), (Value::Obj(_), Value::Obj(_))) {
+        return None;
+    }
     Some(crate::builtins::eqv(a, b))
 }
 

@@ -16,6 +16,13 @@ use crate::vm::Core;
 
 pub(crate) type Outcome = Result<Value, Error>;
 
+/// See [`crate::exact_to_float`].
+pub(crate) fn to_float(core: &Core, value: Value) -> Option<f64> {
+    numbers::num(core, "", value)
+        .ok()
+        .map(|number| number.float())
+}
+
 pub(crate) fn install(core: &mut Core) {
     numbers::install(core);
     lists::install(core);
@@ -107,10 +114,20 @@ pub(crate) fn eqv(a: Value, b: Value) -> bool {
     }
 }
 
+/// `eqv?` as programs see it: also two exact numbers of the same value
+/// that are objects of their own, as big integers and fractions are.
+pub(crate) fn eqv_in(core: &Core, a: Value, b: Value) -> bool {
+    eqv(a, b)
+        || matches!(
+            (core.object(a), core.object(b)),
+            (Some(Object::Exact(x)), Some(Object::Exact(y))) if x == y
+        )
+}
+
 /// `equal?`: the same structure with the same contents.
 pub(crate) fn equal(core: &Core, mut a: Value, mut b: Value) -> bool {
     loop {
-        if eqv(a, b) {
+        if eqv_in(core, a, b) {
             return true;
         }
         let (Some(left), Some(right)) = (core.object(a), core.object(b)) else {
@@ -149,6 +166,7 @@ pub(crate) fn key(core: &Core, value: Value) -> KeyRef<'_> {
         Value::Sym(symbol) => KeyRef::Sym(symbol),
         Value::Obj(handle) => match core.heap.get(handle) {
             Object::Str(text) => KeyRef::Str(text),
+            Object::Exact(value) => KeyRef::Exact(value),
             _ => KeyRef::Obj(handle),
         },
     }

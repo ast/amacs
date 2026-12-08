@@ -323,6 +323,7 @@ impl Macro {
             (Datum::Str(a), Datum::Str(b)) => a == b,
             (Datum::Keyword(a), Datum::Keyword(b)) => a == b,
             (Datum::Bytevector(a), Datum::Bytevector(b)) => a == b,
+            (Datum::Exact(a), Datum::Exact(b)) => a == b,
             _ => false,
         }
     }

@@ -137,6 +137,8 @@ pub enum Key {
     Char(char),
     Sym(Symbol),
     Str(String),
+    /// Boxed, so that keys of the usual kinds stay small.
+    Exact(Box<num_rational::BigRational>),
     Obj(Handle),
 }
 
@@ -151,6 +153,7 @@ pub enum KeyRef<'a> {
     Char(char),
     Sym(Symbol),
     Str(&'a str),
+    Exact(&'a num_rational::BigRational),
     Obj(Handle),
 }
 
@@ -164,6 +167,7 @@ impl Key {
             Key::Char(c) => KeyRef::Char(*c),
             Key::Sym(symbol) => KeyRef::Sym(*symbol),
             Key::Str(text) => KeyRef::Str(text),
+            Key::Exact(value) => KeyRef::Exact(value),
             Key::Obj(handle) => KeyRef::Obj(*handle),
         }
     }
@@ -179,6 +183,7 @@ impl KeyRef<'_> {
             KeyRef::Char(c) => Key::Char(c),
             KeyRef::Sym(symbol) => Key::Sym(symbol),
             KeyRef::Str(text) => Key::Str(text.to_owned()),
+            KeyRef::Exact(value) => Key::Exact(Box::new(value.clone())),
             KeyRef::Obj(handle) => Key::Obj(handle),
         }
     }
@@ -255,6 +260,10 @@ pub enum Object {
     Str(String),
     Vector(Vec<Value>),
     Bytevector(Vec<u8>),
+    /// An exact number that is not an integer of 64 bits: a big integer,
+    /// whose denominator is 1, or a fraction. Never one that would fit in
+    /// [`Value::Int`].
+    Exact(num_rational::BigRational),
     Port(Box<Port>),
     Closure(Closure),
     Native(Rc<Native>),
@@ -292,6 +301,7 @@ impl Object {
             Object::Str(_) => "string",
             Object::Vector(_) => "vector",
             Object::Bytevector(_) => "bytevector",
+            Object::Exact(_) => "number",
             Object::Port(_) => "port",
             Object::Closure(_) | Object::Native(_) => "procedure",
             Object::Cell(_) => "cell",

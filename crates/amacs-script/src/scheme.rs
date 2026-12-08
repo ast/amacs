@@ -43,6 +43,12 @@ fn from_scheme(core: &Core, value: Scheme) -> Result<Value, Error> {
         Scheme::Sym(name) => Value::Sym(core.symbols.name(name).to_owned()),
         _ => match core.object(value) {
             Some(Object::Str(text)) => Value::Str(text.clone()),
+            // A big integer or a fraction is the nearest float to the
+            // editor, as integers that overflowed were before there were
+            // such numbers.
+            Some(Object::Exact(_)) => {
+                Value::Float(amacs_scheme::exact_to_float(core, value).unwrap_or(f64::NAN))
+            }
             Some(Object::Pair(..)) => {
                 let items = core.list_to_vec(value).ok_or_else(|| {
                     Error::new(format!(

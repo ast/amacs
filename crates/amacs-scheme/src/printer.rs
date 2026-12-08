@@ -17,7 +17,18 @@ pub fn float_string(value: f64) -> String {
     } else if value.is_infinite() {
         if value > 0.0 { "+inf.0" } else { "-inf.0" }.to_owned()
     } else {
-        format!("{value:?}")
+        // Rust writes very large and small floats with an exponent, as
+        // 5e-324; Scheme has a point in the mantissa and a sign on the
+        // exponent: 5.0e-324, 1.0e+300.
+        let shown = format!("{value:?}");
+        match shown.split_once('e') {
+            Some((mantissa, exponent)) => {
+                let point = if mantissa.contains('.') { "" } else { ".0" };
+                let sign = if exponent.starts_with('-') { "" } else { "+" };
+                format!("{mantissa}{point}e{sign}{exponent}")
+            }
+            None => shown,
+        }
     }
 }
 
@@ -154,6 +165,7 @@ impl Printer<'_> {
                             (false, true) => "#<binary output port>",
                         })
                 }
+                Object::Exact(value) => self.out.push_str(&value.to_string()),
                 Object::Bytevector(bytes) => {
                     self.out.push_str("#u8(");
                     let shown: Vec<String> = bytes.iter().map(u8::to_string).collect();
