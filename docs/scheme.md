@@ -40,6 +40,22 @@ and their like, `unwind-protect`, `while`, `define-syntax-rule`, keywords
 written `#:name`, and a string at the start of a procedure's body as its
 documentation.
 
+Parameters can be optional or given by keyword, written as in Guile, in
+any `define` or `lambda`:
+
+```scheme
+(define (box text #:optional (pad 1) fill #:key (width 80) height #:rest more)
+  ...)
+(box "a")                       ; pad 1, fill #f, width 80, height #f
+(box "a" 2 #:height 3)          ; optional ones by place, then keywords
+```
+
+A parameter that is not given has its default, worked out after the
+parameters before it, or `#f`. A keyword the procedure does not take is an
+error that names those it does, unless there is a `#:rest`, which gets
+every further argument, keywords among them. `describe` and
+`procedure-parameters` show the parameters as written.
+
 Of the 980 tests and test forms in chibi-scheme's R7RS suite, 735 pass; the
 rest exercise the parts listed above. `tests/r7rs.rs` holds the numbers, and
 fails if they get worse.

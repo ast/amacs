@@ -1045,3 +1045,75 @@ fn strings_as_keys_of_a_hash_table() {
         "((3 2 3 #t) (ab \"c\") none)"
     );
 }
+
+#[test]
+fn optional_and_keyword_parameters() {
+    let define = "(define (box text #:optional (pad 1) fill #:key (width (+ pad 10)) height)
+                    \"A box.\"
+                    (list text pad fill width height))";
+    let call = |args: &str| run(&format!("{define} (box {args})"));
+    assert_eq!(call("\"a\""), "(\"a\" 1 #f 11 #f)");
+    // Optional ones by place; a default can use the parameters before it.
+    assert_eq!(call("\"a\" 3 #\\x"), "(\"a\" 3 #\\x 13 #f)");
+    // Keywords after them, in any order, and the optional ones stop at
+    // the first keyword.
+    assert_eq!(call("\"a\" #:height 2 #:width 5"), "(\"a\" 1 #f 5 2)");
+    assert_eq!(call("\"a\" 4 #:width 5"), "(\"a\" 4 #f 5 #f)");
+    // What is wrong is said with the procedure's name and its keywords.
+    // The error is placed at the parameters, and the trace has the call.
+    let error = call("\"a\" #:wdth 5");
+    assert!(
+        error.ends_with("box: there is no keyword #:wdth; it takes #:width, #:height"),
+        "{error}"
+    );
+    let error = call("\"a\" #:width");
+    assert!(
+        error.ends_with("box: #:width needs a value after it"),
+        "{error}"
+    );
+    let error = call("\"a\" 1 2 3");
+    assert!(
+        error.ends_with("box: expected a keyword (#:width, #:height), got 3"),
+        "{error}"
+    );
+    assert!(call("").starts_with("error: "), "the text is required");
+
+    // The parameters show as they were written; the documentation stays
+    // the procedure's.
+    assert_eq!(
+        run(&format!("{define} (procedure-parameters box)")),
+        "(text #:optional pad fill #:key width height)"
+    );
+    assert_eq!(
+        run(&format!("{define} (procedure-documentation box)")),
+        "\"A box.\""
+    );
+    assert_eq!(run(&format!("{define} (procedure-arity box)")), "(1 . #f)");
+
+    // Optional ones alone, a rest after keywords, and lambda.
+    assert_eq!(
+        run("(define (f a #:optional b) (list a b)) (list (f 1) (f 1 2))"),
+        "((1 #f) (1 2))"
+    );
+    let error = run("(define (f a #:optional b) b) (f 1 2 3)");
+    assert!(
+        error.ends_with("f: too many arguments, 1 more than it takes"),
+        "{error}"
+    );
+    assert_eq!(
+        run("((lambda (#:key (x 1) #:rest more) (list x more)) #:x 2 'other 3)"),
+        "(2 (#:x 2 other 3))"
+    );
+    // The names used inside cannot be seen by the body.
+    assert_eq!(
+        run("(define %further 'mine) (define (f #:key x) %further) (f #:x 1)"),
+        "mine"
+    );
+    // Mistakes in the parameters are said where they are.
+    assert!(
+        run("(define (f #:key a #:optional b) a)").contains("in the order"),
+        "{}",
+        run("(define (f #:key a #:optional b) a)")
+    );
+    assert!(run("(define (f #:width a) a)").contains("#:width is not one of"));
+}

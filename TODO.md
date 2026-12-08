@@ -79,7 +79,7 @@ the ones that are still not there, the ones that need the core first.
 
 ## Scheme language (`crates/amacs-scheme`)
 
-- [ ] Keyword arguments and a module system.
+- [ ] A module system.
 - [ ] R7RS suite: 735 pass, 231 fail, 14 forms do not read. The thresholds
       are in `tests/r7rs.rs`; raise them as failures are fixed.
 - [ ] `call/cc` is escape-only. Full re-entrant continuations were left out

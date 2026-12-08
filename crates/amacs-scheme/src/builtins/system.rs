@@ -16,6 +16,96 @@ fn error_object<'a>(core: &'a Core, who: &str, value: Value) -> Result<&'a Error
     }
 }
 
+/// See `%keyword-arguments`.
+fn keyword_arguments(core: &mut Core, args: &[Value]) -> Result<Value, Error> {
+    let who = match args[4] {
+        Value::Sym(name) => core.symbols.name(name).to_owned(),
+        _ => "procedure".to_owned(),
+    };
+    let further = core
+        .list_to_vec(args[0])
+        .ok_or_else(|| Error::new("%keyword-arguments: the further arguments are not a list"))?;
+    let Value::Int(optional) = args[1] else {
+        return Err(wrong(core, "%keyword-arguments", "a number", args[1]));
+    };
+    let keys = core
+        .list_to_vec(args[2])
+        .ok_or_else(|| Error::new("%keyword-arguments: the keys are not a list"))?;
+    let rest = args[3].is_true();
+    let is_keyword = |core: &Core, value: Value| match value {
+        Value::Sym(symbol) => core.symbols.name(symbol).starts_with("#:"),
+        _ => false,
+    };
+    let optional = usize::try_from(optional).unwrap_or(0);
+    let mut out = Vec::with_capacity(2 * (optional + keys.len()) + 1);
+    // The optional ones by place, up to a keyword where keywords are taken.
+    let mut at = 0;
+    for _ in 0..optional {
+        let given = at < further.len() && !(!keys.is_empty() && is_keyword(core, further[at]));
+        if given {
+            out.extend([Value::Bool(true), further[at]]);
+            at += 1;
+        } else {
+            out.extend([Value::Bool(false), Value::Bool(false)]);
+        }
+    }
+    let keyed = out.len();
+    out.extend(std::iter::repeat_n(Value::Bool(false), 2 * keys.len()));
+    let remaining = &further[at..];
+    let names = |core: &Core| {
+        keys.iter()
+            .map(|key| core.write(*key))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    if !keys.is_empty() {
+        let mut index = 0;
+        while index < remaining.len() {
+            let item = remaining[index];
+            let slot = keys.iter().position(|key| *key == item);
+            match slot {
+                Some(slot) => {
+                    let Some(value) = remaining.get(index + 1) else {
+                        return Err(Error::new(format!(
+                            "{who}: {} needs a value after it",
+                            core.write(item)
+                        )));
+                    };
+                    out[keyed + 2 * slot] = Value::Bool(true);
+                    out[keyed + 2 * slot + 1] = *value;
+                    index += 2;
+                }
+                // With a rest, what is not a known keyword is left to it.
+                None if rest => index += 1,
+                None if is_keyword(core, item) => {
+                    return Err(Error::new(format!(
+                        "{who}: there is no keyword {}; it takes {}",
+                        core.write(item),
+                        names(core)
+                    )));
+                }
+                None => {
+                    return Err(Error::new(format!(
+                        "{who}: expected a keyword ({}), got {}",
+                        names(core),
+                        core.write(item)
+                    )));
+                }
+            }
+        }
+    } else if !rest && !remaining.is_empty() {
+        return Err(Error::new(format!(
+            "{who}: too many arguments, {} more than it takes",
+            remaining.len()
+        )));
+    }
+    if rest {
+        let list = core.list(remaining);
+        out.push(list);
+    }
+    Ok(core.alloc(Object::Vector(out)))
+}
+
 /// What can be said about a procedure.
 struct Signature {
     name: Option<Symbol>,
@@ -42,7 +132,8 @@ fn signature(core: &Core, who: &str, value: Value) -> Result<Signature, Error> {
                 min: usize::from(proto.required),
                 max: (!proto.rest).then_some(usize::from(proto.required)),
                 parameters: Some(proto.parameters.clone()),
-                rest: proto.rest,
+                // Parameters as written show their own rest, if any.
+                rest: proto.rest && !proto.written,
                 location: core
                     .sources
                     .location(proto.span)
@@ -257,6 +348,13 @@ pub(super) fn install(core: &mut Core) {
         core.define_native_kind(name, min, max, doc, NativeKind::Control(control));
     }
 
+    core.define_native(
+        "%keyword-arguments",
+        5,
+        Some(5),
+        "(%keyword-arguments further optional keys rest? name) Sorts out the further arguments of a procedure whose parameters have #:optional or #:key: so many optional ones by place, then keywords with values. A vector of whether each was given and its value, the optional ones first, and last the further arguments if rest? says the procedure takes them.",
+        keyword_arguments,
+    );
     core.define_native(
         "procedure?",
         1,

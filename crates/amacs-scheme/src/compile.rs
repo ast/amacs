@@ -180,6 +180,18 @@ pub struct Keywords {
     pub quasiquote: Symbol,
 }
 
+/// Whether a list of parameters has keywords in it: `#:optional`,
+/// `#:key` or `#:rest`.
+fn has_keywords(formals: &Syntax) -> bool {
+    let items = match &formals.datum {
+        Datum::List(items) | Datum::Dotted(items, _) => items,
+        _ => return false,
+    };
+    items
+        .iter()
+        .any(|item| matches!(item.datum, Datum::Keyword(_)))
+}
+
 /// A `lambda` after analysis.
 #[derive(Debug)]
 pub struct Lambda {
@@ -204,6 +216,10 @@ pub struct Lambda {
     pub self_var: Option<Rc<Var>>,
     /// Every local variable of the function, the parameters first.
     pub vars: Vec<Rc<Var>>,
+    /// The parameters as they were written, where that is not what
+    /// `params` says: with `#:optional` and `#:key`, which are taken from
+    /// the further arguments.
+    pub written: Option<Vec<Symbol>>,
 }
 
 #[derive(Debug)]
@@ -433,6 +449,7 @@ impl<'a> Compiler<'a> {
             toplevel: true,
             self_var: None,
             vars: func.vars,
+            written: None,
         })
     }
 
@@ -682,6 +699,9 @@ impl<'a> Compiler<'a> {
                 _ => Err(error("quasiquote takes one template", form)),
             },
             Special::Lambda => match items {
+                [_, formals, body @ ..] if !body.is_empty() && has_keywords(formals) => {
+                    self.keyword_lambda(formals, body, env, name, form.span)
+                }
                 [_, formals, body @ ..] if !body.is_empty() => {
                     let (params, rest) = self.parse_formals(formals)?;
                     self.lambda(&params, rest.as_ref(), body, env, name, form.span)
@@ -1018,6 +1038,195 @@ impl<'a> Compiler<'a> {
         Ok(lambda)
     }
 
+    /// A `lambda` whose parameters have `#:optional`, `#:key` or `#:rest`
+    /// among them, as Guile writes them:
+    ///
+    /// ```scheme
+    /// (lambda (a #:optional (b 1) c #:key (width 80) height #:rest more) ...)
+    /// ```
+    ///
+    /// The required parameters are parameters as usual, and the further
+    /// arguments are sorted out by `%keyword-arguments`: first the optional
+    /// ones by place, then the keywords with their values. A parameter
+    /// that is not given has its default, worked out after the parameters
+    /// before it, or `#f`. The body becomes that of a `let*` that binds
+    /// them, through names that no code of the user's can refer to.
+    fn keyword_lambda(
+        &mut self,
+        formals: &Syntax,
+        body: &[Syntax],
+        env: &Env,
+        name: Option<Symbol>,
+        span: Span,
+    ) -> Result<Expr, Error> {
+        #[derive(PartialEq)]
+        enum Part {
+            Required,
+            Optional,
+            Key,
+            Rest,
+        }
+        let items = match &formals.datum {
+            Datum::List(items) => items,
+            _ => {
+                return Err(error(
+                    "parameters with #:optional or #:key cannot end in a dot; use #:rest",
+                    formals,
+                ));
+            }
+        };
+        let mut part = Part::Required;
+        let mut required = Vec::new();
+        // Each optional or keyword parameter, with its default if any.
+        let mut optional: Vec<(Ident, Option<Syntax>)> = Vec::new();
+        let mut keys: Vec<(Ident, Option<Syntax>)> = Vec::new();
+        let mut rest: Option<Ident> = None;
+        let mut written = Vec::new();
+        for item in items {
+            if let Datum::Keyword(keyword) = &item.datum {
+                let next = match self.core.symbols.name(*keyword) {
+                    "optional" => Part::Optional,
+                    "key" => Part::Key,
+                    "rest" => Part::Rest,
+                    other => {
+                        return Err(error(
+                            &format!("#:{other} is not one of #:optional, #:key and #:rest"),
+                            item,
+                        ));
+                    }
+                };
+                let order = |part: &Part| match part {
+                    Part::Required => 0,
+                    Part::Optional => 1,
+                    Part::Key => 2,
+                    Part::Rest => 3,
+                };
+                if order(&next) <= order(&part) {
+                    return Err(error(
+                        "the parts of the parameters come in the order #:optional, #:key, #:rest, once each",
+                        item,
+                    ));
+                }
+                part = next;
+                let Value::Sym(marker) = self.core.datum_value(item) else {
+                    unreachable!("a keyword is a symbol");
+                };
+                written.push(marker);
+                continue;
+            }
+            let (ident, default) = match &item.datum {
+                Datum::Ident(ident) => (ident.clone(), None),
+                Datum::List(pair) if part != Part::Required && part != Part::Rest => {
+                    match pair.as_slice() {
+                        [name, default] if name.ident().is_some() => (
+                            name.ident().expect("checked").clone(),
+                            Some(default.clone()),
+                        ),
+                        _ => {
+                            return Err(error(
+                                "a parameter with a default is a name and an expression",
+                                item,
+                            ));
+                        }
+                    }
+                }
+                _ => return Err(error("a parameter must be an identifier", item)),
+            };
+            written.push(ident.name);
+            match part {
+                Part::Required => required.push(ident),
+                Part::Optional => optional.push((ident, default)),
+                Part::Key => keys.push((ident, default)),
+                Part::Rest if rest.is_none() => rest = Some(ident),
+                Part::Rest => return Err(error("#:rest takes one name", item)),
+            }
+        }
+        if part == Part::Rest && rest.is_none() {
+            return Err(error("#:rest takes one name", formals));
+        }
+
+        // (let* ((parsed (%keyword-arguments further n-optional '(#:key ...) rest? 'name))
+        //        (b (if (vector-ref parsed 0) (vector-ref parsed 1) default))
+        //        ...)
+        //   body ...)
+        let further = self.global_ident("%further", span);
+        let parsed = self.global_ident("%parsed", span);
+        let quote = |compiler: &mut Self, datum: Syntax| {
+            let quote = compiler.global_ident("quote", span);
+            formals.list_like(vec![quote, datum])
+        };
+        let key_names: Vec<Syntax> = keys
+            .iter()
+            .map(|(ident, _)| Syntax::new(Datum::Keyword(ident.name), span))
+            .collect();
+        let key_list = quote(self, Syntax::new(Datum::List(key_names), span));
+        let who = match name {
+            Some(name) => quote(self, Syntax::new(Datum::Ident(Ident::plain(name)), span)),
+            None => Syntax::new(Datum::Bool(false), span),
+        };
+        let sort = self.global_ident("%keyword-arguments", span);
+        let call = formals.list_like(vec![
+            sort,
+            further.clone(),
+            Syntax::new(Datum::Int(optional.len() as i64), span),
+            key_list,
+            Syntax::new(Datum::Bool(rest.is_some()), span),
+            who,
+        ]);
+        let mut bindings = vec![formals.list_like(vec![parsed.clone(), call])];
+        for (index, (ident, default)) in optional.iter().chain(&keys).enumerate() {
+            let vector_ref = |compiler: &mut Self, at: usize| {
+                let vector_ref = compiler.global_ident("vector-ref", span);
+                formals.list_like(vec![
+                    vector_ref,
+                    parsed.clone(),
+                    Syntax::new(Datum::Int(at as i64), span),
+                ])
+            };
+            let given = vector_ref(self, 2 * index);
+            let value = vector_ref(self, 2 * index + 1);
+            let default = default
+                .clone()
+                .unwrap_or_else(|| Syntax::new(Datum::Bool(false), span));
+            let if_ = self.global_ident("if", span);
+            let choose = formals.list_like(vec![if_, given, value, default]);
+            bindings.push(
+                formals.list_like(vec![Syntax::new(Datum::Ident(ident.clone()), span), choose]),
+            );
+        }
+        if let Some(ident) = &rest {
+            let vector_ref = self.global_ident("vector-ref", span);
+            let at = 2 * (optional.len() + keys.len());
+            bindings.push(formals.list_like(vec![
+                Syntax::new(Datum::Ident(ident.clone()), span),
+                formals.list_like(vec![
+                    vector_ref,
+                    parsed.clone(),
+                    Syntax::new(Datum::Int(at as i64), span),
+                ]),
+            ]));
+        }
+        let let_star = self.global_ident("let*", span);
+        let mut inner = vec![let_star, formals.list_like(bindings)];
+        // A string first in a longer body is the documentation, of the
+        // procedure and not of the `let*`.
+        let (doc, body) = match body {
+            [first, more @ ..] if !more.is_empty() && matches!(first.datum, Datum::Str(_)) => {
+                (Some(first.clone()), more)
+            }
+            _ => (None, body),
+        };
+        inner.extend(body.iter().cloned());
+        let mut new_body: Vec<Syntax> = doc.into_iter().collect();
+        new_body.push(formals.list_like(inner));
+        let further = further.ident().expect("made as an identifier").clone();
+        let mut lambda = self.lambda(&required, Some(&further), &new_body, env, name, span)?;
+        if let Expr::Lambda(lambda) = &mut lambda {
+            lambda.written = Some(written);
+        }
+        Ok(lambda)
+    }
+
     /// A function whose body `make_body` compiles in the scope of the
     /// parameters.
     fn lambda_with(
@@ -1059,6 +1268,7 @@ impl<'a> Compiler<'a> {
             toplevel: false,
             self_var: None,
             vars: func.vars,
+            written: None,
         })))
     }
 
