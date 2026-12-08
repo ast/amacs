@@ -61,8 +61,9 @@ error that names those it does, unless there is a `#:rest`, which gets
 every further argument, keywords among them. `describe` and
 `procedure-parameters` show the parameters as written.
 
-Of the 988 tests and test forms in chibi-scheme's R7RS suite, 912 pass; the
-rest exercise the parts listed above. `tests/r7rs.rs` holds the numbers, and
+Of the 1221 tests and test forms in chibi-scheme's R7RS suite that can be
+told apart, 1073 pass; the rest exercise the parts listed above, or write
+and read data with labels (`#0=`), which this Scheme does not. `tests/r7rs.rs` holds the numbers, and
 fails if they get worse.
 
 ## Modules

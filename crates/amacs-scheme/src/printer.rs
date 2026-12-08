@@ -21,6 +21,31 @@ pub fn float_string(value: f64) -> String {
     }
 }
 
+/// Whether a symbol's name would be read back as something else unless
+/// it is written between bars: as a number, a dot, or more than one datum.
+fn needs_bars(name: &str) -> bool {
+    if name.is_empty()
+        || name == "."
+        || name.contains(|c: char| c.is_whitespace() || "()[]\"';`,|\\".contains(c))
+        // A keyword is written as it is read: #:name.
+        || (name.starts_with('#') && !(name.starts_with("#:") && name.len() > 2))
+        || crate::reader::parse_number(name, 10).is_some()
+    {
+        return true;
+    }
+    let mut chars = name.chars();
+    let first = chars.next().unwrap_or(' ');
+    let rest = chars.as_str();
+    let lower = rest.to_lowercase();
+    first.is_ascii_digit()
+        || (first == '.' && rest.starts_with(|c: char| c.is_ascii_digit()))
+        || (matches!(first, '+' | '-')
+            && (rest.starts_with(|c: char| c.is_ascii_digit())
+                || (rest.starts_with('.') && rest[1..].starts_with(|c: char| c.is_ascii_digit()))))
+        || (matches!(first, '+' | '-')
+            && (lower == "i" || lower.starts_with("inf.") || lower.starts_with("nan.")))
+}
+
 fn write_string(out: &mut String, text: &str) {
     out.push('"');
     for c in text.chars() {
@@ -98,10 +123,15 @@ impl Printer<'_> {
             Value::Char(c) => self.out.push(c),
             Value::Sym(symbol) => {
                 let name = core.symbols.name(symbol);
-                let odd = name.is_empty()
-                    || name.contains(|c: char| c.is_whitespace() || "()[]\"';`,|".contains(c));
-                if self.readable && odd {
-                    let _ = write!(self.out, "|{name}|");
+                if self.readable && needs_bars(name) {
+                    self.out.push('|');
+                    for c in name.chars() {
+                        if c == '|' || c == '\\' {
+                            self.out.push('\\');
+                        }
+                        self.out.push(c);
+                    }
+                    self.out.push('|');
                 } else {
                     self.out.push_str(name);
                 }

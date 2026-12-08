@@ -395,6 +395,27 @@ for. Anything else is returned as it is."
      (unless expression
        (error "assertion failed:" 'expression)))))
 
+;;; Environments
+;;;
+;;; There is one top level, which eval always uses; these are what R7RS
+;;; asks for to name it.
+
+(define (environment . import-sets)
+  "What eval runs code in: the top level, whatever the import sets name."
+  'top-level)
+
+(define (scheme-report-environment . version)
+  "What eval runs code in: the top level."
+  'top-level)
+
+(define (null-environment . version)
+  "What eval runs code in: the top level."
+  'top-level)
+
+(define (interaction-environment)
+  "What eval runs code in: the top level."
+  'top-level)
+
 ;;; Output
 
 (define current-output-port

@@ -12,6 +12,8 @@ struct Reader<'a> {
     symbols: &'a mut Interner,
     /// How many brackets are open.
     depth: usize,
+    /// Whether names are read in lower case, after `#!fold-case`.
+    fold_case: bool,
 }
 
 /// How deep brackets can be nested. Code that deep is a mistake, and what
@@ -23,6 +25,22 @@ fn is_delimiter(c: char) -> bool {
 }
 
 /// Reads a number written in `radix`, or `None` if the text is not one.
+/// A text with case folded away, as `string-foldcase` and `#!fold-case`
+/// do: lower case, with the letters whose folding is not their lower case
+/// folded as Unicode says.
+pub fn fold_case(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            'ß' | 'ẞ' => out.push_str("ss"),
+            'ς' => out.push('σ'),
+            'ſ' => out.push('s'),
+            _ => out.extend(c.to_lowercase()),
+        }
+    }
+    out
+}
+
 pub fn parse_number(text: &str, radix: u32) -> Option<Datum> {
     let (text, radix) = match text.get(..2) {
         Some("#x" | "#X") => (&text[2..], 16),
@@ -148,6 +166,15 @@ impl Reader<'_> {
                             return Err(self.error(start, "this comment is never closed"));
                         }
                     }
+                }
+                // Directives that say how names are read from here on.
+                Some('#') if self.text[self.pos..].starts_with("#!fold-case") => {
+                    self.pos += "#!fold-case".len();
+                    self.fold_case = true;
+                }
+                Some('#') if self.text[self.pos..].starts_with("#!no-fold-case") => {
+                    self.pos += "#!no-fold-case".len();
+                    self.fold_case = false;
                 }
                 Some('#') if self.text[self.pos..].starts_with("#;") => {
                     self.pos += 2;
@@ -420,23 +447,65 @@ impl Reader<'_> {
                 self.hash(start)?
             }
             '|' => {
-                // A symbol with any chars in it, between bars.
+                // A symbol with any chars in it, between bars, where a
+                // backslash starts an escape as in a string.
                 self.bump();
-                let name_start = self.pos;
-                while self.peek().is_some_and(|c| c != '|') {
-                    self.bump();
-                }
-                let name = self.text[name_start..self.pos].to_owned();
-                if self.bump().is_none() {
-                    return Err(self.error(start, "this symbol is never closed"));
+                let mut name = String::new();
+                loop {
+                    match self.bump() {
+                        None => return Err(self.error(start, "this symbol is never closed")),
+                        Some('|') => break,
+                        Some('\\') => {
+                            let escape = self.pos - 1;
+                            match self.bump() {
+                                Some('n') => name.push('\n'),
+                                Some('t') => name.push('\t'),
+                                Some('r') => name.push('\r'),
+                                Some('a') => name.push('\u{7}'),
+                                Some('b') => name.push('\u{8}'),
+                                Some('x') => {
+                                    let digits_start = self.pos;
+                                    while self.peek().is_some_and(|c| c != ';' && c != '|') {
+                                        self.bump();
+                                    }
+                                    let c =
+                                        u32::from_str_radix(&self.text[digits_start..self.pos], 16)
+                                            .ok()
+                                            .and_then(char::from_u32)
+                                            .filter(|_| self.peek() == Some(';'));
+                                    let Some(c) = c else {
+                                        return Err(self.error(
+                                            escape,
+                                            "a char escape is written \\x41; in hex",
+                                        ));
+                                    };
+                                    self.bump();
+                                    name.push(c);
+                                }
+                                Some(c) => name.push(c),
+                                None => {
+                                    return Err(self.error(start, "this symbol is never closed"));
+                                }
+                            }
+                        }
+                        Some(c) => name.push(c),
+                    }
                 }
                 let symbol = self.symbols.intern(&name);
                 Syntax::new(Datum::Ident(Ident::plain(symbol)), self.span(start))
             }
             _ => {
                 let token = self.token().to_owned();
+                if token == "." {
+                    return Err(
+                        self.error(start, "a dot belongs between the last two items of a list")
+                    );
+                }
                 let datum = match parse_number(&token, 10) {
                     Some(number) => number,
+                    None if self.fold_case => {
+                        Datum::Ident(Ident::plain(self.symbols.intern(&fold_case(&token))))
+                    }
                     None => Datum::Ident(Ident::plain(self.symbols.intern(&token))),
                 };
                 Syntax::new(datum, self.span(start))
@@ -461,6 +530,7 @@ pub fn read_next(
         pos,
         symbols,
         depth: 0,
+        fold_case: false,
     };
     Ok(reader.datum()?.map(|datum| (datum, reader.pos)))
 }

@@ -223,6 +223,30 @@ pub(crate) fn install(core: &mut Core) {
         },
     );
     core.define_native(
+        "file-exists?",
+        1,
+        Some(1),
+        "(file-exists? name) Whether there is a file of this name.",
+        |core, args| {
+            let path = text(core, "file-exists?", args[0])?;
+            Ok(Value::Bool(std::path::Path::new(path).exists()))
+        },
+    );
+    core.define_native(
+        "delete-file",
+        1,
+        Some(1),
+        "(delete-file name) Deletes a file.",
+        |core, args| {
+            let path = text(core, "delete-file", args[0])?;
+            std::fs::remove_file(path).map_err(|error| {
+                Error::new(format!("delete-file: cannot delete {path}: {error}"))
+                    .of_kind(ErrorKind::File)
+            })?;
+            Ok(Value::Void)
+        },
+    );
+    core.define_native(
         "%console-port",
         0,
         Some(0),

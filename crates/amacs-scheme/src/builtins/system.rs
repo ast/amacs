@@ -356,6 +356,43 @@ pub(super) fn install(core: &mut Core) {
         keyword_arguments,
     );
     core.define_native(
+        "get-environment-variable",
+        1,
+        Some(1),
+        "(get-environment-variable name) The value of a variable of the process's environment, or #f.",
+        |core, args| {
+            let name = text(core, "get-environment-variable", args[0])?;
+            match std::env::var(name) {
+                Ok(value) => Ok(core.string(value)),
+                Err(_) => Ok(Value::Bool(false)),
+            }
+        },
+    );
+    core.define_native(
+        "get-environment-variables",
+        0,
+        Some(0),
+        "(get-environment-variables) The variables of the process's environment, as (name . value) pairs.",
+        |core, _| {
+            let mut pairs = Vec::new();
+            for (name, value) in std::env::vars() {
+                let (name, value) = (core.string(name), core.string(value));
+                pairs.push(core.cons(name, value));
+            }
+            Ok(core.list(&pairs))
+        },
+    );
+    core.define_native(
+        "command-line",
+        0,
+        Some(0),
+        "(command-line) The program's name and the arguments it was started with, as strings.",
+        |core, _| {
+            let args: Vec<Value> = std::env::args().map(|arg| core.string(arg)).collect();
+            Ok(core.list(&args))
+        },
+    );
+    core.define_native(
         "procedure?",
         1,
         Some(1),
