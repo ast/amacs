@@ -17,8 +17,10 @@
 //! A backend implements [`Backend`], and nothing else changes. Each paint
 //! it is given a [`Frame`]: every row as it is to look, the rows that
 //! changed since the last time, and where the cursor is. One that keeps
-//! its picture, as [`Software`] does, repaints the changed rows; one that
-//! draws the whole frame each time, as a GPU does, draws them all. The
+//! its picture, as both [`Software`] and [`Gpu`] do, repaints the changed
+//! rows, and [`Kept`] tells it which rows those are, with the rows around
+//! them that their glyphs reach; one that draws the whole frame each time
+//! draws them all. The
 //! pictures of glyphs come from the [`GlyphSource`] by the key in each
 //! [`GlyphQuad`]: a GPU backend puts them in an atlas under the same key,
 //! and empties the atlas in [`Backend::forget_glyphs`].
@@ -38,7 +40,7 @@ use std::path::Path;
 use amacs_proto::{Color, DrawOp, SubpixelOrder};
 
 pub use gpu::Gpu;
-pub use list::{Cursor, Frame, GlyphQuad, ImageQuad, Quad, Row};
+pub use list::{Cursor, Frame, GlyphQuad, ImageQuad, Kept, Quad, Repaint, Row};
 pub use scene::{Image, Images, Scene};
 pub use software::Software;
 pub use text::{Fonts, GlyphContent, GlyphImage, GlyphKey, GlyphSource};

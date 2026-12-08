@@ -266,11 +266,11 @@ fn a_frame_is_told_whether_to_draw_with_the_gpu() {
     };
 
     let mut first = Client::connect(&server);
-    assert!(!gpu(first.edit(&[], false, frame)));
+    assert!(gpu(first.edit(&[], false, frame)));
 
-    first.eval("(set-option! 'gpu-renderer #t)").unwrap();
+    first.eval("(set-option! 'gpu-renderer #f)").unwrap();
     let mut second = Client::connect(&server);
-    assert!(gpu(second.edit(&[], false, frame)));
+    assert!(!gpu(second.edit(&[], false, frame)));
 
     let refused = first.eval("(set-option! 'gpu-renderer \"gpu\")");
     assert!(refused.unwrap_err().contains("must be #t or #f"));

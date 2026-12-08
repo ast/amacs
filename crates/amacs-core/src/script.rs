@@ -408,7 +408,7 @@ impl ScriptState {
         state.options.insert(
             GPU_RENDERER.to_owned(),
             OptionDef {
-                default: Value::Bool(false),
+                default: Value::Bool(true),
                 doc: "Whether graphical frames draw with the GPU, through Vulkan, \
                       and not on the CPU. Read when a window opens; `--renderer` \
                       and AMACS_RENDERER say otherwise for one window, and a \
@@ -888,10 +888,7 @@ impl Editor {
 
     /// Whether graphical frames are to draw with the GPU, as configured.
     pub fn frame_gpu(&self) -> bool {
-        matches!(
-            self.script.option_values.get(GPU_RENDERER),
-            Some(Value::Bool(true))
-        )
+        matches!(self.global_option(GPU_RENDERER), Some(Value::Bool(true)))
     }
 
     /// Copies the options that the core itself uses into the buffers.

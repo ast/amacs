@@ -18,9 +18,7 @@ The order within each section is a suggestion, most useful first.
 
 What I would take first, across the sections below:
 
-1. The GPU backend keeps the rows that did not change, and then becomes
-   the default if it measures better (see "Drawing").
-2. Dropping files from other programs into the editor (see "Mouse").
+1. Dropping files from other programs into the editor (see "Mouse").
 
 ## Extension surface
 
@@ -267,18 +265,22 @@ order that seems most useful:
 
 ## Drawing (`crates/amacs-gui/src/render`)
 
-The CPU backend is the default; `--renderer gpu` or `AMACS_RENDERER=gpu`
-chooses the other. Measured at 3840x2160 on an Intel integrated GPU
-(`timing_of_both_backends_at_4k`): a keystroke costs 3.6 ms on the CPU and
-4.6 ms on the GPU, a page of scrolling 11 ms and 6 ms. The GPU wins where
-everything changes and loses where little does, because it builds the
-whole frame anew.
+The GPU backend is the default since 2026-12-08; the option
+`gpu-renderer`, `--renderer cpu` or `AMACS_RENDERER=cpu` chooses the
+other. Both keep their picture and draw only the rows that changed, which
+`Kept` in `render/list.rs` names for both. Measured at 3840x2160 on an
+Intel integrated GPU (`timing_of_both_backends_at_4k`): a keystroke costs
+3.3 ms on the CPU and 2.4 ms on the GPU, a page of scrolling 9.9 ms and
+5.9 ms.
 
-- [ ] The GPU backend keeps the instances of rows that did not change
-      (`Frame::changed` names the others). Then measure again; if a
-      keystroke is no dearer than on the CPU, make it the default.
-- [ ] An option in Scheme to choose the backend, beside the flag and the
-      environment.
+- [ ] Half of the GPU's keystroke (1.2 ms at 4K) is the copy of the whole
+      canvas into the window's buffer. Copying only the rows that changed
+      would need to know which of the window's buffers holds which frame
+      (buffer age), which wgpu does not say.
+- [ ] The window path (canvas copied into the surface) is tried by hand
+      in a headless sway, and the tests draw into a texture: no test
+      covers a surface that cannot be copied into, which falls back to
+      drawing the whole frame.
 - [ ] The flake check has no Vulkan, so the tests of the GPU backend pass
       there without running. Mesa's lavapipe in the sandbox would run
       them.

@@ -6,7 +6,7 @@ use amacs_proto::{Color, CursorShape, DisplayLine, ImageId, PaneRect};
 
 use super::Rect;
 use super::scene::{Images, Scene};
-use super::text::{Fonts, GlyphKey};
+use super::text::{Fonts, GlyphKey, GlyphSource};
 
 /// A rectangle filled with one colour.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -173,6 +173,110 @@ pub struct Frame<'a> {
     pub changed: &'a [usize],
     /// The cursor, if it is shown.
     pub cursor: Option<&'a Cursor>,
+}
+
+/// What a backend that keeps its picture between paints remembers of what
+/// it drew, so as to tell which rows to draw again.
+#[derive(Default)]
+pub struct Kept {
+    /// For each row, by its index in the frame, whether its glyphs as last
+    /// drawn reach into the row above and into the row below.
+    overhangs: Vec<(bool, bool)>,
+    /// The cursor as it was drawn.
+    cursor: Option<Cursor>,
+}
+
+/// What to draw of a frame over the picture of the last one.
+pub struct Repaint {
+    /// By index in the frame, the rows to draw afresh: backgrounds,
+    /// pictures and overlays whole, and the glyphs of every row only where
+    /// they are over one of these.
+    pub rows: Vec<bool>,
+    /// Whether the cursor is to be drawn, last.
+    pub cursor: bool,
+}
+
+impl Repaint {
+    /// Whether nothing is to be drawn.
+    pub fn is_empty(&self) -> bool {
+        !self.cursor && !self.rows.contains(&true)
+    }
+}
+
+impl Kept {
+    /// What to draw of `frame` over what was drawn of the frames before,
+    /// or of all of it when `full`. It is then taken as drawn.
+    ///
+    /// The rows drawn afresh are those that changed, the row that the
+    /// cursor left, and the rows that a changed row's glyphs reach or
+    /// reached into, which may hold ink of it that is to go. The cursor is
+    /// drawn over its cell when it moved or changed, or when its row was
+    /// drawn afresh and lost it.
+    pub fn repaint(&mut self, frame: &Frame, full: bool, glyphs: &mut dyn GlyphSource) -> Repaint {
+        let rows = frame.rows;
+        let mut repaint = vec![full; rows.len()];
+        let cursor_moved = frame.cursor != self.cursor.as_ref();
+        if full || self.overhangs.len() != rows.len() {
+            repaint.fill(true);
+            self.overhangs = rows.iter().map(|row| overhang(row, glyphs)).collect();
+        } else {
+            for &index in frame.changed {
+                let row = &rows[index];
+                let was = self.overhangs[index];
+                let is = overhang(row, glyphs);
+                self.overhangs[index] = is;
+                let (up, down) = (was.0 || is.0, was.1 || is.1);
+                repaint[index] = true;
+                if !(up || down) {
+                    continue;
+                }
+                let ink = row.ink_area();
+                for (other, neighbour) in rows.iter().enumerate() {
+                    if neighbour.area.intersect(ink).is_some() {
+                        let above = neighbour.area.y < row.area.y;
+                        let below = neighbour.area.y > row.area.y;
+                        repaint[other] |= (above && up) || (below && down);
+                    }
+                }
+            }
+            if cursor_moved && let Some(old) = &self.cursor {
+                for (index, row) in rows.iter().enumerate() {
+                    repaint[index] |= row.area.y == old.cell.y;
+                }
+            }
+        }
+        let cursor = frame.cursor.is_some_and(|cursor| {
+            cursor_moved
+                || full
+                || rows
+                    .iter()
+                    .zip(&repaint)
+                    .any(|(row, &again)| again && row.area.y == cursor.cell.y)
+        });
+        self.cursor = frame.cursor.cloned();
+        Repaint {
+            rows: repaint,
+            cursor,
+        }
+    }
+}
+
+/// Whether the glyphs of a row reach above it and below it.
+fn overhang(row: &Row, glyphs: &mut dyn GlyphSource) -> (bool, bool) {
+    let (top, bottom) = (row.area.y as i32, (row.area.y + row.area.h) as i32);
+    let mut reach = (false, false);
+    for glyph in &row.glyphs {
+        let Some(image) = glyphs.image(glyph.key) else {
+            continue;
+        };
+        if image.width == 0 || image.height == 0 {
+            continue;
+        }
+        let y = glyph.y - image.top;
+        reach.0 |= y < top;
+        reach.1 |= y + image.height as i32 > bottom;
+    }
+    reach
 }
 
 /// Lays out one row of a pane.

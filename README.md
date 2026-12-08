@@ -1573,19 +1573,21 @@ to show, the fonts, a list of the rectangles and glyphs that each row is
 made of, and a backend that puts the list on screen. There are two
 backends, which give the same picture.
 
-The one that is used unless another is asked for draws on the CPU into
-memory shared with the compositor, repainting only what changed. The other
-draws with the GPU, through Vulkan, the whole frame each time from an atlas
-of glyphs. An option chooses it for every window:
+The one that is used unless another is asked for draws with the GPU,
+through Vulkan, from an atlas of glyphs. The other draws on the CPU into
+memory shared with the compositor. Both keep the picture and draw again
+only the rows that changed. At 4K on an integrated GPU, a keystroke costs
+2.4 ms on the GPU and 3.3 ms on the CPU, and a page of scrolling 6 ms and
+10 ms. An option chooses the CPU for every window:
 
 ```scheme
-(set-option! 'gpu-renderer #t)
+(set-option! 'gpu-renderer #f)
 ```
 
 and for one window, whatever the option says:
 
-    amacs-gui --renderer gpu FILE
-    AMACS_RENDERER=cpu amacsclient -c FILE
+    amacs-gui --renderer cpu FILE
+    AMACS_RENDERER=gpu amacsclient -c FILE
 
 It says on standard error which GPU it draws with, or that it draws on the
 CPU after all and why, as when there is no Vulkan.

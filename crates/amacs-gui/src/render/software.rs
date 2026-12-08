@@ -6,7 +6,7 @@
 
 use amacs_proto::Color;
 
-use super::list::{Cursor, Frame, ImageQuad, Row, ink_clips};
+use super::list::{Cursor, Frame, ImageQuad, Kept, Repaint, ink_clips};
 use super::scene::Image;
 use super::text::{GlyphContent, GlyphKey, GlyphSource};
 use super::{Backend, DEFAULT_BG, Rect};
@@ -21,29 +21,8 @@ pub struct Software {
     height: u32,
     /// The frame as XRGB, one `u32` per pixel.
     pixels: Vec<u32>,
-    /// The cursor as it was drawn.
-    drawn_cursor: Option<Cursor>,
-    /// For each row, by its index in the frame, whether its glyphs as last
-    /// drawn reach into the row above and into the row below.
-    overhangs: Vec<(bool, bool)>,
-}
-
-/// Whether the glyphs of a row reach above it and below it.
-fn overhang(row: &Row, glyphs: &mut dyn GlyphSource) -> (bool, bool) {
-    let (top, bottom) = (row.area.y as i32, (row.area.y + row.area.h) as i32);
-    let mut reach = (false, false);
-    for glyph in &row.glyphs {
-        let Some(image) = glyphs.image(glyph.key) else {
-            continue;
-        };
-        if image.width == 0 || image.height == 0 {
-            continue;
-        }
-        let y = glyph.y - image.top;
-        reach.0 |= y < top;
-        reach.1 |= y + image.height as i32 > bottom;
-    }
-    reach
+    /// What was drawn, to tell which rows to draw again.
+    kept: Kept,
 }
 
 impl Software {
@@ -218,13 +197,6 @@ impl Backend for Software {
         let mut damage: Option<Rect> = None;
         let mut add = |rect: Rect| damage = Some(damage.map_or(rect, |old| old.union(rect)));
 
-        // The cursor is drawn over its cell. When it moves or changes, the
-        // row it was on is painted afresh to erase it. A row that is
-        // painted for any other reason loses its cursor too, which is then
-        // redrawn.
-        let cursor_moved = frame.cursor != self.drawn_cursor.as_ref();
-        let old_cursor_y = self.drawn_cursor.as_ref().map(|cursor| cursor.cell.y);
-
         if frame.full {
             let whole = Rect {
                 x: 0,
@@ -238,40 +210,13 @@ impl Backend for Software {
             }
         }
 
-        // What is repainted: the rows that changed, the row that the cursor
-        // left, and the rows that a changed row's glyphs reach or reached
-        // into, which may hold ink of it that is to go.
+        let Repaint {
+            rows: repaint,
+            cursor: draw_cursor,
+        } = self.kept.repaint(frame, frame.full, glyphs);
         let rows = frame.rows;
-        let mut repaint = vec![frame.full; rows.len()];
-        if frame.full {
-            self.overhangs = rows.iter().map(|row| overhang(row, glyphs)).collect();
-        } else {
-            for &index in frame.changed {
-                let row = &rows[index];
-                let was = self.overhangs[index];
-                let is = overhang(row, glyphs);
-                self.overhangs[index] = is;
-                let (up, down) = (was.0 || is.0, was.1 || is.1);
-                repaint[index] = true;
-                if !(up || down) {
-                    continue;
-                }
-                let ink = row.ink_area();
-                for (other, neighbour) in rows.iter().enumerate() {
-                    if neighbour.area.intersect(ink).is_some() {
-                        let above = neighbour.area.y < row.area.y;
-                        let below = neighbour.area.y > row.area.y;
-                        repaint[other] |= (above && up) || (below && down);
-                    }
-                }
-            }
-            for (index, row) in rows.iter().enumerate() {
-                repaint[index] |= cursor_moved && old_cursor_y == Some(row.area.y);
-            }
-        }
         let repainted: Vec<usize> = (0..rows.len()).filter(|&index| repaint[index]).collect();
 
-        let mut cursor_row_painted = false;
         for &index in &repainted {
             let row = &rows[index];
             for quad in &row.backgrounds {
@@ -283,9 +228,6 @@ impl Backend for Software {
                 }
             }
             add(row.area);
-            cursor_row_painted |= frame
-                .cursor
-                .is_some_and(|cursor| cursor.cell.y == row.area.y);
         }
 
         // The glyphs of the repainted rows and of the rows next to them,
@@ -316,12 +258,11 @@ impl Backend for Software {
         }
 
         if let Some(cursor) = frame.cursor
-            && (cursor_moved || cursor_row_painted || frame.full)
+            && draw_cursor
         {
             self.draw_cursor(cursor, glyphs);
             add(cursor.cell);
         }
-        self.drawn_cursor = frame.cursor.cloned();
 
         damage.map(|rect| Rect {
             w: rect.w.min(self.width.saturating_sub(rect.x)),

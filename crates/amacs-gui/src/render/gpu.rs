@@ -1,8 +1,15 @@
 //! Drawing on the GPU.
 //!
-//! Every paint draws the whole frame: each rectangle and glyph of the
-//! display list is one instance of a quad. The pictures of glyphs are kept
-//! in one texture, the atlas, and a glyph's quad is a piece of it.
+//! Each rectangle and glyph of the display list is one instance of a quad.
+//! The pictures of glyphs are kept in one texture, the atlas, and a glyph's
+//! quad is a piece of it.
+//!
+//! The picture is kept between paints in a texture of its own, the canvas,
+//! as the software backend keeps its own: a paint draws only the rows that
+//! changed over it, and then copies it to where it is shown. Filling a
+//! screen is what costs on a GPU, so that a keystroke costs a row and a
+//! copy, not a screen. A window that cannot be copied into is drawn whole
+//! each time.
 //!
 //! Colours are blended as the numbers they are, without regard to gamma,
 //! which is what drawing on the CPU does too: the two backends give the
@@ -21,7 +28,7 @@ use anyhow::{Context, Result, bail};
 use wayland_client::Connection;
 use wayland_client::protocol::wl_surface::WlSurface;
 
-use super::list::{Cursor, Frame, GlyphQuad, Row, ink_clips};
+use super::list::{Frame, GlyphQuad, Kept, Repaint, Row, ink_clips};
 use super::scene::{Image, Images};
 use super::text::{GlyphContent, GlyphKey, GlyphSource};
 use super::{Backend, Rect};
@@ -417,6 +424,9 @@ enum Target {
     Window {
         surface: WindowSurface,
         config: wgpu::SurfaceConfiguration,
+        /// Whether the canvas can be copied to the window. Without, the
+        /// frame is drawn whole into the window.
+        copies: bool,
     },
     /// A picture in the GPU's memory, for tests and for looking at.
     Texture(Option<wgpu::Texture>),
@@ -432,6 +442,9 @@ pub struct Gpu {
     pipeline: wgpu::RenderPipeline,
     /// Draws white where there was black and so on: the cursor.
     invert: wgpu::RenderPipeline,
+    /// Draws rectangles over what is there without blending, which is
+    /// cheaper: the backgrounds, which are opaque and come first.
+    opaque: wgpu::RenderPipeline,
     /// Whether the GPU blends with two sources, which glyphs drawn per
     /// subpixel need to be shown as such.
     dual_source: bool,
@@ -444,8 +457,13 @@ pub struct Gpu {
     pictures: Pictures,
     width: u32,
     height: u32,
-    drawn_cursor: Option<Cursor>,
-    /// What is shown is not what was last painted, as after a resize.
+    /// The picture kept between paints, where it is not drawn straight
+    /// into the window.
+    canvas: Option<wgpu::Texture>,
+    /// What was drawn on the canvas, to tell which rows to draw again.
+    kept: Kept,
+    /// What is on the canvas is not what was last painted, as after a
+    /// resize.
     lost: bool,
 }
 
@@ -490,8 +508,14 @@ impl Gpu {
         } else {
             wgpu::CompositeAlphaMode::Auto
         };
+        let copies = capabilities.usages.contains(wgpu::TextureUsages::COPY_DST);
+        let usage = if copies {
+            wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_DST
+        } else {
+            wgpu::TextureUsages::RENDER_ATTACHMENT
+        };
         let config = wgpu::SurfaceConfiguration {
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            usage,
             format,
             width: 1,
             height: 1,
@@ -501,7 +525,15 @@ impl Gpu {
             color_space: wgpu::SurfaceColorSpace::Auto,
             view_formats: Vec::new(),
         };
-        Self::with_target(&adapter, Target::Window { surface, config }, format)
+        Self::with_target(
+            &adapter,
+            Target::Window {
+                surface,
+                config,
+                copies,
+            },
+            format,
+        )
     }
 
     /// A backend that draws into a picture in the GPU's memory, which
@@ -586,7 +618,7 @@ impl Gpu {
             2 => Float32x4,
             3 => Float32x4,
         ];
-        let pipeline = |label: &str, entry_point: &str, blend: wgpu::BlendState| {
+        let pipeline = |label: &str, entry_point: &str, blend: Option<wgpu::BlendState>| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
                 layout: Some(&pipeline_layout),
@@ -612,7 +644,7 @@ impl Gpu {
                     compilation_options: wgpu::PipelineCompilationOptions::default(),
                     targets: &[Some(wgpu::ColorTargetState {
                         format,
-                        blend: Some(blend),
+                        blend,
                         write_mask: wgpu::ColorWrites::COLOR,
                     })],
                 }),
@@ -647,29 +679,30 @@ impl Gpu {
             pipeline(
                 "quads",
                 "fragment_dual",
-                wgpu::BlendState {
+                Some(wgpu::BlendState {
                     color: over_each,
                     alpha: over_each_alpha,
-                },
+                }),
             )
         } else {
             pipeline(
                 "quads",
                 "fragment",
-                wgpu::BlendState {
+                Some(wgpu::BlendState {
                     color: over,
                     alpha: over,
-                },
+                }),
             )
         };
         let invert = pipeline(
             "cursor",
             "fragment",
-            wgpu::BlendState {
+            Some(wgpu::BlendState {
                 color: inverse,
                 alpha: inverse,
-            },
+            }),
         );
+        let opaque = pipeline("backgrounds", "fragment", None);
 
         let globals = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("globals"),
@@ -716,6 +749,7 @@ impl Gpu {
             format,
             pipeline: normal,
             invert,
+            opaque,
             dual_source,
             globals,
             bindings,
@@ -725,7 +759,8 @@ impl Gpu {
             pictures,
             width: 0,
             height: 0,
-            drawn_cursor: None,
+            canvas: None,
+            kept: Kept::default(),
             lost: true,
         })
     }
@@ -759,21 +794,52 @@ impl Gpu {
         })
     }
 
-    /// The instances for every row of a frame, and after them one for the
-    /// cursor if there is one. `Err` if the atlas filled up on the way.
-    fn build(&mut self, frame: &Frame, glyphs: &mut dyn GlyphSource) -> Result<Vec<f32>, Full> {
+    /// The instances for what is to be drawn of a frame, and after them
+    /// one for the cursor if it is to be drawn. `Err` if the atlas filled
+    /// up on the way.
+    fn build(
+        &mut self,
+        frame: &Frame,
+        repaint: &Repaint,
+        glyphs: &mut dyn GlyphSource,
+    ) -> Result<Instances, Full> {
         let mut out = Vec::new();
+        let again = |index: usize| repaint.rows[index];
         // Glyphs go over the backgrounds of every row, since one can reach
-        // into the next row, and the overlays over every glyph.
-        for row in frame.rows {
-            self.build_background(row, frame.images, &mut out)?;
-        }
-        for index in 0..frame.rows.len() {
-            for clip in ink_clips(frame.rows, index, |_| true) {
-                self.build_glyphs(&frame.rows[index].glyphs, clip, glyphs, &mut out)?;
+        // into the next row, and the overlays over every glyph. The glyphs
+        // of a row that is not drawn again are drawn where they reach into
+        // one that is, as that row's background covers them.
+        for (index, row) in frame.rows.iter().enumerate() {
+            if again(index) {
+                for background in &row.backgrounds {
+                    push(
+                        &mut out,
+                        quad(background.rect),
+                        [0.0; 4],
+                        rgba(background.color),
+                        0.0,
+                    );
+                }
             }
         }
-        for row in frame.rows {
+        let opaque = out.len() / INSTANCE_FLOATS;
+        for (index, row) in frame.rows.iter().enumerate() {
+            if again(index) {
+                self.build_pictures(row, frame.images, &mut out)?;
+            }
+        }
+        for (index, row) in frame.rows.iter().enumerate() {
+            if row.glyphs.is_empty() {
+                continue;
+            }
+            for clip in ink_clips(frame.rows, index, again) {
+                self.build_glyphs(&row.glyphs, clip, glyphs, &mut out)?;
+            }
+        }
+        for (index, row) in frame.rows.iter().enumerate() {
+            if !again(index) {
+                continue;
+            }
             for overlay in &row.overlays {
                 push(
                     &mut out,
@@ -786,7 +852,7 @@ impl Gpu {
         }
         // A cursor of a colour is drawn as the rest is. One without is the
         // last instance, which inverts what it covers.
-        if let Some(cursor) = frame.cursor {
+        if let Some(cursor) = frame.cursor.filter(|_| repaint.cursor) {
             match cursor.color {
                 Some(color) => {
                     push(&mut out, quad(cursor.area), [0.0; 4], rgba(color), 0.0);
@@ -795,25 +861,19 @@ impl Gpu {
                 None => push(&mut out, quad(cursor.area), [0.0; 4], [1.0; 4], 0.0),
             }
         }
-        Ok(out)
+        Ok(Instances {
+            floats: out,
+            opaque,
+        })
     }
 
-    /// The backgrounds of a row and the bands of pictures in it.
-    fn build_background(
+    /// The bands of pictures in a row.
+    fn build_pictures(
         &mut self,
         row: &Row,
         images: &Images,
         out: &mut Vec<f32>,
     ) -> Result<(), Full> {
-        for background in &row.backgrounds {
-            push(
-                out,
-                quad(background.rect),
-                [0.0; 4],
-                rgba(background.color),
-                0.0,
-            );
-        }
         // Nothing of a picture shows outside the row or the window.
         let clip = (
             row.area.x as i32,
@@ -960,8 +1020,19 @@ impl Gpu {
         Ok(pixels)
     }
 
-    /// Draws the instances into a view of the target.
-    fn draw(&mut self, view: &wgpu::TextureView, frame: &Frame, floats: &[f32]) {
+    /// Draws the instances into a view, over what is there or, when
+    /// `clear`, over the frame's background. A cursor that inverts what it
+    /// covers is the last instance, when `inverted`.
+    fn draw(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        view: &wgpu::TextureView,
+        frame: &Frame,
+        instances: &Instances,
+        clear: bool,
+        inverted: bool,
+    ) {
+        let floats = &instances.floats;
         let count = (floats.len() / INSTANCE_FLOATS) as u64;
         if count > self.capacity {
             self.capacity = count.next_power_of_two();
@@ -975,12 +1046,18 @@ impl Gpu {
             .collect();
         self.queue.write_buffer(&self.globals, 0, &size);
 
-        // A cursor that inverts is the last instance, drawn another way.
-        let cursor = u64::from(frame.cursor.is_some_and(|cursor| cursor.color.is_none()));
+        let cursor = u64::from(inverted);
         let background = rgba(frame.background);
-        let mut encoder = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        let load = if clear {
+            wgpu::LoadOp::Clear(wgpu::Color {
+                r: f64::from(background[0]),
+                g: f64::from(background[1]),
+                b: f64::from(background[2]),
+                a: 1.0,
+            })
+        } else {
+            wgpu::LoadOp::Load
+        };
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("frame"),
@@ -989,12 +1066,7 @@ impl Gpu {
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color {
-                            r: f64::from(background[0]),
-                            g: f64::from(background[1]),
-                            b: f64::from(background[2]),
-                            a: 1.0,
-                        }),
+                        load,
                         store: wgpu::StoreOp::Store,
                     },
                 })],
@@ -1002,14 +1074,41 @@ impl Gpu {
             });
             pass.set_bind_group(0, &self.bindings, &[]);
             pass.set_vertex_buffer(0, self.instances.slice(..));
+            let opaque = instances.opaque as u32;
+            if opaque > 0 {
+                pass.set_pipeline(&self.opaque);
+                pass.draw(0..4, 0..opaque);
+            }
             pass.set_pipeline(&self.pipeline);
-            pass.draw(0..4, 0..(count - cursor) as u32);
-            if cursor > 0 {
+            if count - cursor > u64::from(opaque) {
+                pass.draw(0..4, opaque..(count - cursor) as u32);
+            }
+            if cursor > 0 && count > 0 {
                 pass.set_pipeline(&self.invert);
                 pass.draw(0..4, (count - 1) as u32..count as u32);
             }
         }
-        self.queue.submit([encoder.finish()]);
+    }
+
+    /// A texture of the size of the window that is drawn on, copied from
+    /// and copied into.
+    fn texture(&self, label: &str) -> wgpu::Texture {
+        self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some(label),
+            size: wgpu::Extent3d {
+                width: self.width,
+                height: self.height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: self.format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                | wgpu::TextureUsages::COPY_SRC
+                | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        })
     }
 }
 
@@ -1041,29 +1140,24 @@ impl Backend for Gpu {
         if width == 0 || height == 0 {
             return;
         }
-        match &mut self.target {
-            Target::Window { surface, config } => {
+        let copies = match &mut self.target {
+            Target::Window {
+                surface,
+                config,
+                copies,
+            } => {
                 config.width = width;
                 config.height = height;
                 surface.surface().configure(&self.device, config);
+                *copies
             }
-            Target::Texture(texture) => {
-                *texture = Some(self.device.create_texture(&wgpu::TextureDescriptor {
-                    label: Some("picture"),
-                    size: wgpu::Extent3d {
-                        width,
-                        height,
-                        depth_or_array_layers: 1,
-                    },
-                    mip_level_count: 1,
-                    sample_count: 1,
-                    dimension: wgpu::TextureDimension::D2,
-                    format: self.format,
-                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-                    view_formats: &[],
-                }));
+            Target::Texture(_) => {
+                let texture = self.texture("picture");
+                self.target = Target::Texture(Some(texture));
+                true
             }
-        }
+        };
+        self.canvas = copies.then(|| self.texture("canvas"));
     }
 
     fn forget_glyphs(&mut self) {
@@ -1074,59 +1168,120 @@ impl Backend for Gpu {
         if self.width == 0 || self.height == 0 {
             return None;
         }
-        let same =
-            !frame.full && frame.changed.is_empty() && frame.cursor == self.drawn_cursor.as_ref();
-        if same && !self.lost {
+        // Without a canvas the window's picture is not kept: each paint
+        // draws it whole.
+        let full = frame.full || self.lost || self.canvas.is_none();
+        let repaint = self.kept.repaint(frame, full, glyphs);
+        if repaint.is_empty() {
             return None;
         }
-        // When the atlas is full it is emptied and the frame built again
-        // with only the glyphs that the frame itself has. A frame with
-        // more glyphs than the atlas holds is drawn without some.
-        let floats = match self.build(frame, glyphs) {
+        // When the atlas is full it is emptied and what is to be drawn
+        // built again, with only the glyphs that it has. More glyphs than
+        // the atlas holds are drawn without some. What is on the canvas
+        // stays as it is.
+        let floats = match self.build(frame, &repaint, glyphs) {
             Ok(floats) => floats,
             Err(Full) => {
                 self.atlas.clear();
                 self.pictures.clear();
-                self.build(frame, glyphs).unwrap_or_default()
+                self.build(frame, &repaint, glyphs).unwrap_or_default()
             }
         };
+        let inverted = repaint.cursor && frame.cursor.is_some_and(|cursor| cursor.color.is_none());
 
-        match &self.target {
-            Target::Texture(Some(texture)) => {
-                let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-                self.draw(&view, frame, &floats);
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        let shown = match &self.target {
+            Target::Texture(None) => {
+                self.lost = true;
+                return None;
             }
-            Target::Texture(None) => return None,
-            Target::Window { surface, config } => {
-                let texture = match surface.surface().get_current_texture() {
-                    wgpu::CurrentSurfaceTexture::Success(texture)
-                    | wgpu::CurrentSurfaceTexture::Suboptimal(texture) => texture,
-                    // The window is not what the surface was set up for:
-                    // set it up again, and draw when next asked.
-                    wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
-                        surface.surface().configure(&self.device, config);
-                        self.lost = true;
-                        return None;
-                    }
-                    _ => {
-                        self.lost = true;
-                        return None;
-                    }
-                };
-                let view = texture
-                    .texture
-                    .create_view(&wgpu::TextureViewDescriptor::default());
-                self.draw(&view, frame, &floats);
-                self.queue.present(texture);
+            Target::Texture(Some(texture)) => Shown::Texture(texture.clone()),
+            Target::Window {
+                surface, config, ..
+            } => match surface.surface().get_current_texture() {
+                wgpu::CurrentSurfaceTexture::Success(texture)
+                | wgpu::CurrentSurfaceTexture::Suboptimal(texture) => Shown::Window(texture),
+                // The window is not what the surface was set up for: set it
+                // up again, and draw when next asked.
+                wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
+                    surface.surface().configure(&self.device, config);
+                    self.lost = true;
+                    return None;
+                }
+                _ => {
+                    self.lost = true;
+                    return None;
+                }
+            },
+        };
+        let target = match &shown {
+            Shown::Texture(texture) => texture,
+            Shown::Window(texture) => &texture.texture,
+        };
+        match self.canvas.clone() {
+            Some(canvas) => {
+                let view = canvas.create_view(&wgpu::TextureViewDescriptor::default());
+                self.draw(&mut encoder, &view, frame, &floats, full, inverted);
+                encoder.copy_texture_to_texture(
+                    canvas.as_image_copy(),
+                    target.as_image_copy(),
+                    canvas.size(),
+                );
+            }
+            None => {
+                let view = target.create_view(&wgpu::TextureViewDescriptor::default());
+                self.draw(&mut encoder, &view, frame, &floats, true, inverted);
             }
         }
-        self.drawn_cursor = frame.cursor.cloned();
+        self.queue.submit([encoder.finish()]);
+        if let Shown::Window(texture) = shown {
+            self.queue.present(texture);
+        }
         self.lost = false;
-        Some(Rect {
-            x: 0,
-            y: 0,
-            w: self.width,
-            h: self.height,
+
+        // What changed, as the software backend says it.
+        let mut damage: Option<Rect> = None;
+        let mut add = |rect: Rect| damage = Some(damage.map_or(rect, |old| old.union(rect)));
+        if full {
+            add(Rect {
+                x: 0,
+                y: 0,
+                w: self.width,
+                h: self.height,
+            });
+        }
+        for (row, _) in frame
+            .rows
+            .iter()
+            .zip(&repaint.rows)
+            .filter(|(_, again)| **again)
+        {
+            add(row.area);
+        }
+        if let Some(cursor) = frame.cursor.filter(|_| repaint.cursor) {
+            add(cursor.cell);
+        }
+        damage.map(|rect| Rect {
+            w: rect.w.min(self.width.saturating_sub(rect.x)),
+            h: rect.h.min(self.height.saturating_sub(rect.y)),
+            ..rect
         })
     }
+}
+
+/// What is drawn of a frame, as instances of a quad.
+#[derive(Default)]
+struct Instances {
+    floats: Vec<f32>,
+    /// How many of them, at the start, are opaque rectangles, which are
+    /// drawn without blending.
+    opaque: usize,
+}
+
+/// Where a paint is shown.
+enum Shown {
+    Texture(wgpu::Texture),
+    Window(wgpu::SurfaceTexture),
 }

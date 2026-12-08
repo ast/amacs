@@ -8,7 +8,7 @@
 use std::path::PathBuf;
 
 use amacs_core::Editor;
-use amacs_gui::render::{Fonts, Gpu, Renderer, Software};
+use amacs_gui::render::{Fonts, Gpu, Rect, Renderer, Software};
 use amacs_proto::{InputEvent, Key, SubpixelOrder, parse_keys};
 
 const FONT_PX: f32 = 16.0;
@@ -25,6 +25,8 @@ struct Pair {
     editor: Editor,
     cpu: Renderer<Software>,
     gpu: Renderer<Gpu>,
+    /// What the GPU drew afresh in the last check.
+    drawn: Option<Rect>,
 }
 
 impl Pair {
@@ -51,6 +53,7 @@ impl Pair {
             editor: Editor::new(cols, rows),
             cpu: Renderer::with_backend(fonts(FONT_PX), Software::default()).with_subpixel(order),
             gpu: Renderer::with_backend(fonts(FONT_PX), gpu).with_subpixel(order),
+            drawn: None,
         };
         let (cell_w, cell_h) = pair.cpu.cell_size();
         pair.resize(u32::from(cols) * cell_w, u32::from(rows) * cell_h);
@@ -75,7 +78,7 @@ impl Pair {
         self.cpu.apply(&ops);
         self.gpu.apply(&ops);
         self.cpu.paint();
-        self.gpu.paint();
+        self.drawn = self.gpu.paint();
         let cpu = self.cpu.pixels();
         let gpu = self
             .gpu
@@ -139,12 +142,18 @@ fn the_gpu_draws_what_the_cpu_draws() {
         pair.keys(keys);
         pair.check(keys);
     }
+    // A char typed draws its row and the mode line again, and what is
+    // between them is said as drawn too, but not the whole window.
+    let (_, height) = pair.cpu.size();
     for c in "typed != here".chars() {
         pair.editor.handle_event(InputEvent::Key(Key::char(c)));
         pair.check("typing");
+        let drawn = pair.drawn.expect("a typed char is drawn");
+        assert!(drawn.y > 0 && drawn.h < height, "typing drew {drawn:?}");
     }
     // Nothing happened: both have nothing to do, and the picture stays.
     pair.check("idle");
+    assert_eq!(pair.drawn, None, "nothing is drawn when idle");
 
     // A picture, with pixels that are clear and half clear, under a line,
     // and the window scrolled into the middle of it.
