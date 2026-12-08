@@ -342,3 +342,33 @@ fn the_windows_that_show_a_buffer_are_found() {
         "#t"
     );
 }
+
+#[test]
+fn records_and_hash_tables_go_through_the_editor_as_themselves() {
+    let mut h = Harness::new(60, 8);
+    h.eval(
+        r#"(define-record-type point (make-point x y) point? (x point-x) (y point-y set-point-y!))
+           (define table (make-hash-table))
+           (hash-table-set! table 'a 1)
+           (define p (make-point 1 2))
+           (define-option 'my-table #f "A table, for the test.")
+           (define-option 'my-point #f "A record, for the test.")
+           (set-option! 'my-table table)
+           (set-local! 'my-point p)"#,
+    );
+    // The same objects come back, not copies: a change made to one after
+    // it went in shows in what comes out.
+    h.eval("(hash-table-set! table 'b 2) (set-point-y! p 5)");
+    assert_eq!(h.eval("(eq? (option 'my-table) table)"), "#t");
+    assert_eq!(h.eval("(hash-table-ref (option 'my-table) 'b)"), "2");
+    assert_eq!(h.eval("(eq? (option 'my-point) p)"), "#t");
+    assert_eq!(h.eval("(point-y (option 'my-point))"), "5");
+    // They live as long as the editor holds them, through collections,
+    // which enough garbage brings about.
+    h.eval(
+        "(set! table #f) (set! p #f)
+         (do ((i 0 (+ i 1))) ((= i 300000)) (list i i i))",
+    );
+    assert_eq!(h.eval("(hash-table-ref (option 'my-table) 'a)"), "1");
+    assert_eq!(h.eval("(point? (option 'my-point))"), "#t");
+}

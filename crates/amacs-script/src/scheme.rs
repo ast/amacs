@@ -7,7 +7,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use amacs_core::{Editor, ScriptCall, ScriptFn, ScriptOutcome, ScriptTarget, Value};
+use amacs_core::{Editor, ScriptCall, ScriptFn, ScriptObject, ScriptOutcome, ScriptTarget, Value};
 use amacs_scheme::{Core, Error, Object, Outcome, Report, Rooted, Vm};
 
 use crate::api::API;
@@ -49,6 +49,17 @@ fn from_scheme(core: &Core, value: Scheme) -> Result<Value, Error> {
                     .collect::<Result<_, _>>()?,
             ),
             _ if core.is_procedure(value) => Value::Func(ScriptFn(Rc::new(core.root(value)))),
+            // What the editor does not look into it keeps, and gives back
+            // as the same object.
+            Some(
+                Object::Table(_)
+                | Object::Record { .. }
+                | Object::RecordType { .. }
+                | Object::Error(_)
+                | Object::Parameter { .. }
+                | Object::Fiber(_)
+                | Object::Foreign(_),
+            ) => Value::Object(ScriptObject(Rc::new(core.root(value)))),
             _ => {
                 return Err(Error::new(format!(
                     "the editor cannot use this value: {}",
@@ -75,6 +86,11 @@ fn to_scheme(core: &mut Core, value: &Value) -> Scheme {
             .downcast_ref::<Rooted>()
             .map(Rooted::value)
             // Not a procedure of this interpreter.
+            .unwrap_or(Scheme::Void),
+        Value::Object(ScriptObject(object)) => object
+            .downcast_ref::<Rooted>()
+            .map(Rooted::value)
+            // Not an object of this interpreter.
             .unwrap_or(Scheme::Void),
     }
 }
