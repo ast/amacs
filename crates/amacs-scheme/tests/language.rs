@@ -1117,3 +1117,70 @@ fn optional_and_keyword_parameters() {
     );
     assert!(run("(define (f #:width a) a)").contains("#:width is not one of"));
 }
+
+#[test]
+fn a_module_keeps_its_own_names() {
+    let mut vm = Vm::new();
+    let shapes = r#"
+        (module shapes (export area describe-shape))
+        ;; Uses what is defined further down.
+        (define (area s) (* (side s) (side s) factor))
+        (define (describe-shape s) (string-append "a square of " (number->string (area s))))
+        (define factor 1)
+        (define-record-type square (make-square side) square? (side side))
+        (define-syntax twice (syntax-rules () ((_ x) (* 2 x))))
+        (define (double-area s) (twice (area s)))
+        (define counter 0)
+        (define (count!) (set! counter (+ counter 1)) counter)
+    "#;
+    run_in(&mut vm, shapes);
+    assert_eq!(
+        run_in(&mut vm, "shapes:count!"),
+        "#<procedure shapes:count!>"
+    );
+    // Exported names are plain; the others have the module's name before
+    // them and are not there by their short names.
+    assert_eq!(run_in(&mut vm, "(area (shapes:make-square 3))"), "9");
+    assert_eq!(
+        run_in(&mut vm, "(describe-shape (shapes:make-square 2))"),
+        "\"a square of 4\""
+    );
+    assert!(run_in(&mut vm, "factor").contains("unbound variable: factor"));
+    assert!(run_in(&mut vm, "(make-square 1)").contains("unbound variable: make-square"));
+    assert_eq!(
+        run_in(&mut vm, "(shapes:double-area (shapes:make-square 1))"),
+        "2"
+    );
+    assert_eq!(
+        run_in(&mut vm, "(procedure-name shapes:double-area)"),
+        "shapes:double-area"
+    );
+    assert!(run_in(&mut vm, "(describe 'shapes:factor)").contains("shapes:factor"));
+
+    // Another module may have names of the same short names.
+    run_in(
+        &mut vm,
+        "(module other (export other-area)) (define factor 100) (define (other-area) factor)",
+    );
+    assert_eq!(
+        run_in(&mut vm, "(list (other-area) shapes:factor)"),
+        "(100 1)"
+    );
+
+    // Code from elsewhere can work inside the module: redefine a private
+    // procedure, add one, and assign to a private variable.
+    run_in(
+        &mut vm,
+        "(in-module shapes (define factor 10) (define (helper) (* factor 3)))",
+    );
+    assert_eq!(run_in(&mut vm, "(area (shapes:make-square 1))"), "10");
+    assert_eq!(run_in(&mut vm, "(shapes:helper)"), "30");
+    assert!(run_in(&mut vm, "helper").contains("unbound variable: helper"));
+    assert_eq!(run_in(&mut vm, "(shapes:count!) (shapes:count!)"), "2");
+    assert_eq!(run_in(&mut vm, "shapes:counter"), "2");
+
+    // Mistakes are said.
+    assert!(run_in(&mut vm, "(in-module nowhere 1)").contains("there is no module"));
+    assert!(run_in(&mut vm, "(list (module x))").contains("only allowed at the top level"));
+    assert!(run_in(&mut vm, "(module x (exports a))").contains("(export name ...)"));
+}

@@ -60,6 +60,36 @@ Of the 980 tests and test forms in chibi-scheme's R7RS suite, 735 pass; the
 rest exercise the parts listed above. `tests/r7rs.rs` holds the numbers, and
 fails if they get worse.
 
+## Modules
+
+A file that starts with a `module` form keeps the names it defines to
+itself, but for those it exports:
+
+```scheme
+(module shapes (export area))
+(define (area s) (* (side s) (side s)))
+(define (side s) (car s))        ; private: shapes:side at the top level
+```
+
+What the file defines with `define`, `define-values`, `define-record-type`,
+`define-syntax` and `define-syntax-rule` is private unless exported; the
+file's code means the private one where it says the short name, also
+before the definition. What other forms define, such as commands, options
+and modes, is public as it would be anyway.
+
+A private name is still a name of the top level, under the module's name
+and a colon: `(describe 'shapes:side)`, `(apropos "shapes:")` and
+`(trace! 'shapes:side)` work on it, and another file can call it so,
+knowing it reaches inside. There is no `import`: what a module exports is
+there for everyone, as names always were.
+
+`(in-module shapes form ...)` evaluates forms as if they were in the
+module's file, so that `(in-module shapes (define (side s) (cadr s)))`
+redefines the private procedure; a name that it defines anew is private
+too. `eval-last-sexp` and `eval-region` do this by themselves in a buffer
+whose text has a `module` form, and `(buffer-module)` says which module
+that is.
+
 ## Looking at the running program
 
 | Call | Gives |

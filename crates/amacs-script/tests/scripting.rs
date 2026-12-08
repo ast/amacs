@@ -219,6 +219,27 @@ fn eval_buffer_defines_commands_from_the_buffer() {
 }
 
 #[test]
+fn code_of_a_module_is_evaluated_in_it() {
+    let mut h = Harness::new(70, 8);
+    h.session.handle_event(InputEvent::Paste(
+        "(module greet (export greeting))\n\
+         (define (greeting) (string-append \"hello \" (who)))\n\
+         (define (who) \"world\")\n"
+            .to_owned(),
+    ));
+    h.keys("M-x").type_text("eval-buffer").keys("RET");
+    assert_eq!(h.eval("(greeting)"), "\"hello world\"");
+    assert_eq!(h.eval("(buffer-module)"), "greet");
+    // A private procedure written anew in the buffer and evaluated there
+    // is the module's.
+    h.session
+        .handle_event(InputEvent::Paste("(define (who) \"there\")".to_owned()));
+    h.keys("M-x").type_text("eval-last-sexp").keys("RET");
+    assert_eq!(h.eval("(greeting)"), "\"hello there\"");
+    assert_eq!(h.eval("(bound? 'who)"), "#f");
+}
+
+#[test]
 fn a_file_whose_bytes_are_not_its_text_is_read_and_written_by_a_handler() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("notes.md.rev");

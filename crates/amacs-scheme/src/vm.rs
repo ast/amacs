@@ -14,6 +14,7 @@ use crate::error::{Error, Report, TraceFrame};
 use crate::expand::{Macro, Names};
 use crate::fiber::{Cleanup, Fiber, FiberState, Frame, Handler, Restore};
 use crate::heap::Heap;
+use crate::module::Module;
 use crate::reader::read_next;
 use crate::source::{Sources, Span};
 use crate::symbol::Interner;
@@ -76,6 +77,10 @@ pub struct Core {
     global_index: HashMap<Symbol, u32>,
     pub macros: HashMap<Symbol, Rc<Macro>>,
     pub specials: HashMap<Symbol, Special>,
+    /// The modules there are, by name; see [`crate::module`].
+    pub modules: HashMap<Symbol, Rc<Module>>,
+    /// The module each source text is in, by its number.
+    pub file_modules: HashMap<u32, Rc<Module>>,
     /// Documentation given to names that cannot carry their own: macros
     /// and variables.
     pub docs: HashMap<Symbol, String>,
@@ -161,6 +166,8 @@ impl Core {
             globals: Vec::new(),
             global_index: HashMap::new(),
             macros: HashMap::new(),
+            modules: HashMap::new(),
+            file_modules: HashMap::new(),
             specials,
             docs: HashMap::new(),
             keywords,

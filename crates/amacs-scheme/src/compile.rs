@@ -7,6 +7,7 @@ use std::rc::Rc;
 
 use crate::error::Error;
 use crate::expand::{Macro, Names};
+use crate::module::{Module, defined_names};
 use crate::source::Span;
 use crate::syntax::{Datum, Ident, Mark, Syntax};
 use crate::value::{Object, Symbol, Value};
@@ -83,7 +84,7 @@ enum Resolved {
     Global(Symbol),
 }
 
-fn resolve(ident: &Ident, env: &Env) -> Resolved {
+fn resolve_in(ident: &Ident, env: &Env) -> Resolved {
     let mut scope = env.clone();
     while let Some(current) = scope {
         match current.find(ident) {
@@ -95,7 +96,7 @@ fn resolve(ident: &Ident, env: &Env) -> Resolved {
     // A name a macro introduced means what it meant where the macro was
     // defined.
     match &ident.mark {
-        Some(mark) => resolve(
+        Some(mark) => resolve_in(
             &Ident {
                 name: ident.name,
                 mark: mark.inner.clone(),
@@ -135,6 +136,8 @@ pub enum Special {
     LetStarValues,
     DefineValues,
     Import,
+    Module,
+    InModule,
 }
 
 pub const SPECIAL_FORMS: &[(&str, Special)] = &[
@@ -167,6 +170,8 @@ pub const SPECIAL_FORMS: &[(&str, Special)] = &[
     ("let*-values", Special::LetStarValues),
     ("define-values", Special::DefineValues),
     ("import", Special::Import),
+    ("module", Special::Module),
+    ("in-module", Special::InModule),
 ];
 
 /// Symbols the compiler compares against, interned once.
@@ -272,6 +277,11 @@ pub struct Compiler<'a> {
     expansions: u32,
     /// How deep in nested expressions the compiler is.
     depth: u32,
+    /// The module whose code this is, if any.
+    module: Option<Rc<Module>>,
+    /// Whether a definition makes a name of the module private, as in
+    /// `in-module`, where no reading of a file says which are.
+    module_adds: bool,
 }
 
 /// What a form in a body turned out to be.
@@ -345,6 +355,30 @@ impl<'a> Compiler<'a> {
             keywords,
             expansions: 0,
             depth: 0,
+            module: None,
+            module_adds: false,
+        }
+    }
+
+    /// What a name means where it is used: a name of the top level is a
+    /// private one of the module, under its long name, if the module has
+    /// it.
+    fn resolve(&self, ident: &Ident, env: &Env) -> Resolved {
+        match resolve_in(ident, env) {
+            Resolved::Global(name) => match &self.module {
+                Some(module) => Resolved::Global(module.global(name)),
+                None => Resolved::Global(name),
+            },
+            other => other,
+        }
+    }
+
+    /// The name of the top level that a definition there of `name` sets.
+    fn defined_name(&mut self, name: Symbol) -> Symbol {
+        match self.module.clone() {
+            Some(module) if self.module_adds => module.make_private(self.core, name),
+            Some(module) => module.global(name),
+            None => name,
         }
     }
 
@@ -432,6 +466,7 @@ impl<'a> Compiler<'a> {
 
     /// Compiles one form of the top level into a function of no arguments.
     pub fn toplevel(&mut self, form: &Syntax) -> Result<Lambda, Error> {
+        self.module = self.core.file_modules.get(&form.span.file).cloned();
         self.enter_function();
         let body = self.toplevel_form(form)?;
         let func = self.funcs.pop().expect("the function entered above");
@@ -468,8 +503,9 @@ impl<'a> Compiler<'a> {
             }
             Special::Define => {
                 let (name, value, _) = self.parse_define(&form, items)?;
-                let slot = self.core.global_slot(name.name);
-                let value = self.named_expr(&value, &None, Some(name.name))?;
+                let global = self.defined_name(name.name);
+                let slot = self.core.global_slot(global);
+                let value = self.named_expr(&value, &None, Some(global))?;
                 self.core.note_definition(slot, form.span);
                 Ok(Expr::DefineGlobal(slot, Box::new(value)))
             }
@@ -487,13 +523,15 @@ impl<'a> Compiler<'a> {
                     let mut steps = Vec::new();
                     let mut tail = Expr::Local(temp.clone());
                     for name in &names {
-                        let slot = compiler.core.global_slot(name.name);
+                        let global = compiler.defined_name(name.name);
+                        let slot = compiler.core.global_slot(global);
                         let car = compiler.call_global("car", vec![tail_clone(&tail)], form.span);
                         steps.push(Expr::DefineGlobal(slot, Box::new(car)));
                         tail = compiler.call_global("cdr", vec![tail], form.span);
                     }
                     if let Some(rest) = &rest {
-                        let slot = compiler.core.global_slot(rest.name);
+                        let global = compiler.defined_name(rest.name);
+                        let slot = compiler.core.global_slot(global);
                         steps.push(Expr::DefineGlobal(slot, Box::new(tail)));
                     }
                     Ok(Expr::Begin(steps))
@@ -507,8 +545,30 @@ impl<'a> Compiler<'a> {
                     .ident()
                     .ok_or_else(|| error("the name of a macro must be an identifier", name))?;
                 let defined = Macro::parse(name.name, spec, None, &self.keywords.names)?;
-                self.core.macros.insert(name.name, Rc::new(defined));
+                let global = self.defined_name(name.name);
+                self.core.macros.insert(global, Rc::new(defined));
                 Ok(Expr::Const(Value::Void))
+            }
+            Special::Module => self.module_form(&form, items),
+            Special::InModule => {
+                let [_, name, body @ ..] = items else {
+                    return Err(error(
+                        "in-module takes the name of a module and forms",
+                        &form,
+                    ));
+                };
+                let module = name
+                    .ident()
+                    .and_then(|ident| self.core.modules.get(&ident.name).cloned())
+                    .ok_or_else(|| error("there is no module of this name", name))?;
+                let saved = (self.module.replace(module), self.module_adds);
+                self.module_adds = true;
+                let forms = body
+                    .iter()
+                    .map(|item| self.toplevel_form(item))
+                    .collect::<Result<Vec<_>, _>>();
+                (self.module, self.module_adds) = saved;
+                Ok(Expr::Begin(forms?))
             }
             Special::DefineRecordType => {
                 let lowered = self.record_type(&form, items)?;
@@ -517,6 +577,56 @@ impl<'a> Compiler<'a> {
             Special::Import => Ok(Expr::Const(Value::Void)),
             _ => self.expr(&form, &None),
         }
+    }
+
+    /// `(module name (export name ...))`: the source text it is in is the
+    /// module's from here on. See [`crate::module`].
+    fn module_form(&mut self, form: &Syntax, items: &[Syntax]) -> Result<Expr, Error> {
+        let (name, exports) = match items {
+            [_, name] => (name, &[][..]),
+            [_, name, exports] => {
+                let parts = exports.list().unwrap_or_default();
+                let is_export = parts
+                    .first()
+                    .and_then(Syntax::ident)
+                    .is_some_and(|head| self.core.symbols.name(head.name) == "export");
+                if !is_export {
+                    return Err(error(
+                        "a module's names are given as (export name ...)",
+                        exports,
+                    ));
+                }
+                (name, &parts[1..])
+            }
+            _ => {
+                return Err(error("module takes a name and (export name ...)", form));
+            }
+        };
+        let name = name
+            .ident()
+            .ok_or_else(|| error("the name of a module must be an identifier", name))?
+            .name;
+        let exports = exports
+            .iter()
+            .map(|export| {
+                export
+                    .ident()
+                    .map(|ident| ident.name)
+                    .ok_or_else(|| error("an exported name must be an identifier", export))
+            })
+            .collect::<Result<_, _>>()?;
+        let module = Rc::new(Module {
+            name,
+            exports,
+            private: Default::default(),
+        });
+        let file = form.span.file;
+        for defined in defined_names(self.core, file, form.span.end as usize) {
+            module.make_private(self.core, defined);
+        }
+        self.core.modules.insert(name, module.clone());
+        self.core.file_modules.insert(file, module);
+        Ok(Expr::Const(Value::Void))
     }
 
     /// Binds a temporary to `value` and compiles what `body` makes of it.
@@ -550,7 +660,7 @@ impl<'a> Compiler<'a> {
     fn special_form<'s>(&self, form: &'s Syntax, env: &Env) -> Option<(Special, &'s [Syntax])> {
         let items = form.list()?;
         let head = items.first()?.ident()?;
-        match resolve(head, env) {
+        match self.resolve(head, env) {
             Resolved::Global(name) if !self.core.macros.contains_key(&name) => {
                 Some((*self.core.specials.get(&name)?, items))
             }
@@ -561,7 +671,7 @@ impl<'a> Compiler<'a> {
     /// The macro a form is a use of, if it is one.
     fn macro_use(&self, form: &Syntax, env: &Env) -> Option<Rc<Macro>> {
         let head = form.list()?.first()?.ident()?;
-        match resolve(head, env) {
+        match self.resolve(head, env) {
             Resolved::Macro(found) => Some(found),
             Resolved::Global(name) => self.core.macros.get(&name).cloned(),
             Resolved::Var(_) => None,
@@ -581,7 +691,7 @@ impl<'a> Compiler<'a> {
             }
             let mark = self.core.fresh_mark();
             let names = self.keywords.names;
-            let is_bound = |ident: &Ident| matches!(resolve(ident, env), Resolved::Var(_));
+            let is_bound = |ident: &Ident| matches!(self.resolve(ident, env), Resolved::Var(_));
             form = found.expand(&form, mark, &names, &is_bound)?;
         }
         Ok(form)
@@ -620,7 +730,7 @@ impl<'a> Compiler<'a> {
             Datum::Str(_) | Datum::Keyword(_) | Datum::Vector(_) => {
                 Ok(Expr::Const(self.core.datum_value(form)))
             }
-            Datum::Ident(ident) => match resolve(ident, env) {
+            Datum::Ident(ident) => match self.resolve(ident, env) {
                 Resolved::Var(var) => {
                     self.refer(&var);
                     Ok(if var.recursive {
@@ -717,6 +827,10 @@ impl<'a> Compiler<'a> {
                 form,
             )),
             Special::Import => Ok(Expr::Const(Value::Void)),
+            Special::Module | Special::InModule => Err(error(
+                "module and in-module are only allowed at the top level",
+                form,
+            )),
             Special::Set => {
                 let [_, target, value] = items else {
                     return Err(error("set! takes a variable and a value", form));
@@ -724,7 +838,7 @@ impl<'a> Compiler<'a> {
                 let ident = target
                     .ident()
                     .ok_or_else(|| error("set! needs a variable to assign to", target))?;
-                match resolve(ident, env) {
+                match self.resolve(ident, env) {
                     Resolved::Var(var) => {
                         self.refer(&var);
                         var.mutated.set(true);
@@ -1457,7 +1571,7 @@ impl<'a> Compiler<'a> {
             .ok_or_else(|| error("a cond clause is a test followed by expressions", clause))?;
         let is = |syntax: &Syntax, name: Symbol| {
             syntax.ident().is_some_and(|ident| {
-                ident.name == name && !matches!(resolve(ident, env), Resolved::Var(_))
+                ident.name == name && !matches!(resolve_in(ident, env), Resolved::Var(_))
             })
         };
         if is(&parts[0], self.keywords.else_) {

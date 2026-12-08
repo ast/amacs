@@ -20,6 +20,7 @@ mod error;
 mod expand;
 mod fiber;
 mod heap;
+mod module;
 mod printer;
 mod reader;
 mod source;

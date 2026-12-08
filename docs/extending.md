@@ -8,6 +8,10 @@ describes the language.
 `runtime/lib/avy.scm` is a whole feature written this way, and a model for
 others: jumping to places on screen by label, in 200 lines.
 
+A file of code can keep its helpers to itself by starting with
+`(module name (export ...))`; see "Modules" in `docs/scheme.md`. Its
+commands, options and modes are public all the same.
+
 ## Commands
 
 ```scheme
