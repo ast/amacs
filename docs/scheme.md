@@ -29,9 +29,14 @@ The dialect is R7RS-small with these differences:
   is in progress. Coroutines (`make-coroutine`, `coroutine-resume`, `yield`)
   cover what full continuations are otherwise used for.
 - Strings cannot be changed in place, and positions in them count chars.
-- There are no ports, bytevectors, libraries or environments. `display` and
-  its like write to a buffer that the host takes; in the editor it ends up
-  in `*Messages*`. `with-output-to-string` collects it instead.
+- Ports read strings, bytevectors and files, and write to strings and
+  bytevectors; a file is read whole when its port is opened, and there are
+  no ports that write files (the editor has `write-file`). `display` and
+  its like write, unless given a port or `current-output-port` is made
+  another, to a buffer that the host takes; in the editor it ends up in
+  `*Messages*`. `with-output-to-string` collects it instead.
+- There are no libraries or environments; modules (below) are this
+  Scheme's own.
 - Brackets can be nested 1000 deep in source text.
 
 Beyond the standard: hash tables that keep insertion order, `string-split`,
@@ -56,7 +61,7 @@ error that names those it does, unless there is a `#:rest`, which gets
 every further argument, keywords among them. `describe` and
 `procedure-parameters` show the parameters as written.
 
-Of the 980 tests and test forms in chibi-scheme's R7RS suite, 735 pass; the
+Of the 988 tests and test forms in chibi-scheme's R7RS suite, 912 pass; the
 rest exercise the parts listed above. `tests/r7rs.rs` holds the numbers, and
 fails if they get worse.
 

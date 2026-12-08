@@ -397,6 +397,41 @@ for. Anything else is returned as it is."
 
 ;;; Output
 
+(define current-output-port
+  (make-parameter (%console-port)))
+(set-documentation! 'current-output-port
+  "The port that display and its like write to when they are given none:
+the output that the editor takes, unless parameterize says otherwise.")
+(define current-error-port
+  (make-parameter (%console-port)))
+(set-documentation! 'current-error-port
+  "The port for errors, which is the same output as current-output-port.")
+(define current-input-port
+  (make-parameter (open-input-string "")))
+(set-documentation! 'current-input-port
+  "The port that read and its like read from when they are given none:
+one with nothing in it, unless parameterize says otherwise.")
+
+(define (call-with-port port proc)
+  "Calls proc with port, closes the port and returns what proc returned."
+  (call-with-values (lambda () (proc port))
+    (lambda results
+      (close-port port)
+      (apply values results))))
+
+(define (call-with-input-file name proc)
+  "Calls proc with a port that reads the file, and closes it after."
+  (call-with-port (open-input-file name) proc))
+
+(define (with-input-from-file name thunk)
+  "Calls thunk with current-input-port reading the file."
+  (let ((port (open-input-file name)))
+    (parameterize ((current-input-port port))
+      (call-with-values thunk
+        (lambda results
+          (close-port port)
+          (apply values results))))))
+
 (define (with-output-to-string thunk)
   "Calls thunk and returns what it wrote with display and its like, as a
 string, instead of letting it out."

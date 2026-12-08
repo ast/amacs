@@ -115,6 +115,21 @@ impl Printer<'_> {
                     deep(|| self.items(items));
                     self.out.push(')');
                 }
+                Object::Port(port) => {
+                    self.out
+                        .push_str(match (port.is_input(), port.is_binary()) {
+                            (true, false) => "#<input port>",
+                            (true, true) => "#<binary input port>",
+                            (false, false) => "#<output port>",
+                            (false, true) => "#<binary output port>",
+                        })
+                }
+                Object::Bytevector(bytes) => {
+                    self.out.push_str("#u8(");
+                    let shown: Vec<String> = bytes.iter().map(u8::to_string).collect();
+                    self.out.push_str(&shown.join(" "));
+                    self.out.push(')');
+                }
                 Object::Closure(closure) => match closure.proto.name {
                     Some(name) => {
                         let _ = write!(self.out, "#<procedure {}>", core.symbols.name(name));

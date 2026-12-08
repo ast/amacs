@@ -790,6 +790,7 @@ impl Vm {
                     irritants: error.irritants,
                     trace,
                     span: error.span,
+                    kind: error.kind,
                 })))
             }
         };
@@ -1139,6 +1140,7 @@ impl Vm {
                     irritants,
                     trace,
                     span: None,
+                    kind: crate::error::ErrorKind::Other,
                 })));
                 self.raise(payload, false)?;
                 Ok(Flow::Frame)

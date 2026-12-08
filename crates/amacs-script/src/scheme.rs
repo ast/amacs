@@ -73,6 +73,8 @@ fn from_scheme(core: &Core, value: Scheme) -> Result<Value, Error> {
             // as the same object.
             Some(
                 Object::Table(_)
+                | Object::Bytevector(_)
+                | Object::Port(_)
                 | Object::Record { .. }
                 | Object::RecordType { .. }
                 | Object::Error(_)

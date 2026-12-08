@@ -204,6 +204,39 @@ pub struct Table {
     pub entries: IndexMap<Key, (Value, Value)>,
 }
 
+/// Where `read` and its like take from, or `write` and its like put to.
+pub struct Port {
+    pub kind: PortKind,
+    pub open: bool,
+}
+
+pub enum PortKind {
+    /// The chars of a text, from a byte offset in it on.
+    TextIn { text: Rc<str>, pos: usize },
+    /// What is written, kept as text.
+    TextOut(String),
+    /// Bytes, from an offset in them on.
+    BytesIn { bytes: Rc<[u8]>, pos: usize },
+    /// What is written, kept as bytes.
+    BytesOut(Vec<u8>),
+    /// The output that the program which embeds the interpreter takes:
+    /// where `display` and its like write unless told otherwise.
+    Console,
+}
+
+impl Port {
+    pub fn is_input(&self) -> bool {
+        matches!(
+            self.kind,
+            PortKind::TextIn { .. } | PortKind::BytesIn { .. }
+        )
+    }
+
+    pub fn is_binary(&self) -> bool {
+        matches!(self.kind, PortKind::BytesIn { .. } | PortKind::BytesOut(_))
+    }
+}
+
 /// An error as a Scheme value.
 pub struct ErrorObject {
     pub message: String,
@@ -214,12 +247,15 @@ pub struct ErrorObject {
     /// than where the innermost call had got to: in code being read or
     /// compiled.
     pub span: Option<crate::source::Span>,
+    pub kind: crate::error::ErrorKind,
 }
 
 pub enum Object {
     Pair(Value, Value),
     Str(String),
     Vector(Vec<Value>),
+    Bytevector(Vec<u8>),
+    Port(Box<Port>),
     Closure(Closure),
     Native(Rc<Native>),
     /// A variable that is both captured by a closure and assigned to.
@@ -255,6 +291,8 @@ impl Object {
             Object::Pair(..) => "pair",
             Object::Str(_) => "string",
             Object::Vector(_) => "vector",
+            Object::Bytevector(_) => "bytevector",
+            Object::Port(_) => "port",
             Object::Closure(_) | Object::Native(_) => "procedure",
             Object::Cell(_) => "cell",
             Object::Table(_) => "hash table",

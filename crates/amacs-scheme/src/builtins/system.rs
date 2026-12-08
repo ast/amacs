@@ -484,6 +484,25 @@ pub(super) fn install(core: &mut Core) {
             )))
         },
     );
+    for (name, kind, doc) in [
+        (
+            "read-error?",
+            crate::error::ErrorKind::Read,
+            "(read-error? x) Whether x is an error of read, about text that is not a datum.",
+        ),
+        (
+            "file-error?",
+            crate::error::ErrorKind::File,
+            "(file-error? x) Whether x is an error about a file that could not be opened or read.",
+        ),
+    ] {
+        core.define_native(name, 1, Some(1), doc, move |core, args| {
+            Ok(Value::Bool(matches!(
+                core.object(args[0]),
+                Some(Object::Error(error)) if error.kind == kind
+            )))
+        });
+    }
     core.define_native(
         "error-object-message",
         1,
@@ -584,62 +603,6 @@ pub(super) fn install(core: &mut Core) {
 
     // Output
 
-    core.define_native(
-        "display",
-        1,
-        Some(2),
-        "(display x) Writes x for people to read: strings without quotes.",
-        |core, args| {
-            let shown = core.display(args[0]);
-            core.output.push_str(&shown);
-            Ok(Value::Void)
-        },
-    );
-    for name in ["write", "write-shared", "write-simple"] {
-        core.define_native(
-            name,
-            1,
-            Some(2),
-            "(write x) Writes x so that it can be read back: strings with quotes.",
-            |core, args| {
-                let shown = core.write(args[0]);
-                core.output.push_str(&shown);
-                Ok(Value::Void)
-            },
-        );
-    }
-    core.define_native(
-        "newline",
-        0,
-        Some(1),
-        "(newline) Ends the line of output.",
-        |core, _| {
-            core.output.push('\n');
-            Ok(Value::Void)
-        },
-    );
-    core.define_native(
-        "write-string",
-        1,
-        Some(2),
-        "(write-string string) Writes the string.",
-        |core, args| {
-            let string = text(core, "write-string", args[0])?.to_owned();
-            core.output.push_str(&string);
-            Ok(Value::Void)
-        },
-    );
-    core.define_native(
-        "write-char",
-        1,
-        Some(2),
-        "(write-char char) Writes the char.",
-        |core, args| {
-            let c = super::character(core, "write-char", args[0])?;
-            core.output.push(c);
-            Ok(Value::Void)
-        },
-    );
     core.define_native(
         "%output-mark",
         0,

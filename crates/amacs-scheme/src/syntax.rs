@@ -60,6 +60,7 @@ pub enum Datum {
     /// A list that ends in something other than the empty list.
     Dotted(Vec<Syntax>, Box<Syntax>),
     Vector(Vec<Syntax>),
+    Bytevector(Vec<u8>),
 }
 
 /// A datum and where it was read.

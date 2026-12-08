@@ -1,9 +1,11 @@
 //! The procedures that are written in Rust.
 
+mod bytes;
 mod data;
 mod json;
 mod lists;
 mod numbers;
+mod ports;
 mod system;
 mod text;
 
@@ -19,8 +21,10 @@ pub(crate) fn install(core: &mut Core) {
     lists::install(core);
     text::install(core);
     data::install(core);
+    bytes::install(core);
     json::install(core);
     system::install(core);
+    ports::install(core);
 }
 
 /// The error for an argument of the wrong kind.
@@ -114,6 +118,7 @@ pub(crate) fn equal(core: &Core, mut a: Value, mut b: Value) -> bool {
         };
         match (left, right) {
             (Object::Str(left), Object::Str(right)) => return left == right,
+            (Object::Bytevector(left), Object::Bytevector(right)) => return left == right,
             (Object::Pair(car_a, cdr_a), Object::Pair(car_b, cdr_b)) => {
                 if !deep(|| equal(core, *car_a, *car_b)) {
                     return false;

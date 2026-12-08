@@ -1184,3 +1184,68 @@ fn a_module_keeps_its_own_names() {
     assert!(run_in(&mut vm, "(list (module x))").contains("only allowed at the top level"));
     assert!(run_in(&mut vm, "(module x (exports a))").contains("(export name ...)"));
 }
+
+#[test]
+fn ports_read_and_write_strings_and_bytes() {
+    // Output goes where it went, unless a port is given or current-output-port
+    // is made another for a while.
+    assert_eq!(
+        run(r#"(with-output-to-string (lambda () (display "a") (write "b") (newline)))"#),
+        "\"a\\\"b\\\"\\n\""
+    );
+    assert_eq!(
+        run(r#"(define out (open-output-string))
+               (display 1 out) (write-char #\- out) (write-string "two" out)
+               (get-output-string out)"#),
+        "\"1-two\""
+    );
+    assert_eq!(
+        run(r#"(define out (open-output-string))
+               (list (with-output-to-string
+                       (lambda () (parameterize ((current-output-port out)) (display "in"))))
+                     (get-output-string out))"#),
+        "(\"\" \"in\")"
+    );
+    // Reading chars, lines and data.
+    assert_eq!(
+        run(
+            r#"(define in (open-input-string "ab\ncd (1 \"x\" #(2)) rest"))
+               (list (read-char in) (peek-char in) (read-line in) (read-string 2 in)
+                     (read in) (read in) (eof-object? (read in)))"#
+        ),
+        "(#\\a #\\b \"b\" \"cd\" (1 \"x\" #(2)) rest #t)"
+    );
+    assert_eq!(
+        run(
+            r#"(parameterize ((current-input-port (open-input-string "42 x")))
+                 (list (read) (read)))"#
+        ),
+        "(42 x)"
+    );
+    // Errors of reading and of files say which they are.
+    assert_eq!(
+        run(r#"(read-error? (guard (e (#t e)) (read (open-input-string ")"))))"#),
+        "#t"
+    );
+    assert_eq!(
+        run(
+            r#"(list (file-error? (guard (e (#t e)) (open-input-file "/no/such/file")))
+                     (file-error? (guard (e (#t e)) (error "other"))))"#
+        ),
+        "(#t #f)"
+    );
+    // Bytes, and text as bytes.
+    assert_eq!(
+        run(r#"(define out (open-output-bytevector))
+               (write-u8 1 out) (write-bytevector (bytevector 2 3 4) out 1)
+               (define in (open-input-bytevector (get-output-bytevector out)))
+               (list (read-u8 in) (read-bytevector 5 in) (eof-object? (read-u8 in))
+                     (utf8->string (string->utf8 "λx")) #u8(255 0))"#),
+        "(1 #u8(3 4) #t \"λx\" #u8(255 0))"
+    );
+    // A closed port is closed.
+    assert!(
+        run(r#"(define p (open-input-string "x")) (close-port p) (read-char p)"#)
+            .contains("closed")
+    );
+}

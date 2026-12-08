@@ -289,10 +289,21 @@ impl Reader<'_> {
     fn hash(&mut self, start: usize) -> Result<Syntax, Error> {
         // Past the `#`.
         match self.peek() {
-            // There are no bytevectors: `#u8(...)` is a vector of numbers.
             Some('u') if self.text[self.pos..].starts_with("u8(") => {
-                self.pos += 2;
-                self.hash(start)
+                self.pos += 3;
+                let list = self.list(start, ')')?;
+                let Datum::List(items) = list.datum else {
+                    return Err(self.error(start, "a bytevector cannot have a dot in it"));
+                };
+                let bytes = items
+                    .iter()
+                    .map(|item| match item.datum {
+                        Datum::Int(byte) => u8::try_from(byte).ok(),
+                        _ => None,
+                    })
+                    .collect::<Option<Vec<u8>>>()
+                    .ok_or_else(|| self.error(start, "a bytevector holds numbers from 0 to 255"))?;
+                Ok(Syntax::new(Datum::Bytevector(bytes), self.span(start)))
             }
             Some('(') => {
                 self.bump();
@@ -481,6 +492,7 @@ mod tests {
             Datum::Str(text) => format!("{text:?}"),
             Datum::Ident(ident) => symbols.name(ident.name).to_owned(),
             Datum::Keyword(name) => format!("#:{}", symbols.name(*name)),
+            Datum::Bytevector(bytes) => format!("#u8{bytes:?}"),
             Datum::List(items) => {
                 let items: Vec<String> = items.iter().map(|item| show(item, symbols)).collect();
                 format!("({})", items.join(" "))
