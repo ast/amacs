@@ -18,8 +18,8 @@ use std::time::{Duration, Instant};
 
 use amacs_core::{EditorEvent, FrameId};
 use amacs_proto::{
-    ClientMsg, EvalFailure, FileSpec, FrameRequest, InputEvent, Key, PROTOCOL_VERSION, ServerMsg,
-    read_msg, socket_path, write_msg,
+    ClientMsg, EvalFailure, FileSpec, FrameRequest, InputEvent, Key, PROTOCOL_VERSION,
+    SELECTION_MAX, ServerMsg, read_msg, socket_path, write_msg,
 };
 use amacs_script::{InterruptHandle, Session};
 use anyhow::{Context, Result, bail};
@@ -70,9 +70,10 @@ struct Server {
     /// it, the one that last had input, since a compositor lets a program
     /// set it only on the strength of input that it was given.
     clipboard_keeper: Option<ConnId>,
-    /// The client whose input is being handled, or was last: the one
-    /// whose pointer it is that carries something.
-    last_input: Option<ConnId>,
+    /// The client that last said what its pointer does: the one that is
+    /// told what the pointer carries, when code says so that runs for no
+    /// client's input.
+    pointer: Option<ConnId>,
 }
 
 /// The listening socket, removed again on drop if this process created it.
@@ -230,7 +231,7 @@ pub fn run(options: &Options) -> Result<ExitCode> {
         conns: HashMap::new(),
         clipboard,
         clipboard_keeper: None,
-        last_input: None,
+        pointer: None,
     };
     let mut last_auto_save = Instant::now();
     let mut last_message = Instant::now();
@@ -351,17 +352,18 @@ impl Server {
         status: u8,
     ) -> Option<JoinHandle<()>> {
         let conn = self.conns.remove(&id)?;
-        if conn.owns_clipboard {
-            self.clipboard.owner_gone();
-        }
-        if self.last_input == Some(id) {
-            self.last_input = None;
+        if self.pointer == Some(id) {
+            self.pointer = None;
         }
         if self.clipboard_keeper == Some(id) {
             self.clipboard_keeper = self
                 .conns
                 .iter()
                 .find_map(|(id, conn)| conn.owns_clipboard.then_some(*id));
+            self.clipboard.set_kept(self.clipboard_keeper.is_some());
+            if self.clipboard_keeper.is_none() {
+                self.session.editor_mut().clipboard_keeper_gone();
+            }
         }
         let _ = conn.out.send(ServerMsg::Exit { message, status });
         let mut editor = self.session.editor_mut();
@@ -375,6 +377,15 @@ impl Server {
 
     fn disconnect(&mut self, id: ConnId) {
         self.finish(id, None, 0);
+    }
+
+    /// Tells a client what its pointer carries, if code has said so since
+    /// this was last done.
+    fn tell_what_the_pointer_carries(&mut self, client: Option<ConnId>) {
+        let carried = self.session.editor_mut().take_drag_payload();
+        if let (Some(payload), Some(id)) = (carried, client) {
+            self.send(id, ServerMsg::DragPayload(payload));
+        }
     }
 
     fn current_frame(&self) -> FrameId {
@@ -467,17 +478,31 @@ impl Server {
                 self.send(id, reply);
             }
             ClientMsg::Edit { files, wait, frame } => self.edit(id, &files, wait, frame),
+            // A program that drives the editor through a frame of its own
+            // is not what keeps the clipboard of a person: it is not sent
+            // what is killed, nor the secrets that are put there.
             ClientMsg::OwnsClipboard => {
                 if let Some(conn) = self.conns.get_mut(&id)
+                    && !conn.headless
                     && !std::mem::replace(&mut conn.owns_clipboard, true)
                 {
-                    self.clipboard.owner_connected();
                     self.clipboard_keeper.get_or_insert(id);
+                    self.clipboard.set_kept(true);
                 }
             }
             // Only a client that keeps the clipboard knows what is on it.
-            ClientMsg::Selection { primary, text } => {
-                if self.conns.get(&id).is_some_and(|conn| conn.owns_clipboard) {
+            // What it saw before it did the editor's newest request is
+            // older than that request, and more text than a selection may
+            // be is not taken.
+            ClientMsg::Selection {
+                primary,
+                text,
+                after,
+            } => {
+                let heeded = self.conns.get(&id).is_some_and(|conn| conn.owns_clipboard)
+                    && self.clipboard.is_news(primary, after);
+                if heeded {
+                    let text = text.filter(|text| text.len() <= SELECTION_MAX);
                     let mut editor = self.session.editor_mut();
                     if primary {
                         editor.primary_selected(text);
@@ -490,7 +515,9 @@ impl Server {
                 if self.conns.get(&id).is_some_and(|conn| conn.owns_clipboard) {
                     self.clipboard_keeper = Some(id);
                 }
-                self.last_input = Some(id);
+                if matches!(event, InputEvent::Mouse(_)) {
+                    self.pointer = Some(id);
+                }
                 if let Some(frame) = frame {
                     let before = self.current_frame();
                     self.session.handle_frame_event(frame, event);
@@ -500,6 +527,10 @@ impl Server {
                         self.restore_frame(before);
                     }
                 }
+                // What the code that ran for this input said the pointer
+                // carries is for this client, and is told before the input
+                // of any other client is handled.
+                self.tell_what_the_pointer_carries(Some(id));
             }
         }
     }
@@ -612,11 +643,9 @@ impl Server {
                 }
             }
         }
-        // What the pointer carries is for the client whose pointer it is.
-        let carried = self.session.editor_mut().take_drag_payload();
-        if let (Some(payload), Some(id)) = (carried, self.last_input) {
-            self.send(id, ServerMsg::DragPayload(payload));
-        }
+        // What code that ran late said the pointer carries, as a command
+        // that waited for something.
+        self.tell_what_the_pointer_carries(self.pointer);
         // What the editor killed or selected goes to the client that
         // keeps the clipboard.
         for request in self.clipboard.take_requests().collect::<Vec<_>>() {

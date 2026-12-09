@@ -93,6 +93,9 @@ editor runs `pre-command-hook` and `post-command-hook` around every command,
 `find-file-hook` when a file is first visited, `before-save-hook` and
 `after-save-hook` around the writing of a buffer to its file,
 `kill-buffer-hook` after a buffer is killed, with its name,
+`change-major-mode-hook` in a buffer that was given another major mode,
+which has taken away the options that the buffer had for itself and left
+its minor modes on,
 `window-size-change-hook` when the text area of a window changes size or
 comes to show another buffer, `after-make-frame-hook` when a client has
 opened a window or a terminal on the editor, with that frame the current
@@ -448,7 +451,10 @@ and without line numbers; `#f`, which it is unless set, is text across the
 window. The margin is made in `text_area` in
 `crates/amacs-core/src/redisplay.rs`, so that drawing, scrolling and the
 column of point all agree on it. A mode that wants a column gives it to its
-buffer with `(set-local! 'body-width 66)` and takes it away with `#f`.
+buffer with `(set-local! 'body-width 66)` and takes it away with
+`(kill-local! 'body-width)`, after which the buffer has the column that
+holds everywhere again. Another major mode takes it away too: a minor mode
+gives it again on `change-major-mode-hook`.
 `writing-mode` is such a mode, in `runtime/lib/writing.scm`: it sets the
 column to `writing-width` columns, and has the options `writing-typewriter`
 and `writing-prose-helpers`.
@@ -744,9 +750,11 @@ goes to the clipboard by way of the kill ring: `(kill-new text)` adds an
 entry, which the clipboard is given when the command is over,
 `(current-kill)` is the newest entry, `(kill-ring-entries)` all of them,
 newest first and with what other programs copied, and `(kill-ring-remove!
-index)` takes one off;
-`(run-after milliseconds thunk)` does that later, and `(cancel-timer!
-timer)` stops what it returned. `(random-bytes n)` gives numbers that are
+index)` takes one off. `C-y` gives the secret while the clipboard holds it
+and nothing was killed since, as a paste anywhere would; `(current-kill)`
+does not, so that no code is handed a secret by the way.
+`(run-after milliseconds thunk)` runs code later, as to clear the
+clipboard, and `(cancel-timer! timer)` stops what it returned. `(random-bytes n)` gives numbers that are
 fit for passwords, which those of `random` are not. `run-process` takes
 environment variables as a fourth argument, a list of lists of a name and a
 value, for programs such as `gpg` that are told where to look that way.

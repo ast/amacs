@@ -789,3 +789,19 @@ fn append_next_kill_adds_to_the_newest_entry() {
     h.keys("C-M-w M-b M-DEL");
     assert_eq!(h.editor.kill_ring_entries(), ["x ", "ytwo"]);
 }
+
+#[test]
+fn yank_pop_after_the_yank_of_a_secret_gives_the_newest_kill() {
+    let mut h = harness();
+    let clipboard = FakeClipboard::default();
+    h.editor.set_clipboard(Box::new(clipboard.clone()));
+    h.type_text("old").keys("M-DEL C-f");
+    h.type_text("new").keys("M-DEL");
+    assert!(h.editor.set_clipboard_secret("hunter2"));
+    h.keys("C-y");
+    assert_eq!(h.buffer_text(), "hunter2");
+    h.keys("M-y");
+    assert_eq!(h.buffer_text(), "new");
+    h.keys("M-y");
+    assert_eq!(h.buffer_text(), "old");
+}

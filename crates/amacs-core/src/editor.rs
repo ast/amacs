@@ -421,6 +421,7 @@ impl Editor {
         }
         self.current_prefix = self.prefix_arg.take();
         self.this_command = Some(name.to_owned());
+        self.kill_ring.begin_command();
         self.keep_goal = false;
         self.keep_mark = false;
         // With functions on the hook that runs before commands, Scheme runs
@@ -840,6 +841,7 @@ impl Editor {
     /// Runs `body` with the bookkeeping of a command called `name`.
     fn execute_with(&mut self, name: &str, body: impl FnOnce(&mut Editor) -> CmdResult) {
         self.this_command = Some(name.to_owned());
+        self.kill_ring.begin_command();
         let buffer = self.window().buffer;
         let tick = self.buffers[buffer].tick();
         let point = self.point();

@@ -439,13 +439,14 @@ impl App {
                 primary,
                 text,
                 secret,
+                number,
             }) => {
                 let which = if primary {
                     Which::Primary
                 } else {
                     Which::Clipboard
                 };
-                self.set_selection(which, text, secret);
+                self.set_selection(which, text, secret, number);
             }
             FromServer::Message(ServerMsg::DragPayload(payload)) => {
                 self.drag_out.carried = payload;

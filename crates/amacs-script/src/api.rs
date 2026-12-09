@@ -506,17 +506,32 @@ pub const API: &[ApiFn] = api! {
         };
     "buffer-modified?" (0, Some(1)) "Whether a buffer has unsaved changes." =>
         |ed, args| Ok(buffer(ed, args, 0)?.is_modified().into());
-    "word-count" (0, Some(2)) "How many words the text between two positions has, or the whole of what can be reached of the buffer: a word is what stands between blanks." =>
+    "word-count" (0, Some(2)) "How many words the text between two positions has, or the whole of what can be reached of the buffer: a word is what stands between blanks. Both positions are given, or neither." =>
         |ed, args| {
-            let (start, end) = match args {
-                [] => {
+            let (start, end) = match args.len() {
+                0 => {
                     let bounds = ed.buffer().bounds();
                     (bounds.start, bounds.end)
                 }
-                _ => (pos(ed, args, 0)?, pos(ed, args, 1)?),
+                2 => (pos(ed, args, 0)?, pos(ed, args, 1)?),
+                _ => {
+                    return Err(CmdError::msg(
+                        "word-count: give both ends of the range, or neither",
+                    ));
+                }
             };
-            let text = ed.text().slice(start.min(end)..start.max(end));
-            Ok(Value::Int(text.split_whitespace().count() as i64))
+            let (start, end) = (start.min(end), start.max(end));
+            // Counted where the text is: a long buffer is not copied for it.
+            let (mut words, mut in_word) = (0, false);
+            for c in ed.text().chars_from(start).take(end - start) {
+                if c.is_whitespace() {
+                    in_word = false;
+                } else if !in_word {
+                    in_word = true;
+                    words += 1;
+                }
+            }
+            Ok(Value::Int(words))
         };
     "buffer-tick" (0, Some(1)) "A number that grows each time the text of a buffer changes: equal ticks mean the same text." =>
         |ed, args| Ok(Value::Int(buffer(ed, args, 0)?.tick() as i64));
@@ -787,7 +802,7 @@ pub const API: &[ApiFn] = api! {
             ed.kill_new(string(args, 0)?.to_owned());
             Ok(Value::Void)
         };
-    "kill-ring-entries" (0, Some(0)) "The strings on the kill ring, newest first, after taking in what another program put on the clipboard." =>
+    "kill-ring-entries" (0, Some(0)) "The strings on the kill ring, newest first. What other programs copied is among them." =>
         |ed, _| Ok(Value::List(ed.kill_ring_entries().into_iter().map(Value::from).collect()));
     "kill-ring-remove!" (1, Some(1)) "Take the entry at an index of the kill ring, counted from 0 for the newest, off it." =>
         |ed, args| {
@@ -895,7 +910,11 @@ pub const API: &[ApiFn] = api! {
                     Some(amacs_proto::DragPayload::Files(strings(args, 1)?))
                 }
                 (Value::Sym(kind), Some(_)) if kind == "text" => {
-                    Some(amacs_proto::DragPayload::Text(string(args, 1)?.to_owned()))
+                    let text = string(args, 1)?;
+                    if text.len() > amacs_proto::SELECTION_MAX {
+                        return Err(CmdError::msg("That is more text than can be dragged"));
+                    }
+                    Some(amacs_proto::DragPayload::Text(text.to_owned()))
                 }
                 _ => {
                     return Err(CmdError::msg(
@@ -1068,6 +1087,11 @@ pub const API: &[ApiFn] = api! {
         };
     "set-option!" (2, Some(2)) "Set the global value of an option." =>
         |ed, args| ed.set_option(name(args, 0)?, args[1].clone()).map(|()| Value::Void);
+    "kill-local!" (1, Some(1)) "Take away the value that set-local! gave an option in the current buffer: the buffer has the value that holds everywhere again." =>
+        |ed, args| {
+            ed.kill_local_option(name(args, 0)?)?;
+            Ok(Value::Void)
+        };
     "set-local!" (2, Some(2)) "Set the value of an option in the current buffer only." =>
         |ed, args| ed.set_local_option(name(args, 0)?, args[1].clone()).map(|()| Value::Void);
     "%telemetry" (1, Some(1)) "What ran and how long it took, as lists of kind, name, count, microseconds in all, microseconds of the longest time, and count of slow times: of this session with #f, of every session of this editor with #t, and of every session of the editor that the user works in with 'everyday." =>

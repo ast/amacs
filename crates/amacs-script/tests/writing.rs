@@ -214,3 +214,152 @@ fn the_helpers_take_back_what_they_turned_on_and_nothing_else() {
     assert!(h.text().ends_with("“more”"));
     assert_eq!(h.eval("(option 'body-width)"), "#f");
 }
+
+#[test]
+fn words_are_counted_between_two_positions_or_in_all_of_the_buffer() {
+    let mut h = Harness::new(60, 12);
+    h.paste("one two  three\n\nfour");
+    assert_eq!(h.eval("(word-count)"), "4");
+    assert_eq!(h.eval("(word-count 0 7)"), "2");
+    assert_eq!(h.eval("(word-count 7 0)"), "2", "in either order");
+    assert_eq!(h.eval("(word-count 1 2)"), "1", "a part of a word is one");
+    assert_eq!(h.eval("(word-count 3 4)"), "0");
+    // One position is neither all of the buffer nor a range.
+    let error = h.session.eval("(word-count 5)").expect_err("one end");
+    assert!(error.report.contains("both ends"), "{}", error.report);
+    // What cannot be reached is not counted.
+    h.eval("(narrow-to-region 0 7)");
+    assert_eq!(h.eval("(word-count)"), "2");
+}
+
+#[test]
+fn another_major_mode_leaves_the_column_where_the_mode_is_still_on() {
+    let mut h = setup(80, 30);
+    h.eval("(markdown-mode)");
+    assert_eq!(h.eval("(minor-mode-enabled? 'writing-mode)"), "#t");
+    assert_eq!(h.eval("(option 'body-width)"), "30");
+    assert!(h.screen.row(0).starts_with(&format!("{:25}the quick", "")));
+}
+
+#[test]
+fn turning_the_mode_off_gives_back_the_column_that_holds_everywhere() {
+    let mut h = Harness::new(80, 12);
+    h.eval(r#"(switch-to-buffer "essay.txt")"#);
+    h.paste(PROSE);
+    h.eval("(set-option! 'body-width 50)");
+    h.eval("(set-option! 'writing-width 30) (enable-mode! 'writing-mode)");
+    assert_eq!(h.eval("(option 'body-width)"), "30");
+    h.eval("(disable-mode! 'writing-mode)");
+    assert_eq!(h.eval("(option 'body-width)"), "50");
+    h.eval("(set-option! 'body-width #f)");
+    assert_eq!(h.eval("(option 'body-width)"), "#f");
+}
+
+#[test]
+fn a_width_that_is_none_is_said_and_the_mode_stays_off() {
+    let mut h = Harness::new(80, 12);
+    h.eval(r#"(switch-to-buffer "essay.txt")"#);
+    for width in ["0", "\"wide\"", "20000"] {
+        h.eval(&format!("(set-option! 'writing-width {width})"));
+        let error = h
+            .session
+            .eval("(enable-mode! 'writing-mode)")
+            .expect_err(width);
+        assert!(
+            error
+                .report
+                .contains("writing-width is not a number of columns"),
+            "{}",
+            error.report
+        );
+        assert_eq!(h.eval("(minor-mode-enabled? 'writing-mode)"), "#f");
+        assert_eq!(h.eval("(option 'body-width)"), "#f");
+    }
+}
+
+#[test]
+fn with_the_typewriter_a_window_can_be_scrolled_as_far_as_one_likes() {
+    let mut h = Harness::new(60, 12);
+    h.eval(r#"(switch-to-buffer "essay.txt")"#);
+    h.paste(&"word word word\n".repeat(200));
+    h.eval("(set-option! 'writing-width 30) (set-option! 'writing-typewriter #t) (enable-mode! 'writing-mode)");
+    h.keys("M-<");
+    h.keys("C-n C-n C-n C-n C-n C-n C-n C-n");
+    let start = |h: &mut Harness| {
+        h.eval("(line-number-at-pos (window-start))")
+            .parse::<i64>()
+            .unwrap()
+    };
+    // Each page scrolls the window by as much, though point has to come
+    // along to stay in it: it is not brought back to the middle.
+    let top = start(&mut h);
+    h.keys("C-v");
+    let page = start(&mut h) - top;
+    assert!(page > 3, "a page is some lines: {page}");
+    for pages in 2..=4 {
+        h.keys("C-v");
+        assert_eq!(start(&mut h), top + pages * page, "after {pages} pages");
+    }
+    // A command that moves point in the text brings it to the middle again.
+    h.keys("C-n");
+    assert_eq!(h.screen.cursor().unwrap().0, 5);
+}
+
+#[test]
+fn the_words_of_a_buffer_are_counted_though_another_buffer_is_the_current_one() {
+    let mut h = helped();
+    h.type_text("one two three");
+    // Before the words are counted, another buffer is switched to.
+    h.eval(r#"(switch-to-buffer "elsewhere")"#);
+    h.wait_until(|h| {
+        h.eval(r#"(with-current-buffer "essay.txt" (mode-line-text))"#) == "\"3 words\""
+    });
+    assert_eq!(h.eval("(mode-line-text)"), "#f", "and not in this one");
+}
+
+#[test]
+fn hyphens_stay_where_they_are_not_prose() {
+    let mut h = helped();
+    for (typed, text) in [
+        ("|---|---|", "|---|---|"),
+        ("<!-- note -->", "<!-- note -->"),
+        ("`--flag`", "`--flag`"),
+        ("  ---", "  ---"),
+        ("a -- b", "a — b"),
+        ("well--then", "well—then"),
+    ] {
+        h.eval("(delete-region (point-min) (point-max))");
+        h.type_text(typed);
+        assert_eq!(h.text(), text, "typing {typed}");
+    }
+    // A prefix argument is for the key as it is.
+    h.eval("(delete-region (point-min) (point-max))");
+    h.keys("C-u 3 - C-u 2 \"");
+    assert_eq!(h.text(), "---\"\"");
+}
+
+#[test]
+fn what_is_turned_on_again_by_hand_is_not_taken_back() {
+    // The helpers, which writing-mode turned on, turned off and on by hand.
+    let mut h = helped();
+    h.eval("(disable-mode! 'writing-helpers-mode) (enable-mode! 'writing-helpers-mode)");
+    h.eval("(disable-mode! 'writing-mode)");
+    assert_eq!(h.eval("(minor-mode-enabled? 'writing-helpers-mode)"), "#t");
+    // The spelling, which the helpers turned on, likewise.
+    h.eval("(disable-mode! 'spell-mode) (enable-mode! 'spell-mode)");
+    h.eval("(disable-mode! 'writing-helpers-mode)");
+    assert_eq!(h.eval("(minor-mode-enabled? 'spell-mode)"), "#t");
+}
+
+#[test]
+fn a_count_that_could_not_be_shown_is_shown_when_the_place_is_free() {
+    let mut h = Harness::new(60, 12);
+    h.eval(r#"(switch-to-buffer "essay.txt")"#);
+    h.paste("some words here");
+    h.eval("(set-mode-line-text! \"[template]\") (enable-mode! 'writing-helpers-mode)");
+    assert_eq!(h.eval("(mode-line-text)"), "\"[template]\"");
+    // The other code is done with the mode line; nothing is typed.
+    h.eval("(set-mode-line-text! #f)");
+    h.keys("C-f");
+    h.wait_until(|h| h.eval("(mode-line-text)") == "\"3 words\"");
+}

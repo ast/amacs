@@ -51,9 +51,13 @@ pub struct Selections {
     /// What the editor made the clipboard and the primary selection, for
     /// as long as they are that: the source, and the text that it serves.
     held: [Option<(Source, String)>; 2],
-    /// How many times each selection has changed. A reading that ends
-    /// after the selection changed again is of what is no longer there.
+    /// How many times each selection has changed, by another program or
+    /// by a request of the server. A reading that ends after the selection
+    /// changed again is of what is no longer there.
     changes: [u64; 2],
+    /// The number of the last request of the server that was done for
+    /// each selection, which the server is told with what is read after.
+    done: [u64; 2],
 }
 
 impl Selections {
@@ -62,6 +66,7 @@ impl Selections {
             own_type,
             held: [None, None],
             changes: [0; 2],
+            done: [0; 2],
         }
     }
 
@@ -158,8 +163,19 @@ pub(super) fn write_out(bytes: Vec<u8>, mut pipe: impl Write + Send + 'static) {
 impl App {
     /// Makes this the clipboard, or the primary selection, as the server
     /// asks; with no text, makes it hold nothing. A secret is marked by one
-    /// more type that it is offered as.
-    pub(super) fn set_selection(&mut self, which: Which, text: Option<String>, secret: bool) {
+    /// more type that it is offered as. `number` is the server's for the
+    /// request.
+    pub(super) fn set_selection(
+        &mut self,
+        which: Which,
+        text: Option<String>,
+        secret: bool,
+        number: u64,
+    ) {
+        // What is being read of the selection as it was is not what the
+        // selection is from now on.
+        self.selections.changes[which as usize] += 1;
+        self.selections.done[which as usize] = number;
         let types = text.is_some().then(|| {
             TEXT_TYPES
                 .into_iter()
@@ -268,6 +284,7 @@ impl App {
             self.send_msg(ClientMsg::Selection {
                 primary: which == Which::Primary,
                 text,
+                after: self.selections.done[which as usize],
             });
         }
     }

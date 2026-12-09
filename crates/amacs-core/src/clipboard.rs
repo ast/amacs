@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 use amacs_proto::SELECTION_MAX;
 
 use crate::editor::Editor;
+use crate::kill_ring::Yanked;
 use crate::script::Value;
 
 /// How long the region has to be left alone before it becomes the primary
@@ -55,6 +56,10 @@ pub(crate) struct Selections {
     /// A secret that the editor put on the clipboard, for as long as the
     /// clipboard is known to hold it.
     secret: Option<String>,
+    /// Whether a yank gives that secret, as a paste anywhere else would:
+    /// until the editor kills or copies something, which is then what a
+    /// yank gives, also where the clipboard was not given it.
+    yank_secret: bool,
     /// The primary selection, whoever made it.
     primary: Option<String>,
     /// Whether the editor made it.
@@ -102,7 +107,13 @@ impl Editor {
     /// copied something since the last time. A kill too long to hand over
     /// stays on the kill ring only.
     pub(crate) fn export_kill(&mut self) {
-        if !self.kill_ring.take_changed() || !self.bool_option("select-enable-clipboard", true) {
+        if !self.kill_ring.take_changed() {
+            return;
+        }
+        // The newest kill is what a yank gives from now on, whether or not
+        // the clipboard takes it.
+        self.selections.yank_secret = false;
+        if !self.bool_option("select-enable-clipboard", true) {
             return;
         }
         let Some(head) = self
@@ -125,14 +136,30 @@ impl Editor {
     /// text any more. A copy goes on the kill ring as its newest entry.
     pub fn clipboard_copied(&mut self, text: Option<String>) {
         self.selections.secret = None;
+        self.selections.yank_secret = false;
         if self.selections.foreign == text {
             return;
         }
+        // While the option is off, what is copied elsewhere is not taken
+        // note of: said again when the option is on, it is new.
+        if !self.bool_option("select-enable-clipboard", true) {
+            return;
+        }
         self.selections.foreign.clone_from(&text);
-        if let Some(text) = text
-            && self.bool_option("select-enable-clipboard", true)
-        {
+        if let Some(text) = text {
             self.kill_ring.push_foreign(text);
+        }
+    }
+
+    /// Nothing keeps the selections any more: what was known of them is
+    /// not known of what a later keeper finds.
+    pub fn clipboard_keeper_gone(&mut self) {
+        let selections = &mut self.selections;
+        selections.foreign = None;
+        selections.secret = None;
+        selections.yank_secret = false;
+        if !selections.primary_is_ours {
+            selections.primary = None;
         }
     }
 
@@ -203,12 +230,16 @@ impl Editor {
     /// Puts a secret, such as a password, on the clipboard and not on the
     /// kill ring. Returns whether there is a clipboard to put it on.
     pub fn set_clipboard_secret(&mut self, text: &str) -> bool {
+        if text.len() > SELECTION_MAX {
+            return false;
+        }
         let Some(keeper) = self.selections.keeper() else {
             return false;
         };
         keeper.set_secret(text);
         self.selections.foreign = None;
         self.selections.secret = Some(text.to_owned());
+        self.selections.yank_secret = true;
         true
     }
 
@@ -217,6 +248,7 @@ impl Editor {
     /// editor or another program has copied something since. Returns
     /// whether the clipboard was cleared.
     pub fn clear_clipboard_secret(&mut self) -> bool {
+        self.selections.yank_secret = false;
         if self.selections.secret.take().is_none() {
             return false;
         }
@@ -229,15 +261,20 @@ impl Editor {
         }
     }
 
-    /// What `yank` inserts: the secret that the editor put on the
-    /// clipboard, while the clipboard holds it, as a paste anywhere else
-    /// would give it; else the newest entry of the kill ring.
-    pub(crate) fn text_to_yank(&self) -> Option<String> {
-        self.selections
-            .secret
-            .as_deref()
-            .or_else(|| self.kill_ring.head())
-            .map(str::to_owned)
+    /// What `yank` inserts, and what that is to `yank-pop`: the secret that
+    /// the editor put on the clipboard, while the clipboard holds it and
+    /// the editor has killed nothing since, as a paste anywhere else would
+    /// give it; else the newest entry of the kill ring. `current-kill` is
+    /// the newest entry always: a secret is not handed to code.
+    pub(crate) fn text_to_yank(&mut self) -> Option<(String, Yanked)> {
+        let secret = self.selections.yank_secret && self.selections.keeper().is_some();
+        match &self.selections.secret {
+            Some(secret_text) if secret => Some((secret_text.clone(), Yanked::Other)),
+            _ => self
+                .kill_ring
+                .head()
+                .map(|head| (head.to_owned(), Yanked::Newest)),
+        }
     }
 
     /// Puts text on the kill ring as a new entry.

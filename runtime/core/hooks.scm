@@ -7,6 +7,9 @@
 ;;;   pre-command-hook   before every command
 ;;;   post-command-hook  after every command
 ;;;   kill-buffer-hook   after a buffer is killed, with its name
+;;;   change-major-mode-hook  after a buffer was given another major mode,
+;;;                      in it: the options that it had for itself are
+;;;                      gone, and its minor modes are still on
 ;;;   org-todo-state-change-hook  after a heading of Org was given
 ;;;                      another state, with the position of its line,
 ;;;                      the old state and the new, each #f for none

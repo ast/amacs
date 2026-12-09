@@ -14,7 +14,7 @@
 
 (define %buffer-name-of-ring "*Kill Ring*")
 
-;; The buffer that the ring was last %shown from, which `RET` inserts into.
+;; The buffer that the ring was last shown from, which `RET` inserts into.
 (define %source #f)
 
 ;; What the buffer shows: the entries as they were when it was drawn, and
@@ -66,7 +66,7 @@
                 (cons at starts) (cons (+ at (string-length title)) texts)
                 (cons part parts))))))
 
-;; The index of the entry that point is in, its %heading and the empty line
+;; The index of the entry that point is in, its heading and the empty line
 ;; after it being part of it, or #f if no entry is shown.
 (define (%index-at-point)
   (let loop ((starts %headings) (index #f) (n 0))
@@ -111,22 +111,37 @@ before, and `d` takes it off the ring."
     (%refresh! 0)))
 
 (define-command (kill-ring-insert)
-  "Insert the entry at point into the buffer that the kill ring was %shown
+  "Insert the entry at point into the buffer that the kill ring was shown
 from."
   (let ((text (%entry-at-point)))
     (unless (and %source (member %source (buffer-list)))
-      (error "The buffer that the kill ring was %shown from is gone"))
+      (error "The buffer that the kill ring was shown from is gone"))
     (switch-to-buffer %source)
     (insert text)))
+
+;; Where the entry that is shown at an index is on the ring now, or #f if
+;; it is there no more. That is further back if something was copied since
+;; the buffer was drawn. The same text may be on the ring more than once:
+;; the entry meant is the one with as many like it after it as when it
+;; was shown, since what is new comes in front.
+(define (%place-on-ring text index)
+  (define (places entries from)
+    (let loop ((entries entries) (at from) (found '()))
+      (cond [(null? entries) found]
+            [(string=? (car entries) text)
+             (loop (cdr entries) (+ at 1) (cons at found))]
+            [else (loop (cdr entries) (+ at 1) found)])))
+  ;; Both lists are last place first.
+  (let ((after (length (places (list-tail %shown (+ index 1)) 0)))
+        (now (places (kill-ring-entries) 0)))
+    (and (< after (length now))
+         (list-ref now after))))
 
 (define-command (kill-ring-delete)
   "Take the entry at point off the kill ring."
   (let* ((text (%entry-at-point))
          (index (%index-at-point))
-         ;; Where it is on the ring now, which is further back if something
-         ;; was copied since the buffer was drawn.
-         (place (list-index (lambda (entry) (string=? entry text))
-                            (kill-ring-entries))))
+         (place (%place-on-ring text index)))
     (when place
       (kill-ring-remove! place))
     (%refresh! index)))

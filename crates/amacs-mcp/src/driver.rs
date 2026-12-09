@@ -68,7 +68,9 @@ impl Driver {
                             .unwrap_or_else(|| "the server turned the connection down".to_owned())
                     )
                 }
-                other => bail!("unexpected reply from the server: {other:?}"),
+                // What is said to a client without being asked for, as what
+                // the pointer of a window carries, is not for this one.
+                _ => {}
             }
         }
         driver.sync()?;
@@ -96,7 +98,9 @@ impl Driver {
                 ServerMsg::Exit { message, .. } => {
                     bail!(message.unwrap_or_else(|| "the server closed the connection".to_owned()))
                 }
-                other => bail!("unexpected reply from the server: {other:?}"),
+                // What is said to a client without being asked for, as what
+                // the pointer of a window carries, is not for this one.
+                _ => {}
             }
         }
     }
@@ -112,7 +116,9 @@ impl Driver {
                 ServerMsg::Exit { message, .. } => {
                     bail!(message.unwrap_or_else(|| "the server closed the connection".to_owned()))
                 }
-                other => bail!("unexpected reply from the server: {other:?}"),
+                // What is said to a client without being asked for, as what
+                // the pointer of a window carries, is not for this one.
+                _ => {}
             }
         }
     }
@@ -276,7 +282,8 @@ pub fn eval_for_user(socket: &Path, source: &str) -> Result<Evaluated> {
             ServerMsg::Exit { message, .. } => {
                 bail!(message.unwrap_or_else(|| "the server closed the connection".to_owned()))
             }
-            other => bail!("unexpected reply from the server: {other:?}"),
+            // As above: not what is waited for, and not for this client.
+            _ => {}
         }
     }
 }

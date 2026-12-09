@@ -24,7 +24,11 @@
   (when (and (%mode-derived? (major-mode) 'special-mode)
              (not (%mode-derived? mode 'special-mode)))
     (set-buffer-read-only! #f))
-  (%set-major-mode! mode))
+  (%set-major-mode! mode)
+  ;; The options that the buffer had for itself are gone with the old
+  ;; mode. A minor mode that is still on and gave the buffer one, as
+  ;; writing-mode gives its column, gives it again here.
+  (run-hooks 'change-major-mode-hook))
 
 ;; Defines a major mode and the command that selects it:
 ;;

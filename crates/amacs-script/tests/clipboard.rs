@@ -144,3 +144,36 @@ fn a_region_made_with_the_keys_becomes_the_primary_selection_when_left_alone() {
     h.wait_until(|_| primary.borrow().is_some());
     assert_eq!(clipboard.1.borrow().as_deref(), Some("hello"));
 }
+
+#[test]
+fn a_secret_on_the_clipboard_does_not_hide_what_is_killed_after_it() {
+    let mut h = Harness::new(40, 8);
+    let clipboard = FakeClipboard::for_editor(&mut h);
+    // The clipboard is not given what is killed, so it holds the secret
+    // still: a yank gives the kill all the same.
+    h.eval("(set-option! 'select-enable-clipboard #f)");
+    assert_eq!(h.eval("(clipboard-set! \"hunter2\")"), "#t");
+    h.type_text("word");
+    h.keys("M-DEL");
+    assert_eq!(clipboard.text(), "hunter2");
+    h.keys("C-y");
+    assert_eq!(h.text(), "word");
+    // The secret is still there to be cleared.
+    assert_eq!(h.eval("(clipboard-clear!)"), "#t");
+}
+
+#[test]
+fn what_is_copied_elsewhere_while_the_option_is_off_comes_in_when_said_again() {
+    let mut h = Harness::new(40, 8);
+    FakeClipboard::for_editor(&mut h);
+    h.eval("(set-option! 'select-enable-clipboard #f)");
+    h.session
+        .editor_mut()
+        .clipboard_copied(Some("theirs".to_owned()));
+    assert_eq!(h.eval("(kill-ring-entries)"), "()");
+    h.eval("(set-option! 'select-enable-clipboard #t)");
+    h.session
+        .editor_mut()
+        .clipboard_copied(Some("theirs".to_owned()));
+    assert_eq!(h.eval("(kill-ring-entries)"), "(\"theirs\")");
+}

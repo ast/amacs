@@ -943,10 +943,11 @@ impl Client {
 fn a_client_that_keeps_the_clipboard_is_told_what_is_killed_and_tells_what_is_copied() {
     let server = Server::start();
     let mut client = Client::attach(&server, 40, 8, &[], false);
-    let set = |text: &str| ServerMsg::SetSelection {
+    let set = |text: &str, number| ServerMsg::SetSelection {
         primary: false,
         text: Some(text.to_owned()),
         secret: false,
+        number,
     };
 
     // Nobody keeps the clipboard: nothing is sent, and what a client that
@@ -956,6 +957,7 @@ fn a_client_that_keeps_the_clipboard_is_told_what_is_killed_and_tells_what_is_co
     client.send(ClientMsg::Selection {
         primary: false,
         text: Some("not heeded".to_owned()),
+        after: 0,
     });
     client.sync();
     assert_eq!(
@@ -965,10 +967,10 @@ fn a_client_that_keeps_the_clipboard_is_told_what_is_killed_and_tells_what_is_co
 
     client.send(ClientMsg::OwnsClipboard);
     client.type_text("three");
-    assert_eq!(client.keys_and_replies("M-DEL"), [set("three")]);
+    assert_eq!(client.keys_and_replies("M-DEL"), [set("three", 1)]);
     // Kills that follow each other are one entry, sent as it grows, and a
     // command that kills nothing sends nothing.
-    assert_eq!(client.keys_and_replies("M-DEL"), [set("one three")]);
+    assert_eq!(client.keys_and_replies("M-DEL"), [set("one three", 2)]);
     assert!(client.keys_and_replies("C-a").is_empty());
 
     // What another program copies is on the kill ring at once, not when
@@ -976,6 +978,7 @@ fn a_client_that_keeps_the_clipboard_is_told_what_is_killed_and_tells_what_is_co
     client.send(ClientMsg::Selection {
         primary: false,
         text: Some("from elsewhere".to_owned()),
+        after: 2,
     });
     assert!(client.keys_and_replies("C-a").is_empty());
     assert_eq!(
@@ -991,6 +994,7 @@ fn a_client_that_keeps_the_clipboard_is_told_what_is_killed_and_tells_what_is_co
             primary: false,
             text: Some("hunter2".to_owned()),
             secret: true,
+            number: 3,
         }]
     );
     client.eval("(clipboard-clear!)").unwrap();
@@ -1000,7 +1004,21 @@ fn a_client_that_keeps_the_clipboard_is_told_what_is_killed_and_tells_what_is_co
             primary: false,
             text: None,
             secret: false,
+            number: 4,
         }]
+    );
+
+    // What the client read before it did the editor's newest request is
+    // older than that request: it is not what was copied last.
+    client.send(ClientMsg::Selection {
+        primary: false,
+        text: Some("too late".to_owned()),
+        after: 3,
+    });
+    client.sync();
+    assert_eq!(
+        client.eval("(car (kill-ring-entries))"),
+        Ok("\"from elsewhere\"".to_owned())
     );
 }
 
@@ -1042,6 +1060,7 @@ fn of_two_clients_that_keep_the_clipboard_the_one_that_last_had_input_is_asked()
             primary: false,
             text: Some("terminal".to_owned()),
             secret: false,
+            number: 3,
         }]
     );
 }

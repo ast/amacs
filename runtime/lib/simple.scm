@@ -407,10 +407,10 @@ it is."
 (define-command (count-words)
   "Say how many lines, words and chars the region has, or the buffer."
   (let* ((region (%simple-region))
-         (text (buffer-substring (car region) (cdr region)))
+         (chars (- (cdr region) (car region)))
          ;; A line that the text only reaches the start of is not one of
          ;; its lines.
-         (lines (if (equal? text "")
+         (lines (if (= chars 0)
                     0
                     (- (+ (line-number-at-pos (cdr region))
                           (if (= (cdr region) (line-beginning-position (cdr region))) 0 1))
@@ -419,7 +419,7 @@ it is."
              (number->string lines) (if (= lines 1) " line, " " lines, ")
              (number->string (word-count (car region) (cdr region)))
              " words and "
-             (number->string (string-length text)) " chars")))
+             (number->string chars) " chars")))
 
 (define-command (what-line)
   "Say which line point is on."

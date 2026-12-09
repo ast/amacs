@@ -520,6 +520,11 @@ impl Editor {
         };
         self.script.running_command = call.command.clone().or(settled);
         self.script.for_program = for_program;
+        // A command written in Scheme runs from here, maybe after other
+        // code that was waiting its turn: its kills are a command's.
+        if call.command.is_some() {
+            self.kill_ring.begin_command();
+        }
         if let Some(frame) = call.frame
             && frame != self.current_frame()
             && self.has_frame(frame)
@@ -851,7 +856,7 @@ impl Editor {
             && !matches!(value, Value::Bool(false) | Value::Int(1..=10_000))
         {
             return Err(CmdError::msg(
-                "body-width must be #f or a number of columns, 1 at least",
+                "body-width must be #f or a number of columns from 1 to 10000",
             ));
         }
         if name == TAB_WIDTH && !matches!(value, Value::Int(1..=64)) {
@@ -898,6 +903,17 @@ impl Editor {
     pub fn set_local_option(&mut self, name: &str, value: Value) -> CmdResult {
         self.check_option(name, &value)?;
         self.buffer_mut().locals.insert(name.to_owned(), value);
+        self.apply_options();
+        Ok(())
+    }
+
+    /// Takes away the value that an option has in the current buffer only,
+    /// so that the buffer has the value that holds everywhere.
+    pub fn kill_local_option(&mut self, name: &str) -> CmdResult {
+        if !self.script.options.contains_key(name) {
+            return Err(CmdError::msg(format!("Unknown option: {name}")));
+        }
+        self.buffer_mut().locals.remove(name);
         self.apply_options();
         Ok(())
     }

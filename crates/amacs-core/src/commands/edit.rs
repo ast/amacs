@@ -3,7 +3,7 @@ use crate::commands::motion::{backward_word_pos, forward_word_pos};
 use crate::commands::sexp::{self, PAREDIT_MODE};
 use crate::editor::Editor;
 use crate::error::{CmdError, CmdResult};
-use crate::kill_ring::KillDirection;
+use crate::kill_ring::{KillDirection, Yanked};
 
 /// The prefix argument as a repeat count. Negative counts are not supported
 /// by the commands that use this.
@@ -287,14 +287,14 @@ pub fn append_next_kill(ed: &mut Editor) -> CmdResult {
 }
 
 pub fn yank(ed: &mut Editor) -> CmdResult {
-    let Some(text) = ed.text_to_yank() else {
+    let Some((text, what)) = ed.text_to_yank() else {
         return Err(CmdError::msg("Kill ring is empty"));
     };
     let start = ed.point();
     ed.insert(&text)?;
     ed.buffer_mut().set_mark(start);
     let end = ed.point();
-    ed.kill_ring.set_yanked(start..end, true);
+    ed.kill_ring.set_yanked(start..end, what);
     Ok(())
 }
 
@@ -310,7 +310,7 @@ pub fn yank_pop(ed: &mut Editor) -> CmdResult {
     ed.insert(&text)?;
     ed.buffer_mut().set_mark(previous.start);
     let end = ed.point();
-    ed.kill_ring.set_yanked(previous.start..end, false);
+    ed.kill_ring.set_yanked(previous.start..end, Yanked::Next);
     Ok(())
 }
 

@@ -13,17 +13,23 @@ fn every_crate_but_the_one_for_matrix_is_a_default_member() {
     let manifest = std::fs::read_to_string(root.join("Cargo.toml")).unwrap();
     let list = manifest
         .split_once("default-members = [")
-        .and_then(|(_, rest)| rest.split_once(']'))
+        .and_then(|(_, rest)| rest.split_once("\n]"))
         .map(|(list, _)| list)
         .expect("the manifest lists its default members");
+    // The entries between quotes: what else a line holds, as a comment,
+    // is not one.
     let listed: BTreeSet<String> = list
-        .split(',')
-        .map(|entry| entry.trim().trim_matches('"').to_owned())
-        .filter(|entry| !entry.is_empty())
+        .lines()
+        .map(|line| line.split('#').next().unwrap_or_default())
+        .flat_map(|line| line.split('"').skip(1).step_by(2))
+        .map(str::to_owned)
         .collect();
+    // A crate is a directory with a manifest.
     let there: BTreeSet<String> = std::fs::read_dir(root.join("crates"))
         .unwrap()
-        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .map(|entry| entry.unwrap())
+        .filter(|entry| entry.path().join("Cargo.toml").is_file())
+        .map(|entry| entry.file_name().into_string().unwrap())
         .filter(|name| name != "amacs-matrix")
         .map(|name| format!("crates/{name}"))
         .collect();

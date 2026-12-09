@@ -134,3 +134,24 @@ fn the_commands_of_the_ring_s_buffer_are_for_that_buffer() {
     assert!(h.echo().contains("is gone"), "{}", h.echo());
     assert_eq!(h.eval("(member \"notes\" (buffer-list))"), "#f");
 }
+
+#[test]
+fn of_a_text_that_is_on_the_ring_twice_the_entry_at_point_is_taken_off() {
+    let mut h = Harness::new(60, 20);
+    FakeClipboard::for_editor(&mut h);
+    h.eval(r#"(kill-new "a") (kill-new "b") (kill-new "a")"#);
+    // On the third entry, the older "a".
+    h.keys("C-c y n n d");
+    assert_eq!(h.eval("(kill-ring-entries)"), "(\"a\" \"b\")");
+
+    // And with a copy made elsewhere since the ring was shown.
+    h.eval(r#"(kill-new "b")"#);
+    h.keys("q C-c y");
+    h.session
+        .editor_mut()
+        .clipboard_copied(Some("a".to_owned()));
+    // The ring is a b a b; the buffer shows b a b, and point is on its
+    // first, the newer "b".
+    h.keys("d");
+    assert_eq!(h.eval("(kill-ring-entries)"), "(\"a\" \"a\" \"b\")");
+}
