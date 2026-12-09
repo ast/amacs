@@ -4,8 +4,8 @@
 ;;; alone says what it is, and not as the shell script that most are.
 
 (define-rule-language "just"
-  'comment "#"
-  'rules
+  #:comment "#"
+  #:rules
   '(;; In a recipe: the program that runs it, what is put in from
     ;; outside, and the marks before a line that say how it is run.
     ("^\\s+#!.*" preprocessor)

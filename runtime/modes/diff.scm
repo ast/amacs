@@ -1,7 +1,7 @@
 ;;; Diffs and patches, as `diff -u` and git write them, read by rules.
 
 (define-rule-language "diff"
-  'rules
+  #:rules
   '(("^(?:diff|index|new file|deleted file|old mode|new mode|similarity|rename|copy|Binary files|Only in) .*"
      prose-metadata)
     ("^(?:---|\\+\\+\\+) .*" heading-2)

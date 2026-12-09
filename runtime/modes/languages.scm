@@ -31,19 +31,19 @@
         (map (lambda (paint) (if (pair? paint) paint (list 0 paint)))
              (cdr rule))))
 
-(define (define-rule-language name . properties)
+(define (define-rule-language name #:key comment (rules '()))
   "Defines a language that is read by rules, where the languages that are
 part of the editor have grammars, or defines one anew:
 
   (define-rule-language \"gitignore\"
-    'comment \"#\"
-    'rules '((\"^#.*\" comment)
-             (\"^(!)?(.*/)$\" (1 operator) (2 type))
-             (\"[*?]\" operator)))
+    #:comment \"#\"
+    #:rules '((\"^#.*\" comment)
+              (\"^(!)?(.*/)$\" (1 operator) (2 type))
+              (\"[*?]\" operator)))
 
-After the name come keys and values: `comment` is what starts a comment
+After the name come keywords: `#:comment` is what starts a comment
 that runs to the end of the line, for the commands that comment lines
-out, and `rules` is a list of rules. A rule is a regular expression, in
+out, and `#:rules` is a list of rules. A rule is a regular expression, in
 the syntax of `regexp-search`, and how to draw what it matches: a kind of
 syntax for the whole match, or lists of the number of a group and the
 kind for that group. The kinds are the names of the faces that draw them:
@@ -60,8 +60,8 @@ line.
 Buffers in a language that is defined anew are drawn by the new rules at
 once, so the rules can be tried out by evaluating the definition."
   (%define-rule-language name
-                         (property-ref properties 'comment)
-                         (map %rule (property-ref properties 'rules '()))))
+                         comment
+                         (map %rule rules)))
 
 ;; For languages that are indented with one tab per level.
 (define (%indent-with-tabs!)

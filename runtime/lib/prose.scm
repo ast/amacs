@@ -7,16 +7,17 @@
 
 (define %prose-styles (make-hash-table))
 
-(define (define-prose-style mode . properties)
+(define (define-prose-style mode #:key (rule 'bars) (tick "[x]") (star-items? #t))
   "Says how a major mode, and the modes derived from it, write tables and
-lists, as keys and values:
-  'rule         how the row of dashes of a table is written: 'bars for
+lists, as keywords, which are those of Markdown if not given:
+  #:rule        how the row of dashes of a table is written: 'bars for
                 `| --- | :-: |`, where colons say how a column is lined up,
                 as in Markdown; 'plus for `|---+---|`, as in Org.
-  'tick         the box of an item that is done: \"[x]\" or \"[X]\".
-  'star-items?  whether a star at the very start of a line starts an item
+  #:tick        the box of an item that is done: \"[x]\" or \"[X]\".
+  #:star-items? whether a star at the very start of a line starts an item
                 of a list. In Org such a line is a heading."
-  (hash-table-set! %prose-styles mode properties))
+  (hash-table-set! %prose-styles mode
+                   (list 'rule rule 'tick tick 'star-items? star-items?)))
 
 (define %prose-default-style '(rule bars tick "[x]" star-items? #t))
 

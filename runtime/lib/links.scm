@@ -52,16 +52,16 @@ name is replaced."
 
 (define %link-modes (make-hash-table))
 
-(define (define-links mode . properties)
+(define (define-links mode #:key at-point internal)
   "Says how links are written in a major mode and in the modes derived from
-it, as keys and values:
-  'at-point  a procedure that is given a position and returns the link
+it, as keywords:
+  #:at-point a procedure that is given a position and returns the link
              there, as a list of where it starts, where it ends, its target
              and its description or #f; or #f if no link is there.
-  'internal  a procedure that is given a target that names a place in the
+  #:internal a procedure that is given a target that names a place in the
              current buffer, such as a heading, and returns its position,
              or #f if there is no such place."
-  (hash-table-set! %link-modes mode properties))
+  (hash-table-set! %link-modes mode (list 'at-point at-point 'internal internal)))
 
 (define (%link-procedure key)
   (let ((entry (mode-lookup %link-modes)))

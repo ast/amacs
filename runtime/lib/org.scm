@@ -168,7 +168,7 @@ item of a list."
 
 ;;; Headings
 
-(define-outline 'org-mode 'headings org-headings 'marker "*" 'max-level #f)
+(define-outline 'org-mode #:headings org-headings #:marker "*" #:max-level #f)
 
 (define-command (org-meta-return)
   "Start a new item of a list after the item at point. Elsewhere, start a
@@ -330,7 +330,7 @@ name, and other text is a heading with that title or a place marked
     (or (%org-heading-titled target)
         (%org-line-matching (string-append "<<" (%org-regexp-quote target) ">>")))]))
 
-(define-links 'org-mode 'at-point org-link-at 'internal org-link-place)
+(define-links 'org-mode #:at-point org-link-at #:internal org-link-place)
 
 ;; A link by id leads to the entry of the current buffer whose ID property
 ;; is the id. Finding entries in other files is for an index to do.
@@ -347,7 +347,7 @@ name, and other text is a heading with that title or a place marked
 
 ;;; Tables and lists
 
-(define-prose-style 'org-mode 'rule 'plus 'tick "[X]" 'star-items? #f)
+(define-prose-style 'org-mode #:rule 'plus #:tick "[X]" #:star-items? #f)
 
 (define-command (org-cycle)
   "In a table, line it up and go to the next cell. On a heading, fold what

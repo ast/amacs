@@ -142,7 +142,7 @@ fn what_goes_wrong_is_said() {
 
     // A way to a host that is not there yet.
     // A method whose program is not there. It is not a new file.
-    h.eval("(define-remote-method \"nowhere\" 'command '(\"amacs-no-such-program\" host))");
+    h.eval("(define-remote-method \"nowhere\" #:command '(\"amacs-no-such-program\" host))");
     visit(&mut h, "/nowhere:box:/etc/hosts");
     h.wait_until(|h| {
         h.echo()
@@ -603,11 +603,11 @@ fn the_methods_are_a_table_that_scheme_fills() {
     // words like the others.
     h.eval(
         "(define-remote-method \"doas\"
-           'command '(\"doas\" \"-n\" \"-u\" user \"--\")
-           'host 'optional 'user \"root\" 'stays #t
-           'here \"Become a different user on this machine with doas.\"
-           'there \"Become a different user on that host with doas.\"
-           'usage \"Type doas:: for root.\")",
+           #:command '(\"doas\" \"-n\" \"-u\" user \"--\")
+           #:host 'optional #:user \"root\" #:stays #t
+           #:here \"Become a different user on this machine with doas.\"
+           #:there \"Become a different user on that host with doas.\"
+           #:usage \"Type doas:: for root.\")",
     );
     assert_eq!(
         h.eval("(list-tail (reverse (remote-command \"/doas:admin@:/etc\")) 1)"),
@@ -626,7 +626,7 @@ fn the_methods_are_a_table_that_scheme_fills() {
     assert!(offered(&h).contains("Become root on that host."));
     h.keys("C-g");
     assert_eq!(
-        h.eval("(guard (e (#t (error-object-message e))) (define-remote-method \"bad\" 'command '(\"x\" nothing)))"),
+        h.eval("(guard (e (#t (error-object-message e))) (define-remote-method \"bad\" #:command '(\"x\" nothing)))"),
         "\"%define-remote-method: nothing is not a part of a command: host, user, port or jumps\""
     );
 }

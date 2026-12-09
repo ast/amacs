@@ -19,16 +19,17 @@
 
 (define %outline-modes (make-hash-table))
 
-(define (define-outline mode . properties)
+(define (define-outline mode #:key headings marker max-level)
   "Says how headings are written in a major mode and in the modes derived
-from it, as keys and values:
-  'headings   a procedure of no arguments that returns the headings of the
+from it, as keywords:
+  #:headings  a procedure of no arguments that returns the headings of the
               current buffer in order: lists of the position of the line,
               the level from 1, and the text.
-  'marker     the string that a line of a heading starts with once for each
+  #:marker    the string that a line of a heading starts with once for each
               level, as \"#\" in Markdown.
-  'max-level  the deepest level that there is, or #f if there is none."
-  (hash-table-set! %outline-modes mode properties))
+  #:max-level the deepest level that there is, or #f if there is none."
+  (hash-table-set! %outline-modes mode
+                   (list 'headings headings 'marker marker 'max-level max-level)))
 
 (define (%outline-property key)
   (let ((entry (mode-lookup %outline-modes)))

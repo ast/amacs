@@ -7,7 +7,7 @@
 
 (define %markdown-prose-style '(rule bars tick "[x]" star-items? #t))
 
-(define-prose-style 'markdown-mode 'rule 'bars 'tick "[x]" 'star-items? #t)
+(define-prose-style 'markdown-mode #:rule 'bars #:tick "[x]" #:star-items? #t)
 
 (define (markdown-format-table lines)
   "Takes the lines of a table of Markdown and returns them with the cells
@@ -60,7 +60,7 @@ the text."
 
 ;; Moving by headings, their levels and moving them with what is under
 ;; them are in runtime/lib/outline.scm.
-(define-outline 'markdown-mode 'headings markdown-headings 'marker "#" 'max-level 6)
+(define-outline 'markdown-mode #:headings markdown-headings #:marker "#" #:max-level 6)
 
 ;;; Links
 
@@ -150,7 +150,7 @@ of a heading. #f if there is no such heading."
                         (markdown-headings))))
     (and (pair? found) (car (car found)))))
 
-(define-links 'markdown-mode 'at-point markdown-link-at 'internal markdown-link-place)
+(define-links 'markdown-mode #:at-point markdown-link-at #:internal markdown-link-place)
 
 ;;; Keys
 

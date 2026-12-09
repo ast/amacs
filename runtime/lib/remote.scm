@@ -23,18 +23,13 @@
 ;; The names of the methods that are offered, in the order of definition.
 (define %remote-method-order '())
 
-;; The value after a key in a list of keys and values, or a default.
-(define (%remote-property properties key default)
-  (cond [(or (null? properties) (null? (cdr properties))) default]
-        [(eq? (car properties) key) (cadr properties)]
-        [else (%remote-property (cddr properties) key default)]))
-
-(define (define-remote-method name . properties)
+(define (define-remote-method name #:key command sftp jump line host user stays
+                              here there usage words hosts)
   "Defines a method: a way to reach a place, which a step of the name of a
 remote file starts with, as ssh in /ssh:evo:/etc. A method of the same name
-is replaced. After the name come keys and values:
+is replaced. After the name come keywords:
 
-  'command  The program that enters the place, and its arguments: a list
+  #:command The program that enters the place, and its arguments: a list
             of strings and of the symbols host, user and port, which stand
             for those parts of the step. A list in the list is left out
             if a part that it names is not there: (\"-l\" user). A
@@ -44,42 +39,49 @@ is replaced. After the name come keys and values:
             the symbol terminal holds words that are there only if what
             runs in the place has a terminal: (terminal \"-t\"). The
             command to run in the place is added at the end.
-  'line     #t if the command to run in the place is one argument, a line
+  #:line    #t if the command to run in the place is one argument, a line
             for a shell there, as ssh takes it. Else it is added as words.
-  'sftp     The full command for the last step of a name, if the method
+  #:sftp    The full command for the last step of a name, if the method
             has its own SFTP server, as ssh has. Without this, the editor
             finds and runs the sftp-server program in the place.
-  'jump     How a step is written when the next step, of the same method,
+  #:jump    How a step is written when the next step, of the same method,
             goes through it without help: a list such as
             ((user \"@\") host (\":\" port)), made into one word. The
             symbol jumps in the command stands for these words.
-  'host     'optional if a step can have no host, as sudo:: has.
-  'user     The user if a step names none.
-  'stays    #t if the place has the files of the place before it: the
+  #:host    'optional if a step can have no host, as sudo:: has.
+  #:user    The user if a step names none.
+  #:stays   #t if the place has the files of the place before it: the
             same host, as a different user.
-  'here     A sentence about the method as the first step of a name.
-  'there    A sentence about the method after a different step.
-  'usage    A sentence that tells how to type a step.
-  'words    A procedure of the user, the host and the port of a step (#f
+  #:here    A sentence about the method as the first step of a name.
+  #:there   A sentence about the method after a different step.
+  #:usage   A sentence that tells how to type a step.
+  #:words   A procedure of the user, the host and the port of a step (#f
             if not given), which returns words for the step: \"host evo\".
-  'hosts    A procedure of no arguments that returns the hosts to offer:
+  #:hosts   A procedure of no arguments that returns the hosts to offer:
             a list of lists of a name and a sentence about it."
   (%define-remote-method
    name
-   (%remote-property properties 'command '())
-   (%remote-property properties 'sftp #f)
-   (%remote-property properties 'jump #f)
-   (%remote-property properties 'line #f)
-   (eq? (%remote-property properties 'host 'required) 'optional)
-   (%remote-property properties 'user #f)
-   (%remote-property properties 'stays #f))
-  (hash-table-set! %remote-methods name properties)
+   (or command '())
+   sftp
+   jump
+   line
+   (eq? host 'optional)
+   user
+   stays)
+  ;; What the method says, but for what it left out, which has defaults.
+  (hash-table-set! %remote-methods name
+                   (let loop ((pairs (list 'host host 'user user 'stays stays
+                                           'here here 'there there 'usage usage
+                                           'words words 'hosts hosts)))
+                     (cond [(null? pairs) '()]
+                           [(cadr pairs) (cons (car pairs) (cons (cadr pairs) (loop (cddr pairs))))]
+                           [else (loop (cddr pairs))])))
   (unless (member name %remote-method-order)
     (set! %remote-method-order (append %remote-method-order (list name)))))
 
 ;; A fact about a method, or a default.
 (define (%remote-method-ref name key default)
-  (%remote-property (hash-table-ref %remote-methods name '()) key default))
+  (property-ref (hash-table-ref %remote-methods name '()) key default))
 
 ;; Whether a step of a method can have no host.
 (define (%remote-host-optional? name)
@@ -162,37 +164,37 @@ is replaced. After the name come keys and values:
 (let ((ssh (append '("ssh") %ssh-options
                    '(("-J" jumps) ("-l" user) ("-p" port) (terminal "-t")))))
   (define-remote-method "ssh"
-    'command (append ssh '("--" host))
-    'sftp (append ssh '("-s" "--" host "sftp"))
-    'jump '((user "@") host (":" port))
-    'line #t
-    'here "Connect to a different host with ssh."
-    'there "Connect from that host to a different host."
-    'usage "Type ssh:HOST: or ssh:USER@HOST#PORT: and put a colon after the host."
-    'words (lambda (user host port)
+    #:command (append ssh '("--" host))
+    #:sftp (append ssh '("-s" "--" host "sftp"))
+    #:jump '((user "@") host (":" port))
+    #:line #t
+    #:here "Connect to a different host with ssh."
+    #:there "Connect from that host to a different host."
+    #:usage "Type ssh:HOST: or ssh:USER@HOST#PORT: and put a colon after the host."
+    #:words (lambda (user host port)
              (%remote-parts (string-append "host " host)
                             (and user (string-append "user " user))
                             (and port (string-append "port " (number->string port)))))
-    'hosts %ssh-host-offers))
+    #:hosts %ssh-host-offers))
 
 (define-remote-method "sudo"
-  'command '("sudo" "-n" "-u" user "--")
-  'host 'optional
-  'user "root"
-  'stays #t
-  'here "Become a different user on this machine. Default: root."
-  'there "Become a different user on that host. Default: root."
-  'usage "Type sudo:: for root. Type sudo:USER@: for a different user."
-  'words (lambda (user host port) (string-append "user " (or user "root"))))
+  #:command '("sudo" "-n" "-u" user "--")
+  #:host 'optional
+  #:user "root"
+  #:stays #t
+  #:here "Become a different user on this machine. Default: root."
+  #:there "Become a different user on that host. Default: root."
+  #:usage "Type sudo:: for root. Type sudo:USER@: for a different user."
+  #:words (lambda (user host port) (string-append "user " (or user "root"))))
 
 ;; A container holds the files only if it has the sftp-server program.
 (define (%define-container-method name)
   (define-remote-method name
-    'command (list name "exec" "-i" '(terminal "-t") '("-u" user) 'host)
-    'here (string-append "Open a container with " name ".")
-    'there (string-append "Open a container on that host with " name ".")
-    'usage (string-append "Type " name ":NAME: and put a colon after the name.")
-    'words (lambda (user host port)
+    #:command (list name "exec" "-i" '(terminal "-t") '("-u" user) 'host)
+    #:here (string-append "Open a container with " name ".")
+    #:there (string-append "Open a container on that host with " name ".")
+    #:usage (string-append "Type " name ":NAME: and put a colon after the name.")
+    #:words (lambda (user host port)
              (%remote-parts (string-append "container " host)
                             (and user (string-append "user " user))))))
 

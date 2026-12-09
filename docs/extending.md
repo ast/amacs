@@ -446,9 +446,9 @@ A mode whose text is under headings tells the library for outlines,
 
 ```scheme
 (define-outline 'markdown-mode
-  'headings markdown-headings   ; => ((position level text) ...)
-  'marker "#"                   ; a line starts with this once per level
-  'max-level 6)                 ; or #f
+  #:headings markdown-headings   ; => ((position level text) ...)
+  #:marker "#"                   ; a line starts with this once per level
+  #:max-level 6)                 ; or #f
 ```
 
 With that the mode can bind `outline-next-heading`, `outline-up-heading`,
@@ -480,9 +480,9 @@ that is given the rest of the target:
 
 After that `ticket:42` is followed in Org, `[[ticket:42]]`, and in
 Markdown, `[the ticket](ticket:42)`. A mode says how its links are written
-with `(define-links 'mode 'at-point procedure 'internal procedure)`:
-`at-point` is given a position and returns `(start end target text)` or
-`#f`, and `internal` is given a target that names a place in the buffer and
+with `(define-links 'mode #:at-point procedure #:internal procedure)`:
+`#:at-point` is given a position and returns `(start end target text)` or
+`#f`, and `#:internal` is given a target that names a place in the buffer and
 returns its position. `(link-at)` is the link at point in any mode.
 
 ## Tables and lists
@@ -491,7 +491,7 @@ returns its position. `(link-at)` is the link at point in any mode.
 `table-align`, `table-next-cell`, `table-insert`, `list-item-newline`,
 `list-item-toggle-checkbox`, and for code `(table-format lines)`,
 `(table-bounds)` and `(list-item-parts line)`. A mode says how it writes
-them with `(define-prose-style 'mode 'rule 'plus 'tick "[X]" 'star-items?
+them with `(define-prose-style 'mode #:rule 'plus #:tick "[X]" #:star-items?
 #f)`.
 
 ## Org
@@ -578,12 +578,12 @@ A format without one gets a language from rules:
 
 ```scheme
 (define-rule-language "gitignore"
-  'comment "#"
-  'rules '(("^#.*" comment)
-           ("\\\\." escape)
-           ("^!" keyword)
-           ("\\*\\*|[*?]" operator)
-           ("\\[[^\\]]*\\]" regexp)))
+  #:comment "#"
+  #:rules '(("^#.*" comment)
+            ("\\\\." escape)
+            ("^!" keyword)
+            ("\\*\\*|[*?]" operator)
+            ("\\[[^\\]]*\\]" regexp)))
 (define-language-mode gitignore-mode conf-mode "Gitignore" "gitignore" 2)
 (add-auto-mode! ".gitignore" 'gitignore-mode)
 ```
@@ -646,7 +646,7 @@ Hints such as these are written in Simplified Technical English.
 `(remote-hosts)` those that have a connection.
 
 The methods that a remote name can use are a table that Scheme fills:
-`(define-remote-method name 'command ... 'here ... )` defines one, and its
+`(define-remote-method name #:command ... #:here ... )` defines one, and its
 documentation lists the keys. `runtime/lib/remote.scm` defines `ssh`,
 `sudo`, `podman` and `docker` with it. `(remote-method-names)` lists them,
 `(file-remote-steps name)` takes a name apart into its steps, and

@@ -815,7 +815,7 @@ page in the browser, q goes back to the list."
            (list (car (car links)) (cadr (car links)) (caddr (car links)) #f)]
           [else (loop (cdr links))])))
 
-(define-links 'feeds-show-mode 'at-point %feeds-link-at)
+(define-links 'feeds-show-mode #:at-point %feeds-link-at)
 
 (define-command (feeds-next-link)
   "Go to the next link of the entry."

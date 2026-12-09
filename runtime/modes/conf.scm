@@ -21,8 +21,8 @@
 ;; start of a line. Units of systemd, .desktop files, .gitconfig,
 ;; .editorconfig and the .ini files of Windows are all of this kind.
 (define-rule-language "ini"
-  'comment "#"
-  'rules
+  #:comment "#"
+  #:rules
   (append
    '(("^\\s*[#;].*" comment)
      ("^\\s*(\\[)([^\\]]*)(\\])"
@@ -37,8 +37,8 @@
 ;; brackets, and a key first on the line, with = or : or only a space
 ;; before what it is set to.
 (define-rule-language "conf"
-  'comment "#"
-  'rules
+  #:comment "#"
+  #:rules
   (append
    '(("^\\s*(?:#|;|//).*" comment)
      ("^\\s*(\\[)([^\\]]*)(\\])\\s*$"
@@ -54,8 +54,8 @@
 ;; Patterns of files for git to leave alone, and for others that took
 ;; the format: docker, ripgrep, nix.
 (define-rule-language "gitignore"
-  'comment "#"
-  'rules
+  #:comment "#"
+  #:rules
   '(("^#.*" comment)
     ("\\\\." escape)
     ("^!" keyword)
@@ -66,8 +66,8 @@
 ;; Tables of cron: five fields of time, or a word after @, then in the
 ;; tables of the system a user, then a command. Lines that set variables.
 (define-rule-language "crontab"
-  'comment "#"
-  'rules
+  #:comment "#"
+  #:rules
   '(("^\\s*#.*" comment)
     ("^\\s*(\\w+)\\s*(=)" (1 property) (2 operator))
     ("^\\s*(@\\w+)" (1 keyword))
@@ -80,8 +80,8 @@
 ;; Rules of udev: keys that are matched and keys that are set, with
 ;; operators between each key and its string.
 (define-rule-language "udev"
-  'comment "#"
-  'rules
+  #:comment "#"
+  #:rules
   '(("^\\s*#.*" comment)
     ("\"(?:[^\"\\\\]|\\\\.)*\"" string)
     ("\\b(GOTO|LABEL|IMPORT|RUN|PROGRAM|OPTIONS)\\b" (1 keyword))

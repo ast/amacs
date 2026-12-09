@@ -182,8 +182,8 @@ fn a_language_is_defined_by_rules_and_defined_anew() {
     let mut h = harness();
     h.eval(
         r#"(define-rule-language "shout"
-             'comment "--"
-             'rules '(("--.*" comment)
+             #:comment "--"
+             #:rules '(("--.*" comment)
                       ("\"[^\"]*\"" string)
                       ("^(\\w+)(!)" (1 keyword) (2 operator))
                       ("`[^`]*`")
@@ -199,7 +199,7 @@ fn a_language_is_defined_by_rules_and_defined_anew() {
     // The lines of the buffer are commented out with what the language says.
     assert_eq!(h.eval("(buffer-language)"), "\"shout\"");
     // Defined anew, the language draws the buffers that are in it at once.
-    h.eval(r#"(define-rule-language "shout" 'rules '(("\\d+" constant)))"#);
+    h.eval(r#"(define-rule-language "shout" #:rules '(("\\d+" constant)))"#);
     h.redisplay();
     assert_eq!(
         unwritten(&h.eval("(marked)")),
@@ -215,7 +215,7 @@ fn what_is_wrong_with_a_rule_is_said() {
             "(guard (e (#t (error-object-message e))) {definition} \"defined\")"
         )))
     };
-    let rules = |rules: &str| format!("(define-rule-language \"bad\" 'rules '{rules})");
+    let rules = |rules: &str| format!("(define-rule-language \"bad\" #:rules '{rules})");
     assert!(report(&mut h, &rules(r#"(("(" comment))"#)).contains("The rule \"(\""));
     assert!(
         report(&mut h, &rules(r#"(("a" colourful))"#))
@@ -224,7 +224,8 @@ fn what_is_wrong_with_a_rule_is_said() {
     assert!(report(&mut h, &rules(r#"(("a" (1 comment)))"#)).contains("has no group 1"));
     // The languages that have grammars are not defined anew.
     assert!(
-        report(&mut h, "(define-rule-language \"rust\" 'rules '())").contains("part of the editor")
+        report(&mut h, "(define-rule-language \"rust\" #:rules '())")
+            .contains("part of the editor")
     );
 }
 

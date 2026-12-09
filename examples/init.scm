@@ -158,11 +158,11 @@
 ;; A method of your own is a command line with holes for the host, the user
 ;; and the port. (describe 'define-remote-method) lists the keys.
 ;; (define-remote-method "doas"
-;;   'command '("doas" "-n" "-u" user "--")
-;;   'host 'optional 'user "root" 'stays #t
-;;   'here "Become a different user on this machine with doas."
-;;   'there "Become a different user on that host with doas."
-;;   'usage "Type doas:: for root.")
+;;   #:command '("doas" "-n" "-u" user "--")
+;;   #:host 'optional #:user "root" #:stays #t
+;;   #:here "Become a different user on this machine with doas."
+;;   #:there "Become a different user on that host with doas."
+;;   #:usage "Type doas:: for root.")
 
 ;; In the file manager, b and one of these keys goes to a directory. One
 ;; on another host is as good as any; put your own hosts here.
