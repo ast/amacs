@@ -158,7 +158,10 @@ The editor itself:
   the system clipboard
 - The Modus themes
 - Scheme for commands, keys, options, hooks, modes and an init file. New
-  code works at once, without a restart
+  code works at once, without a restart. Procedures take optional and
+  keyword parameters as in Guile, `(make-process "sh" '("sh") #:buffer
+  "*sh*")`, and a file can be a module that keeps its names to itself:
+  see `docs/scheme.md`
 - A server for language models (`amacs-mcp`), so that a model can use,
   inspect and change the running editor: see `docs/ai.md`
 
@@ -869,11 +872,11 @@ that has the `sftp-server` program in it. Another method is defined the
 same way in the init file; this one is `doas`:
 
     (define-remote-method "doas"
-      'command '("doas" "-n" "-u" user "--")
-      'host 'optional 'user "root" 'stays #t
-      'here "Become a different user on this machine with doas."
-      'there "Become a different user on that host with doas."
-      'usage "Type doas:: for root.")
+      #:command '("doas" "-n" "-u" user "--")
+      #:host 'optional #:user "root" #:stays #t
+      #:here "Become a different user on this machine with doas."
+      #:there "Become a different user on that host with doas."
+      #:usage "Type doas:: for root.")
 
 What the prompt offers is Scheme too (`remote-name-offers`), and so is
 the row that says a name in words: any prompt can be given such a row,
@@ -893,7 +896,7 @@ variables that a program is given are set there. What works on this
 machine still runs here, whatever the buffer: the program that opens a
 link or a file (`start-process`), `gpg` and `age`, the password store,
 `curl` for feeds, Matrix. In Scheme, `(run-process-in 'local program
-arguments)` and `'directory 'local` of `make-process` say so, and
+arguments)` and `#:directory 'local` of `make-process` say so, and
 `(run-process-in directory ...)` runs on the host of a directory. A coding
 agent is not started for a project on another host.
 
