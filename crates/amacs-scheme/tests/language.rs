@@ -1214,6 +1214,115 @@ fn a_module_keeps_its_own_names() {
 }
 
 #[test]
+fn a_module_read_as_one_text_keeps_its_own_names_too() {
+    // `load` hands the whole text of a file to eval-string, which compiles
+    // its forms together and not one by one.
+    let mut vm = Vm::new();
+    let text = "(module whole (export whole-f)) (define (whole-f) (whole-g)) (define (whole-g) 1)";
+    assert_eq!(
+        run_in(&mut vm, &format!("(eval-string {text:?}) (whole-f)")),
+        "1"
+    );
+    assert_eq!(
+        run_in(&mut vm, "(list (bound? 'whole-g) (bound? 'whole:whole-g))"),
+        "(#f #t)"
+    );
+    // Read again, as when the file is loaded again: the same names are
+    // defined anew, and who called the old ones calls the new.
+    let again = text.replace("(define (whole-g) 1)", "(define (whole-g) 2)");
+    assert_eq!(
+        run_in(&mut vm, &format!("(eval-string {again:?}) (whole-f)")),
+        "2"
+    );
+    assert_eq!(run_in(&mut vm, "(bound? 'whole-g)"), "#f");
+}
+
+#[test]
+fn a_macro_means_the_names_of_the_module_it_was_defined_in() {
+    let mut vm = Vm::new();
+    run_in(
+        &mut vm,
+        "(module makers (export with-double define-doubled))
+         (define (helper x) (* 2 x))
+         (define-syntax with-double (syntax-rules () ((_ x) (helper x))))
+         (define-syntax define-doubled
+           (syntax-rules () ((_ name x) (define name (helper x)))))",
+    );
+    // Used where there is no module: its private helper is still its own.
+    assert_eq!(run_in(&mut vm, "(with-double 3)"), "6");
+    assert_eq!(run_in(&mut vm, "(define-doubled six 3) six"), "6");
+
+    // Used in a module that has a private name of the same short name:
+    // the macro's helper is that of its own module, and a name that the
+    // user of the macro wrote is of the user's.
+    run_in(
+        &mut vm,
+        "(module users (export use-it use-own))
+         (define (helper x) (list 'mine x))
+         (define (use-it) (with-double 4))
+         (define (use-own) (helper 4))
+         (define-doubled ten 5)",
+    );
+    assert_eq!(run_in(&mut vm, "(use-it)"), "8");
+    assert_eq!(run_in(&mut vm, "(use-own)"), "(mine 4)");
+    assert_eq!(run_in(&mut vm, "ten"), "10");
+
+    // A macro from outside the module does not take the module's private
+    // names for those of its own text.
+    run_in(
+        &mut vm,
+        "(define (shout x) (list 'top x))
+         (define-syntax shouted (syntax-rules () ((_ x) (shout x))))",
+    );
+    run_in(
+        &mut vm,
+        "(module quiet (export whisper))
+         (define (shout x) (list 'quiet x))
+         (define (whisper) (shouted 1))",
+    );
+    assert_eq!(run_in(&mut vm, "(whisper)"), "(top 1)");
+
+    // What the compiler itself writes, as for keyword parameters, is not
+    // taken over by a module's private names either.
+    run_in(
+        &mut vm,
+        "(module odd (export keyed))
+         (define (vector-ref v i) 'mine)
+         (define (keyed #:key (a 1) (b 2)) (list a b))",
+    );
+    assert_eq!(run_in(&mut vm, "(keyed #:b 5)"), "(1 5)");
+}
+
+#[test]
+fn in_module_makes_private_what_the_file_would() {
+    let mut vm = Vm::new();
+    run_in(
+        &mut vm,
+        "(define-syntax define-thing
+           (syntax-rules () ((_ name value) (define name value))))",
+    );
+    run_in(&mut vm, "(module things (export shown)) (define (shown) 1)");
+    // A plain definition is private; what another form defines is public,
+    // as in the file, and so is a name that is exported.
+    run_in(
+        &mut vm,
+        "(in-module things
+           (define hidden 1)
+           (define-thing made 2)
+           (define (shown) (+ hidden made)))",
+    );
+    assert_eq!(
+        run_in(
+            &mut vm,
+            "(list (bound? 'hidden) (bound? 'things:hidden) (bound? 'made) (bound? 'things:made))"
+        ),
+        "(#f #t #t #f)"
+    );
+    assert_eq!(run_in(&mut vm, "(shown)"), "3");
+    assert_eq!(run_in(&mut vm, "(bound? 'things:shown)"), "#f");
+}
+
+#[test]
 fn ports_read_and_write_strings_and_bytes() {
     // Output goes where it went, unless a port is given or current-output-port
     // is made another for a while.

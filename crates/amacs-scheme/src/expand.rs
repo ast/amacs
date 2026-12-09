@@ -12,6 +12,7 @@ use std::rc::Rc;
 
 use crate::compile::Scope;
 use crate::error::Error;
+use crate::module::Module;
 use crate::source::Span;
 use crate::syntax::{Datum, Ident, Mark, Syntax};
 use crate::value::Symbol;
@@ -26,6 +27,8 @@ pub struct Macro {
     rules: Vec<(Syntax, Syntax)>,
     /// Where the macro was defined; `None` at the top level.
     scope: Option<Rc<Scope>>,
+    /// The module whose code defined it, if one did.
+    module: Option<Rc<Module>>,
 }
 
 /// What a pattern variable matched.
@@ -59,6 +62,7 @@ impl Macro {
         name: Symbol,
         spec: &Syntax,
         scope: Option<Rc<Scope>>,
+        module: Option<Rc<Module>>,
         names: &Names,
     ) -> Result<Self, Error> {
         let bad = |what: &str, at: &Syntax| Error::new(what).at(at.span);
@@ -111,6 +115,7 @@ impl Macro {
             ellipsis,
             rules,
             scope,
+            module,
         })
     }
 
@@ -166,6 +171,7 @@ impl Macro {
                 let mark = Rc::new(MarkMaker {
                     id: mark_id,
                     scope: self.scope.clone(),
+                    module: self.module.clone(),
                 });
                 let matches = Matches {
                     here: Vec::new(),
@@ -566,6 +572,7 @@ impl<'a> Matches<'a> {
 struct MarkMaker {
     id: u32,
     scope: Option<Rc<Scope>>,
+    module: Option<Rc<Module>>,
 }
 
 impl MarkMaker {
@@ -576,6 +583,7 @@ impl MarkMaker {
                 id: self.id,
                 inner: ident.mark.clone(),
                 scope: self.scope.clone(),
+                module: self.module.clone(),
             })),
         }
     }

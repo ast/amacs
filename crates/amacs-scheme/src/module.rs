@@ -22,6 +22,7 @@ use crate::syntax::{Datum, Syntax};
 use crate::value::Symbol;
 use crate::vm::Core;
 
+#[derive(Debug)]
 pub struct Module {
     pub name: Symbol,
     pub exports: HashSet<Symbol>,
@@ -70,7 +71,9 @@ pub fn defined_names(core: &mut Core, file: u32, pos: usize) -> Vec<Symbol> {
     names
 }
 
-fn defined_by(core: &Core, form: &Syntax, names: &mut Vec<Symbol>) {
+/// The names that one form defines, as far as can be told without
+/// running it, added to `names`.
+pub fn defined_by(core: &Core, form: &Syntax, names: &mut Vec<Symbol>) {
     let Some(items) = form.list() else {
         return;
     };

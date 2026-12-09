@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use crate::error::Error;
 use crate::expand::{Macro, Names};
-use crate::module::{Module, defined_names};
+use crate::module::{Module, defined_by, defined_names};
 use crate::source::Span;
 use crate::syntax::{Datum, Ident, Mark, Syntax};
 use crate::value::{Object, Symbol, Value};
@@ -85,25 +85,33 @@ enum Resolved {
 }
 
 fn resolve_in(ident: &Ident, env: &Env) -> Resolved {
+    resolve_from(ident, env).0
+}
+
+/// What a name means, and for a name of the top level, the mark of the
+/// macro whose text it was written in: `None` if it was written in the
+/// code that is compiled, and not put there by a macro.
+fn resolve_from(ident: &Ident, env: &Env) -> (Resolved, Option<Rc<Mark>>) {
     let mut scope = env.clone();
     while let Some(current) = scope {
         match current.find(ident) {
-            Some(Binding::Var(var)) => return Resolved::Var(var),
-            Some(Binding::Macro(found)) => return Resolved::Macro(found),
+            Some(Binding::Var(var)) => return (Resolved::Var(var), None),
+            Some(Binding::Macro(found)) => return (Resolved::Macro(found), None),
             None => scope = current.parent.clone(),
         }
     }
     // A name a macro introduced means what it meant where the macro was
     // defined.
     match &ident.mark {
-        Some(mark) => resolve_in(
-            &Ident {
+        Some(mark) => {
+            let written = Ident {
                 name: ident.name,
                 mark: mark.inner.clone(),
-            },
-            &mark.scope,
-        ),
-        None => Resolved::Global(ident.name),
+            };
+            let (resolved, deeper) = resolve_from(&written, &mark.scope);
+            (resolved, deeper.or_else(|| Some(mark.clone())))
+        }
+        None => (Resolved::Global(ident.name), None),
     }
 }
 
@@ -280,9 +288,6 @@ pub struct Compiler<'a> {
     depth: u32,
     /// The module whose code this is, if any.
     module: Option<Rc<Module>>,
-    /// Whether a definition makes a name of the module private, as in
-    /// `in-module`, where no reading of a file says which are.
-    module_adds: bool,
 }
 
 /// What a form in a body turned out to be.
@@ -357,30 +362,44 @@ impl<'a> Compiler<'a> {
             expansions: 0,
             depth: 0,
             module: None,
-            module_adds: false,
         }
     }
 
     /// What a name means where it is used: a name of the top level is a
-    /// private one of the module, under its long name, if the module has
-    /// it.
+    /// private one of a module, under its long name, if the module has it.
+    /// The module is the one whose code the name was written in: that of
+    /// the code compiled for a name written there, and for a name that a
+    /// macro put there, that of the macro's definition, which may be none.
     fn resolve(&self, ident: &Ident, env: &Env) -> Resolved {
-        match resolve_in(ident, env) {
-            Resolved::Global(name) => match &self.module {
-                Some(module) => Resolved::Global(module.global(name)),
-                None => Resolved::Global(name),
-            },
-            other => other,
+        match resolve_from(ident, env) {
+            (Resolved::Global(name), written) => {
+                let module = match &written {
+                    Some(mark) => &mark.module,
+                    None => &self.module,
+                };
+                Resolved::Global(module.as_ref().map_or(name, |module| module.global(name)))
+            }
+            (other, _) => other,
         }
     }
 
-    /// The name of the top level that a definition there of `name` sets.
-    fn defined_name(&mut self, name: Symbol) -> Symbol {
-        match self.module.clone() {
-            Some(module) if self.module_adds => module.make_private(self.core, name),
-            Some(module) => module.global(name),
-            None => name,
+    /// The name of the top level that a definition there of `ident` sets:
+    /// its private name in the module whose code it was written in, as for
+    /// [`Compiler::resolve`], if that module has it.
+    fn defined_name(&self, ident: &Ident) -> Symbol {
+        let mut written = &ident.mark;
+        while let Some(mark) = written
+            && mark.inner.is_some()
+        {
+            written = &mark.inner;
         }
+        let module = match written {
+            Some(mark) => &mark.module,
+            None => &self.module,
+        };
+        module
+            .as_ref()
+            .map_or(ident.name, |module| module.global(ident.name))
     }
 
     fn intern(&mut self, name: &str) -> Symbol {
@@ -396,6 +415,7 @@ impl<'a> Compiler<'a> {
             id,
             inner: None,
             scope: None,
+            module: None,
         });
         Syntax::new(
             Datum::Ident(Ident {
@@ -504,7 +524,7 @@ impl<'a> Compiler<'a> {
             }
             Special::Define => {
                 let (name, value, _) = self.parse_define(&form, items)?;
-                let global = self.defined_name(name.name);
+                let global = self.defined_name(&name);
                 let slot = self.core.global_slot(global);
                 let value = self.named_expr(&value, &None, Some(global))?;
                 self.core.note_definition(slot, form.span);
@@ -524,14 +544,14 @@ impl<'a> Compiler<'a> {
                     let mut steps = Vec::new();
                     let mut tail = Expr::Local(temp.clone());
                     for name in &names {
-                        let global = compiler.defined_name(name.name);
+                        let global = compiler.defined_name(name);
                         let slot = compiler.core.global_slot(global);
                         let car = compiler.call_global("car", vec![tail_clone(&tail)], form.span);
                         steps.push(Expr::DefineGlobal(slot, Box::new(car)));
                         tail = compiler.call_global("cdr", vec![tail], form.span);
                     }
                     if let Some(rest) = &rest {
-                        let global = compiler.defined_name(rest.name);
+                        let global = compiler.defined_name(rest);
                         let slot = compiler.core.global_slot(global);
                         steps.push(Expr::DefineGlobal(slot, Box::new(tail)));
                     }
@@ -545,8 +565,14 @@ impl<'a> Compiler<'a> {
                 let name = name
                     .ident()
                     .ok_or_else(|| error("the name of a macro must be an identifier", name))?;
-                let defined = Macro::parse(name.name, spec, None, &self.keywords.names)?;
-                let global = self.defined_name(name.name);
+                let defined = Macro::parse(
+                    name.name,
+                    spec,
+                    None,
+                    self.module.clone(),
+                    &self.keywords.names,
+                )?;
+                let global = self.defined_name(name);
                 self.core.macros.insert(global, Rc::new(defined));
                 Ok(Expr::Const(Value::Void))
             }
@@ -562,13 +588,21 @@ impl<'a> Compiler<'a> {
                     .ident()
                     .and_then(|ident| self.core.modules.get(&ident.name).cloned())
                     .ok_or_else(|| error("there is no module of this name", name))?;
-                let saved = (self.module.replace(module), self.module_adds);
-                self.module_adds = true;
+                // What the forms define is private as in the module's file:
+                // by what can be read of them, before any is compiled.
+                let mut defined = Vec::new();
+                for item in body {
+                    defined_by(self.core, item, &mut defined);
+                }
+                for name in defined {
+                    module.make_private(self.core, name);
+                }
+                let saved = self.module.replace(module);
                 let forms = body
                     .iter()
                     .map(|item| self.toplevel_form(item))
                     .collect::<Result<Vec<_>, _>>();
-                (self.module, self.module_adds) = saved;
+                self.module = saved;
                 Ok(Expr::Begin(forms?))
             }
             Special::DefineRecordType => {
@@ -626,7 +660,10 @@ impl<'a> Compiler<'a> {
             module.make_private(self.core, defined);
         }
         self.core.modules.insert(name, module.clone());
-        self.core.file_modules.insert(file, module);
+        self.core.file_modules.insert(file, module.clone());
+        // The forms after this one may be compiled with it, as one text,
+        // and not each by itself: they are the module's too.
+        self.module = Some(module);
         Ok(Expr::Const(Value::Void))
     }
 
@@ -958,8 +995,13 @@ impl<'a> Compiler<'a> {
                 let scope = Scope::child(env);
                 let inner = Some(scope.clone());
                 for (ident, spec) in self.parse_bindings(bindings)? {
-                    let defined =
-                        Macro::parse(ident.name, &spec, inner.clone(), &self.keywords.names)?;
+                    let defined = Macro::parse(
+                        ident.name,
+                        &spec,
+                        inner.clone(),
+                        self.module.clone(),
+                        &self.keywords.names,
+                    )?;
                     scope.bind(ident, Binding::Macro(Rc::new(defined)));
                 }
                 self.body(body, &inner, form)
@@ -1447,8 +1489,13 @@ impl<'a> Compiler<'a> {
                     let ident = name
                         .ident()
                         .ok_or_else(|| error("the name of a macro must be an identifier", name))?;
-                    let defined =
-                        Macro::parse(ident.name, spec, inner.clone(), &self.keywords.names)?;
+                    let defined = Macro::parse(
+                        ident.name,
+                        spec,
+                        inner.clone(),
+                        self.module.clone(),
+                        &self.keywords.names,
+                    )?;
                     scope.bind(ident.clone(), Binding::Macro(Rc::new(defined)));
                 }
                 Some((Special::DefineRecordType, parts)) => {

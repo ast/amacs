@@ -7,6 +7,7 @@
 use std::rc::Rc;
 
 use crate::compile::Scope;
+use crate::module::Module;
 use crate::source::Span;
 use crate::value::Symbol;
 
@@ -21,6 +22,9 @@ pub struct Mark {
     /// Where the macro was defined: where names it introduces are looked up
     /// if nothing in the expansion binds them. `None` is the top level.
     pub scope: Option<Rc<Scope>>,
+    /// The module that the macro was defined in, whose private names the
+    /// names it introduces mean at the top level. `None` is no module.
+    pub module: Option<Rc<Module>>,
 }
 
 #[derive(Debug, Clone)]
