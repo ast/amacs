@@ -4,7 +4,7 @@ mod bytes;
 mod data;
 mod json;
 mod lists;
-mod numbers;
+pub(crate) mod numbers;
 mod ports;
 mod system;
 mod text;
@@ -147,7 +147,7 @@ pub(crate) fn eqv_in(core: &Core, a: Value, b: Value) -> bool {
         return false;
     };
     match (core.object(a), core.object(b)) {
-        (Some(Object::Exact(x)), Some(Object::Exact(y))) => x == y,
+        (Some(Object::Exact(x)), Some(Object::Exact(y))) => numbers::same_ratio(x, y),
         (Some(Object::Complex(a, b)), Some(Object::Complex(c, d))) => {
             a.to_bits() == c.to_bits() && b.to_bits() == d.to_bits()
         }
@@ -198,7 +198,7 @@ pub(crate) fn key(core: &Core, value: Value) -> KeyRef<'_> {
         Value::Sym(symbol) => KeyRef::Sym(symbol),
         Value::Obj(handle) => match core.heap.get(handle) {
             Object::Str(text) => KeyRef::Str(text),
-            Object::Exact(value) => KeyRef::Exact(value),
+            Object::Exact(value) => KeyRef::Exact(value.numer(), value.denom()),
             Object::Complex(re, im) => KeyRef::Complex(re.to_bits(), im.to_bits()),
             _ => KeyRef::Obj(handle),
         },

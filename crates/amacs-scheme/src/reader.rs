@@ -4,6 +4,7 @@ use num_bigint::BigInt;
 use num_rational::BigRational;
 use num_traits::{ToPrimitive, Zero};
 
+use crate::builtins::numbers::fraction as lowest_terms;
 use crate::error::Error;
 use crate::source::Span;
 use crate::symbol::Interner;
@@ -170,15 +171,16 @@ fn parse_real(text: &str, radix: u32, exact_decimals: bool) -> Option<Real> {
     if digits.is_empty() {
         return None;
     }
-    // No more digits than an exact number may have bits: reading them
-    // takes time that grows with the square of their count.
-    let bits_per_digit = u64::from(32 - (radix - 1).leading_zeros());
-    let too_long = |digits: usize| (digits as u64).saturating_mul(bits_per_digit) > EXACT_BITS;
+    // No larger than an exact number may be. So many digits that it is
+    // larger for certain, as a digit is at least so many bits, are not
+    // read at all.
+    let least_bits = u64::from(31 - radix.leading_zeros());
+    let too_long = |digits: usize| (digits as u64).saturating_mul(least_bits) > EXACT_BITS + 64;
     let integer = |part: &str| {
         if part.is_empty() || too_long(part.len()) || !part.chars().all(|c| c.is_digit(radix)) {
             return None;
         }
-        BigInt::parse_bytes(part.as_bytes(), radix)
+        BigInt::parse_bytes(part.as_bytes(), radix).filter(|value| value.bits() <= EXACT_BITS)
     };
     let sign = |value: BigRational| if negative { -value } else { value };
     if let Some((top, bottom)) = digits.split_once('/') {
@@ -186,7 +188,7 @@ fn parse_real(text: &str, radix: u32, exact_decimals: bool) -> Option<Real> {
         if bottom.is_zero() {
             return None;
         }
-        return Some(Real::Exact(sign(BigRational::new(top, bottom))));
+        return Some(Real::Exact(sign(lowest_terms(&top, &bottom))));
     }
     if let Some(value) = integer(digits) {
         return Some(Real::Exact(sign(BigRational::from_integer(value))));
@@ -234,17 +236,20 @@ fn parse_real(text: &str, radix: u32, exact_decimals: bool) -> Option<Real> {
         }
         let digits = BigInt::parse_bytes(format!("{whole}{fraction}").as_bytes(), 10)?;
         let scale = exponent.saturating_sub(fraction.len() as i64);
-        // A power of ten has more than three bits to the digit.
+        // A power of ten has more than three bits to the digit: one of
+        // more digits is too large for certain.
         let tens = u32::try_from(scale.unsigned_abs())
             .ok()
             .filter(|tens| u64::from(*tens) <= EXACT_BITS / 3)?;
-        let power = BigRational::from_integer(BigInt::from(10).pow(tens));
-        let value = BigRational::from_integer(digits);
+        let power = BigInt::from(10).pow(tens);
         let value = if scale >= 0 {
-            value * power
+            BigRational::from_integer(digits * power)
         } else {
-            value / power
+            lowest_terms(&digits, &power)
         };
+        if value.numer().bits().max(value.denom().bits()) > EXACT_BITS {
+            return None;
+        }
         return Some(Real::Exact(sign(value)));
     }
     let shaped = format!(
@@ -648,6 +653,16 @@ impl Reader<'_> {
                 }
                 let datum = match parse_number(&token, 10) {
                     Some(number) => number,
+                    // Digits and nothing else are a number, and not the
+                    // name that other things which are no number are.
+                    None if Some(token.strip_prefix(['+', '-']).unwrap_or(&token)).is_some_and(
+                        |digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()),
+                    ) =>
+                    {
+                        return Err(
+                            self.error(start, "the number is too large for an exact number")
+                        );
+                    }
                     None if self.fold_case => {
                         Datum::Ident(Ident::plain(self.symbols.intern(&fold_case(&token))))
                     }

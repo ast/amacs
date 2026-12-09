@@ -135,7 +135,7 @@ pub struct Closure {
 
 /// The key of a hash table entry. Numbers, symbols, chars, booleans and
 /// strings are keys by value; every other object by identity.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Eq)]
 pub enum Key {
     Nil,
     Bool(bool),
@@ -163,7 +163,10 @@ pub enum KeyRef<'a> {
     Char(char),
     Sym(Symbol),
     Str(&'a str),
-    Exact(&'a num_rational::BigRational),
+    /// The top and the bottom of the fraction, which is in lowest terms.
+    /// Not the fraction itself: the library compares and hashes one in
+    /// steps that call themselves, more of them than there is stack for.
+    Exact(&'a num_bigint::BigInt, &'a num_bigint::BigInt),
     Complex(u64, u64),
     Obj(Handle),
 }
@@ -178,7 +181,7 @@ impl Key {
             Key::Char(c) => KeyRef::Char(*c),
             Key::Sym(symbol) => KeyRef::Sym(*symbol),
             Key::Str(text) => KeyRef::Str(text),
-            Key::Exact(value) => KeyRef::Exact(value),
+            Key::Exact(value) => KeyRef::Exact(value.numer(), value.denom()),
             Key::Complex(re, im) => KeyRef::Complex(*re, *im),
             Key::Obj(handle) => KeyRef::Obj(*handle),
         }
@@ -195,10 +198,18 @@ impl KeyRef<'_> {
             KeyRef::Char(c) => Key::Char(c),
             KeyRef::Sym(symbol) => Key::Sym(symbol),
             KeyRef::Str(text) => Key::Str(text.to_owned()),
-            KeyRef::Exact(value) => Key::Exact(Box::new(value.clone())),
+            KeyRef::Exact(numer, denom) => Key::Exact(Box::new(
+                num_rational::BigRational::new_raw(numer.clone(), denom.clone()),
+            )),
             KeyRef::Complex(re, im) => Key::Complex(re, im),
             KeyRef::Obj(handle) => Key::Obj(handle),
         }
+    }
+}
+
+impl PartialEq for Key {
+    fn eq(&self, other: &Self) -> bool {
+        self.borrowed() == other.borrowed()
     }
 }
 

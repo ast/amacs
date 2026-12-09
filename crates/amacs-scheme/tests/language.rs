@@ -1952,3 +1952,148 @@ fn the_environment_is_read_whatever_bytes_it_holds() {
     assert_eq!(run("(pair? (get-environment-variables))"), "#t");
     assert_eq!(run("(string? (car (command-line)))"), "#t");
 }
+
+#[test]
+fn fractions_of_many_digits_are_compared_hashed_and_made_simple() {
+    check(&[
+        // Two fractions that are near each other: compared by their
+        // continued fractions, as the library does, this took a call
+        // inside a call for each term, and all the stack.
+        (
+            "(let* ((p (expt 3 63093)) (q (expt 2 99686)) (f (/ p q)) (g (/ (+ p 2) (+ q 1))))
+               (list (< f g) (> f g) (= f g) (= f f) (eqv? f g) (eqv? f (/ p q))
+                     (= (max f g) g) (equal? (min f g) f)))",
+            "(#f #t #f #t #f #t #f #f)",
+        ),
+        // And as the key of a table.
+        (
+            "(let* ((f (/ (expt 3 63093) (expt 2 99686))) (t (make-hash-table)))
+               (hash-table-set! t f 'found)
+               (list (hash-table-ref t (/ (expt 3 63093) (expt 2 99686)) #f)
+                     (hash-table-ref t (/ f 2) #f)))",
+            "(found #f)",
+        ),
+        (
+            "(list (< 1/3 1/2) (< -1/2 1/3) (< 1/2 -1/3) (> 7/3 2) (= 2/4 1/2) (< -1/2 -1/3))",
+            "(#t #t #f #t #t #t)",
+        ),
+        ("(list (< 1/3 0.5) (= 1/2 0.5) (> 1/3 0.33))", "(#t #t #t)"),
+        // The simplest fraction, in a loop and with integers.
+        ("(rationalize 3/10 1/10)", "1/3"),
+        ("(rationalize -3/10 1/10)", "-1/3"),
+        ("(rationalize 1/4 1/12)", "1/3"),
+        ("(rationalize 5 1/2)", "5"),
+        ("(rationalize 1/3 1)", "0"),
+        ("(rationalize 314/100 1/100)", "22/7"),
+        ("(rationalize .3 1/10)", "0.3333333333333333"),
+        (
+            "(let ((x (/ (expt 3 5000) (+ (expt 2 7000) 1)))) (= (rationalize x 0) x))",
+            "#t",
+        ),
+        ("(nan? (rationalize 1.0 +nan.0))", "#t"),
+    ]);
+}
+
+#[test]
+fn an_integer_with_a_fraction_and_small_with_large_stay_in_lowest_terms() {
+    check(&[
+        (
+            "(list (+ 3 1/2) (+ 1/2 3) (- 3 1/2) (- 1/2 3) (* 4 3/8) (* 3/8 4) (* 0 3/8) (* -6 5/9))",
+            "(7/2 7/2 5/2 -5/2 3/2 3/2 0 -10/3)",
+        ),
+        (
+            "(list (/ 3/4 6) (/ 6 3/4) (/ -3/4 6) (/ 6 -3/4) (/ 3 -6) (/ -3 -6) (/ 0 5/7) (/ 5/7 5))",
+            "(1/8 8 -1/8 -8 -1/2 1/2 0 1/7)",
+        ),
+        (
+            "(list (- 1/2) (abs -1/2) (magnitude -7/3) (- (expt 2 70)) (abs (- (expt 2 70))))",
+            "(-1/2 1/2 7/3 -1180591620717411303424 1180591620717411303424)",
+        ),
+        ("(- (- (expt 2 63)))", "9223372036854775808"),
+        ("(- (expt 2 63))", "-9223372036854775808"),
+        (
+            "(list (round 1/2) (round 3/2) (round 5/2) (round -1/2) (round -3/2) (round 7/3) (round -7/3) (round 8/3))",
+            "(0 2 2 0 -2 2 -2 3)",
+        ),
+        (
+            "(list (gcd 12 18) (gcd -12 18) (gcd 0 5) (gcd 5 0) (gcd) (gcd (expt 3 1000) 6) (gcd 6 (expt 3 1000)))",
+            "(6 6 5 5 0 3 3)",
+        ),
+        (
+            "(list (lcm 4 6) (lcm -4 6) (lcm 0 5) (lcm) (lcm 3))",
+            "(12 12 0 1 3)",
+        ),
+        (
+            "(let ((x (expt 3 300))) (list (sqrt 9/4) (sqrt 16) (= (sqrt (* x x)) x)))",
+            "(3/2 4 #t)",
+        ),
+        // Quick where it was slow: a short number with a long one.
+        (
+            "(let ((x (expt 3 630930))) (list (= (numerator (/ 1 x)) 1) (= (gcd x 2) 1) (= (denominator (+ x 1/2)) 2)))",
+            "(#t #t #t)",
+        ),
+    ]);
+    check_errors(&[(
+        "(lcm (expt 2 1000000) (expt 3 40000))",
+        "too large for an exact number",
+    )]);
+}
+
+#[test]
+fn the_negative_zero_keeps_its_sign() {
+    check(&[
+        ("(- 0.0)", "-0.0"),
+        ("(+ -0.0)", "-0.0"),
+        ("(apply + (list -0.0 -0.0))", "-0.0"),
+        ("(* -0.0)", "-0.0"),
+        ("(- 5)", "-5"),
+        ("(+)", "0"),
+        ("(*)", "1"),
+    ]);
+}
+
+#[test]
+fn numbers_as_large_as_may_be_are_read_back_and_larger_ones_are_not_names() {
+    check(&[
+        // Three and a third bits to the digit, not four.
+        (
+            "(let ((x (expt 3 550000))) (= (string->number (number->string x)) x))",
+            "#t",
+        ),
+        (
+            "(let ((x (- (expt 2 1000000)))) (= (read (open-input-string (number->string x))) x))",
+            "#t",
+        ),
+        ("(string->number (make-string 400000 #\\9))", "#f"),
+        ("(string->number \"#e1e349525\")", "#f"),
+        ("(= (string->number \"#e1e300000\") (expt 10 300000))", "#t"),
+        ("(string->number \"#e1.5e-3\")", "3/2000"),
+        ("(string->number \"#e-2.50e2\")", "-250"),
+        ("(list '+ '- (symbol? '1+) 6/4 -6/4)", "(+ - #t 3/2 -3/2)"),
+    ]);
+    check_errors(&[(
+        "(read (open-input-string (make-string 400000 #\\9)))",
+        "too large for an exact number",
+    )]);
+}
+
+#[test]
+fn roots_and_logarithms_of_numbers_beyond_the_floats_and_complex_ones_near_the_largest() {
+    check(&[
+        ("(sqrt (- (expt 10 400)))", "+1.0e+200i"),
+        ("(sqrt (- (/ 1 (expt 10 400))))", "+1.0e-200i"),
+        ("(sqrt -4)", "+2.0i"),
+        (
+            "(let ((z (log (- (expt 10 400))))) (list (< 921.0 (real-part z) 921.1) (= (imag-part z) (acos -1))))",
+            "(#t #t)",
+        ),
+        ("(log -1)", "+3.141592653589793i"),
+        ("(/ 1e308+1e308i 1e308+1e308i)", "1.0"),
+        (
+            "(let ((z (sqrt 1e308+1e308i))) (list (< 1.09e154 (real-part z) 1.10e154) (< 4.5e153 (imag-part z) 4.6e153)))",
+            "(#t #t)",
+        ),
+        ("(/ 4+2i 2)", "2.0+1.0i"),
+        ("(nan? (angle +nan.0))", "#t"),
+    ]);
+}

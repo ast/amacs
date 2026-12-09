@@ -27,7 +27,11 @@ The dialect is R7RS-small with these differences:
   the arguments gives a float. An exact number has a million bits at most,
   top or bottom: a result that would have more is an error, as is a count
   for `make-vector` and its like that is more than can be made at once, so
-  that a mistake does not take all memory. An exact number that the editor
+  that a mistake does not take all memory. Arithmetic with integers is
+  quick up to that size. With two fractions whose tops and bottoms are both
+  long it is not: each result is brought to lowest terms, which takes time
+  that grows with the square of the length, half a second at a hundred
+  thousand bits, and is not interrupted. An exact number that the editor
   is given, as an argument to one of its procedures, is the nearest float
   if it is not an integer of 64 bits. Floats are written in base ten only.
   A complex number is a pair of floats, written
