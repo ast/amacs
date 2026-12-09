@@ -67,8 +67,10 @@ any `define` or `lambda`:
 A parameter that is not given has its default, worked out after the
 parameters before it, or `#f`. A keyword the procedure does not take is an
 error that names those it does, unless there is a `#:rest`, which gets
-every further argument, keywords among them. `describe` and
-`procedure-parameters` show the parameters as written.
+every further argument, keywords among them. `describe` shows the
+parameters as written, each default with its expression, as in `(box text
+#:optional (pad 1))`; `procedure-parameters` gives their names, with
+`#:optional` and `#:key` among them.
 
 Of the 1234 tests and test forms in chibi-scheme's R7RS suite that can be
 told apart, 1200 pass. Most of the rest are about exact complex numbers,

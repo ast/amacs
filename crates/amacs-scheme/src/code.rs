@@ -248,6 +248,9 @@ pub struct Proto {
     /// is one; or, when `written`, the parameters as written, with
     /// `#:optional` and `#:key` among them.
     pub parameters: Vec<Symbol>,
+    /// For each of `parameters`, the text of its default, where it has one
+    /// and the source is known. Empty unless `written`.
+    pub defaults: Vec<Option<Rc<str>>>,
     pub written: bool,
     /// Where the whole `lambda` is in the source.
     pub span: Span,

@@ -223,8 +223,9 @@ pub struct Lambda {
     pub vars: Vec<Rc<Var>>,
     /// The parameters as they were written, where that is not what
     /// `params` says: with `#:optional` and `#:key`, which are taken from
-    /// the further arguments.
-    pub written: Option<Vec<Symbol>>,
+    /// the further arguments. Each comes with the text of its default, if
+    /// it has one and the source is known.
+    pub written: Option<Vec<(Symbol, Option<Rc<str>>)>>,
 }
 
 #[derive(Debug)]
@@ -1228,7 +1229,7 @@ impl<'a> Compiler<'a> {
                 let Value::Sym(marker) = self.core.datum_value(item) else {
                     unreachable!("a keyword is a symbol");
                 };
-                written.push(marker);
+                written.push((marker, None));
                 continue;
             }
             let (ident, default) = match &item.datum {
@@ -1249,7 +1250,11 @@ impl<'a> Compiler<'a> {
                 }
                 _ => return Err(error("a parameter must be an identifier", item)),
             };
-            written.push(ident.name);
+            let shown = default
+                .as_ref()
+                .and_then(|default| self.core.sources.text(default.span))
+                .map(Rc::from);
+            written.push((ident.name, shown));
             match part {
                 Part::Required => required.push(ident),
                 Part::Optional => optional.push((ident, default)),

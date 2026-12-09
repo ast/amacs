@@ -142,6 +142,7 @@ impl Core {
                 name: None,
                 doc: None,
                 parameters: Vec::new(),
+                defaults: Vec::new(),
                 written: false,
                 span: Span {
                     file: NO_FILE,

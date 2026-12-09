@@ -1,6 +1,7 @@
 //! Control, errors, output, and looking at the program itself.
 
 use std::fmt::Write;
+use std::rc::Rc;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use super::{index, symbol, text, wrong};
@@ -116,6 +117,8 @@ struct Signature {
     /// The parameters' names, the one that takes the rest last if there is
     /// one. Procedures written in Rust have none.
     parameters: Option<Vec<Symbol>>,
+    /// The text of the default of each parameter that has one.
+    defaults: Vec<Option<Rc<str>>>,
     rest: bool,
     location: Option<String>,
     source: Option<String>,
@@ -132,6 +135,7 @@ fn signature(core: &Core, who: &str, value: Value) -> Result<Signature, Error> {
                 min: usize::from(proto.required),
                 max: (!proto.rest).then_some(usize::from(proto.required)),
                 parameters: Some(proto.parameters.clone()),
+                defaults: proto.defaults.clone(),
                 // Parameters as written show their own rest, if any.
                 rest: proto.rest && !proto.written,
                 location: core
@@ -152,6 +156,7 @@ fn signature(core: &Core, who: &str, value: Value) -> Result<Signature, Error> {
             min: native.min_args,
             max: native.max_args,
             parameters: None,
+            defaults: Vec::new(),
             rest: native.max_args.is_none(),
             location: None,
             source: None,
@@ -162,6 +167,7 @@ fn signature(core: &Core, who: &str, value: Value) -> Result<Signature, Error> {
             min: 0,
             max: Some(0),
             parameters: Some(Vec::new()),
+            defaults: Vec::new(),
             rest: false,
             location: None,
             source: None,
@@ -188,7 +194,15 @@ fn call_form(core: &Core, name: &str, signature: &Signature) -> String {
                 } else {
                     ""
                 };
-                let _ = write!(form, " {dot}{}", core.symbols.name(*parameter));
+                let name = core.symbols.name(*parameter);
+                match signature.defaults.get(index).and_then(Option::as_ref) {
+                    Some(default) => {
+                        let _ = write!(form, " ({name} {default})");
+                    }
+                    None => {
+                        let _ = write!(form, " {dot}{name}");
+                    }
+                }
             }
         }
         None => {

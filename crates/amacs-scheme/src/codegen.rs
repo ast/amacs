@@ -74,9 +74,14 @@ fn generate_here(lambda: &Lambda, intrinsics: &Intrinsics) -> Result<Rc<Proto>, 
         name: lambda.name,
         doc: lambda.doc.clone(),
         parameters: match &lambda.written {
-            Some(written) => written.clone(),
+            Some(written) => written.iter().map(|(name, _)| *name).collect(),
             None => lambda.params.iter().map(|param| param.name).collect(),
         },
+        defaults: lambda
+            .written
+            .as_ref()
+            .map(|written| written.iter().map(|(_, text)| text.clone()).collect())
+            .unwrap_or_default(),
         written: lambda.written.is_some(),
         span: lambda.span,
         spans: generator.spans,
