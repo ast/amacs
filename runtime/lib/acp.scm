@@ -23,6 +23,13 @@
 ;;; given in the one at hand, and what comes from an agent is handled with
 ;;; the session of that agent at hand.
 
+(module acp
+  (export define-acp-variable %acp-sessions %acp-in %acp-send
+          %acp-request %acp-filter %acp-slice %acp-option-keys
+          %acp-terminal-output! acp-turn %acp-diff-bound
+          %acp-line-diff %acp-connected? %acp-mcp-servers %acp-history
+          %acp-send-prompt))
+
 (define-option 'acp-command '("claude-agent-acp")
   "The command that speaks the Agent Client Protocol, a list of the program
 and its arguments. The default is the Claude Code adapter.")

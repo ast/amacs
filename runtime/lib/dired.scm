@@ -2,6 +2,23 @@
 ;;; on the files. Two of them side by side work as two panes: copying and
 ;;; moving go to the other one unless told otherwise.
 
+(module dired
+  (export dired-row dired-row? dired-row-path dired-row-name
+          dired-row-kind dired-row-size dired-row-changed
+          dired-row-link dired-row-runs? dired-row-depth dired-state
+          dired-state? dired-state-directory dired-state-rows
+          dired-state-positions dired-state-marks dired-state-expanded
+          dired-state-filter dired-state-hidden? %dired-set-hidden!
+          dired-state-order %dired-buffers dired-directory %dired-join
+          %dired-size %dired-icon-table dired-row-at-point
+          dired-file-at-point dired-directory-at-point
+          dired-marked-files dired-refresh %dired-refresh-all
+          dired-open %visit-directory %dired-visit %dired-describe
+          %dired-clear-marks! dired-transfer dired-transfer?
+          dired-transfer-verb dired-transfer-pairs
+          dired-transfer-arrived dired-transfer-promise
+          dired-transfer-cancelled? %dired-transfers))
+
 (define-option 'dired-show-hidden #t
   "Whether the file manager lists the files whose names start with a dot.")
 

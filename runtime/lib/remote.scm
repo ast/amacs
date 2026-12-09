@@ -14,6 +14,10 @@
 
 ;; What Scheme knows of each method, by name: the words about it and how
 ;; to find its hosts. The commands are in the editor's own table.
+(module remote
+  (export define-remote-method %ssh-config file-remote-description
+          remote-name-offers %ssh-password-facts file-as-root))
+
 (define %remote-methods (make-hash-table))
 
 ;; The names of the methods that are offered, in the order of definition.

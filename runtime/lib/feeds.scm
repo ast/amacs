@@ -28,6 +28,15 @@
 ;;;
 ;;; The words that the user sees are in Simplified Technical English.
 
+(module feeds
+  (export feed-entry feed-entry? feed-entry-number feed-entry-feed
+          feed-entry-id feed-entry-title feed-entry-link
+          feed-entry-author feed-entry-date feed-entry-tags
+          feeds-directory feeds-entries feeds-feed-title list-head
+          feeds-save! feed-entry-content feeds-tag! feeds-untag!
+          feeds-all-tags feeds-update feeds-failed feeds-parse-filter
+          feeds-search %feeds-shown-links feeds-show))
+
 (define-option 'feeds '()
   "The feeds to fetch: a list of lists of an address and the tags that the
 feed's new entries get, as symbols. For example:

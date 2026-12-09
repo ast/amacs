@@ -15,6 +15,11 @@
 ;;;
 ;;; The words that the user sees are in Simplified Technical English.
 
+(module matrix
+  (export %matrix-rooms %matrix-views %matrix-item-starts
+          %matrix-event %matrix-timeline-event %matrix-redraw!
+          %matrix-passphrase %matrix-show-view!))
+
 (define-option 'matrix-user-id #f
   "Your Matrix address, as \"@name:example.org\". M-x matrix needs it.")
 

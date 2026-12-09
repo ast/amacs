@@ -13,6 +13,9 @@
 ;;; page. The editor answers with the same two each time the buffer
 ;;; changes. Selections count in the code units of UTF-16.
 
+(module ghost-text
+  (export %ghost-server ghost-text-running? ghost-text-fields))
+
 (define-option 'ghost-text-port 4001
   "The port that the editor listens on for the GhostText extension of a web
 browser. 4001 is what the extension asks unless its options say otherwise.")
