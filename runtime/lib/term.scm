@@ -267,10 +267,10 @@ otherwise. Returns the buffer's name."
     (term-mode)
     (let* ((size (%term-window-size))
            (process (make-process name command
-                                  'pty size
-                                  'buffer name
-                                  'environment (%term-environment)
-                                  'directory dir)))
+                                  #:pty size
+                                  #:buffer name
+                                  #:environment (%term-environment)
+                                  #:directory dir)))
       (%make-terminal name process (car size) (cadr size)
                       (option 'term-scrollback-lines)
                       %term-handle-event)

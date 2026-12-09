@@ -114,7 +114,7 @@ fn a_source_of_secrets_answers_the_first_question_and_then_the_user() {
                  '())))
          (set-option! 'secret-sources '(fake))",
     );
-    let ticket = asked.ticket("\"mail\" 'host \"mail.example.org\" 'user \"me\"");
+    let ticket = asked.ticket("\"mail\" #:host \"mail.example.org\" #:user \"me\"");
     let first = asked.ask(&ticket, "Password: ", "");
     assert_eq!(answer(&first).as_deref(), Some("from-the-store"));
     assert_eq!(asked.h.prompt(), "", "nothing was asked");

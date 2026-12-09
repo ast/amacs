@@ -22,21 +22,14 @@ secret is used."
               (filter (lambda (source) (not (eq? (car source) name)))
                       %secret-sources))))
 
-(define (%secret-keyword spec key)
-  (let ((rest (memq key spec)))
-    (and rest (pair? (cdr rest)) (cadr rest))))
-
-(define (secret-search . spec)
+(define (secret-search #:key host user port)
   "The entries that the sources have for what is known: (secret-search
-'host \"example.org\" 'user \"me\" 'port \"22\"), each of them optional. An
+#:host \"example.org\" #:user \"me\" #:port \"22\"), each of them optional. An
 entry is a list of its name, the host, the user or #f, and a procedure that
 returns the secret when it is called. The entries of the first source that
 has any are returned, the best first."
   (keep-from-program! "a secret")
-  (let ((host (%secret-keyword spec 'host))
-        (user (%secret-keyword spec 'user))
-        (port (let ((port (%secret-keyword spec 'port)))
-                (if (number? port) (number->string port) port))))
+  (let ((port (if (number? port) (number->string port) port)))
     (let loop ((names (option 'secret-sources)))
       (if (null? names)
           '()
@@ -46,9 +39,9 @@ has any are returned, the best first."
                 (loop (cdr names))
                 found))))))
 
-(define (secret-get . spec)
+(define (secret-get #:key host user port)
   "The secret of the best entry for what is known, as a string, or #f if
-no source has one: (secret-get 'host \"example.org\" 'user \"me\"). The
+no source has one: (secret-get #:host \"example.org\" #:user \"me\"). The
 owner of the key is asked for a passphrase if one is needed."
-  (let ((found (apply secret-search spec)))
+  (let ((found (secret-search #:host host #:user user #:port port)))
     (and (pair? found) ((list-ref (car found) 3)))))

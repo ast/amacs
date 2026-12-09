@@ -6,8 +6,8 @@
 ;;; text and its sentinel the end. Processes are numbers, as windows are.
 ;;;
 ;;;   (make-process "shell" '("sh")
-;;;                 'buffer "*shell*"
-;;;                 'sentinel (lambda (p status) (message "shell: " status)))
+;;;                 #:buffer "*shell*"
+;;;                 #:sentinel (lambda (p status) (message "shell: " status)))
 ;;;
 ;;; A process given a buffer writes into it unless it has a filter of its
 ;;; own, and is ended when the buffer is killed.
@@ -15,59 +15,51 @@
 ;; The buffer of each process that has one, by process.
 (define %process-buffers (make-hash-table))
 
-(define (%property properties name default)
-  (let loop ((rest properties))
-    (cond [(or (null? rest) (null? (cdr rest))) default]
-          [(eq? (car rest) name) (cadr rest)]
-          [else (loop (cddr rest))])))
-
-(define (make-process name command . properties)
+(define (make-process name command
+                      #:key filter sentinel buffer directory environment pty stderr)
   "Starts a program that goes on running and returns the process, a number.
 `command` is a list of the program and its arguments. After it come
-properties, each a symbol and a value:
+keywords:
 
-  'filter      a procedure called with the process and the text its
-               program writes, as it writes it
-  'sentinel    a procedure called with the process and the exit status
-               when the program ends; the status is #f after a signal
-  'buffer      the name of a buffer the process belongs to: without a
-               filter, the output is inserted at its end, and killing
-               the buffer ends the process
-  'directory   where to run; the working directory unless given. On
-               another host the program runs there, through ssh or the
-               other methods of the name; a connection is made first if
-               there is none. The symbol local is this machine, also
-               where the working directory is on another host, for a
-               program that works on what is here
-  'environment environment variables to set, over those of the
-               directory's project: a list of lists of a name and a value
-  'pty         #t, or a list of columns and rows, to run the program on a
-               pseudo-terminal of that size (80 by 24 unless given), as a
-               shell or a full screen program needs; its standard error
-               then comes with its output
-  'stderr      a procedure called with the process and the text the program
-               writes to standard error, keeping it apart from the output,
-               which a protocol on standard output needs; without it the
-               error is merged into the output
+  #:filter       a procedure called with the process and the text its
+                 program writes, as it writes it
+  #:sentinel     a procedure called with the process and the exit status
+                 when the program ends; the status is #f after a signal
+  #:buffer       the name of a buffer the process belongs to: without a
+                 filter, the output is inserted at its end, and killing
+                 the buffer ends the process
+  #:directory    where to run; the working directory unless given. On
+                 another host the program runs there, through ssh or the
+                 other methods of the name; a connection is made first if
+                 there is none. The symbol local is this machine, also
+                 where the working directory is on another host, for a
+                 program that works on what is here
+  #:environment  environment variables to set, over those of the
+                 directory's project: a list of lists of a name and a value
+  #:pty          #t, or a list of columns and rows, to run the program on a
+                 pseudo-terminal of that size (80 by 24 unless given), as a
+                 shell or a full screen program needs; its standard error
+                 then comes with its output
+  #:stderr       a procedure called with the process and the text the program
+                 writes to standard error, keeping it apart from the output,
+                 which a protocol on standard output needs; without it the
+                 error is merged into the output
 
 The program runs in a process group of its own. Nothing waits for it, so
 typing goes on meanwhile. An error if the program cannot be started."
   (when (or (null? command) (not (string? (car command))))
     (error "make-process: the command must be a list starting with the program:" command))
-  (%reach-host (or (%property properties 'directory #f) (working-directory)))
-  (let* ((buffer (%property properties 'buffer #f))
-         (filter (or (%property properties 'filter #f)
-                     (and buffer %process-buffer-filter)))
+  (%reach-host (or directory (working-directory)))
+  (let* ((filter (or filter (and buffer %process-buffer-filter)))
          (process (%make-process name (car command) (cdr command)
-                                 (%property properties 'directory #f)
-                                 (%property properties 'environment '())
+                                 directory
+                                 (or environment '())
                                  filter
-                                 (%property properties 'sentinel #f)
-                                 (let ((pty (%property properties 'pty #f)))
-                                   (cond [(pair? pty) pty]
-                                         [pty '(80 24)]
-                                         [else #f]))
-                                 (%property properties 'stderr #f))))
+                                 sentinel
+                                 (cond [(pair? pty) pty]
+                                       [pty '(80 24)]
+                                       [else #f])
+                                 stderr)))
     (when buffer
       (hash-table-set! %process-buffers process buffer))
     process))

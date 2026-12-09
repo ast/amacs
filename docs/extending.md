@@ -209,24 +209,24 @@ it writes:
 
 ```scheme
 (define p (make-process "shell" '("sh")
-                        'filter (lambda (p text) (message text))
-                        'sentinel (lambda (p status) (message "ended: " status))))
+                        #:filter (lambda (p text) (message text))
+                        #:sentinel (lambda (p status) (message "ended: " status))))
 (process-send-string p "echo hello\n")
 (process-send-eof p)
 ```
 
-A program on a pseudo-terminal is started with `'pty`, either `#t` or a
+A program on a pseudo-terminal is started with `#:pty`, either `#t` or a
 list of columns and rows; its screen then belongs in a terminal buffer,
 which `runtime/lib/term.scm` builds. See the terminal in the README.
 
-A process is a number. The properties after the command are `'filter`, a
+A process is a number. The keywords after the command are `#:filter`, a
 procedure called with the process and the text its program writes, as it
-writes it, on the editor's thread; `'sentinel`, called with the process and
+writes it, on the editor's thread; `#:sentinel`, called with the process and
 its exit status when it ends, after the filter has had all the output, with
-`#f` for a status if a signal ended it; `'buffer`, the name of a buffer the
+`#f` for a status if a signal ended it; `#:buffer`, the name of a buffer the
 process belongs to, into which the output goes when there is no filter, and
-whose killing ends the process; `'directory`, where to run; and
-`'environment`, variables to set over those of the directory's project, a
+whose killing ends the process; `#:directory`, where to run; and
+`#:environment`, variables to set over those of the directory's project, a
 list of lists of a name and a value. `(process-live? p)`, `(process-exit-status p)`,
 `(process-buffer p)`, `(get-buffer-process name)`, `(signal-process p 'int)`,
 `(interrupt-process p)`, `(kill-process p)` and `(delete-process p)`, which
@@ -246,11 +246,11 @@ text messages:
 ```scheme
 (define server
   (make-websocket-server 4001
-    'origins '("moz-extension://")
-    'open (lambda (connection origin) (message "connected: " origin))
-    'message (lambda (connection text)
+    #:origins '("moz-extension://")
+    #:open (lambda (connection origin) (message "connected: " origin))
+    #:message (lambda (connection text)
                (websocket-send connection (string-append "got " text)))
-    'close (lambda (connection) (message "gone"))))
+    #:close (lambda (connection) (message "gone"))))
 ```
 
 Servers and connections are numbers. The procedures are called on the
@@ -727,8 +727,8 @@ environment variables as a fourth argument, a list of lists of a name and a
 value, for programs such as `gpg` that are told where to look that way.
 
 A program that may ask for a password is started with the variables that
-`(askpass-environment who 'host host 'user user)` returns, as the
-`'environment` of `make-process` or the fourth argument of `run-process`.
+`(askpass-environment who #:host host #:user user)` returns, as the
+`#:environment` of `make-process` or the fourth argument of `run-process`.
 `ssh`, `sudo -A` and git then ask through the editor: they run its helper
 with their question, which is how they are made to ask (`SSH_ASKPASS`,
 `SUDO_ASKPASS`, `GIT_ASKPASS`), and nothing that they write is watched.
@@ -792,7 +792,7 @@ pass uses, so both can work on one store; `pass-git-pull` and
 For other code: `(pass-entries)` lists the names, `(pass-password name)`
 and `(pass-field name key)` read an entry, and `(pass-copy-secret text
 what)` copies something with the clearing. Code that needs a password for
-a host does not ask the store but `(secret-get 'host "example.org" 'user
+a host does not ask the store but `(secret-get #:host "example.org" #:user
 "me")`, or `(secret-search ...)` for the entries, whose secret is a
 procedure, so that nothing is decrypted until it is used
 (`runtime/lib/secrets.scm`). The store answers as auth-source-pass does,

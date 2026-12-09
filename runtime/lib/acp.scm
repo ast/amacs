@@ -600,9 +600,9 @@ longest, each with its key, and give the one whose key is pressed."
          (if (and (null? arguments) (string-search command " "))
              (list "sh" "-c" command)
              (cons command arguments))
-         'filter (%acp-bound
+         #:filter (%acp-bound
                   (lambda (process text) (%acp-terminal-output! name terminal text)))
-         'sentinel (%acp-bound
+         #:sentinel (%acp-bound
                     (lambda (process status)
                       (vector-set! terminal 3
                         (cons status
@@ -613,8 +613,8 @@ longest, each with its key, and give the one whose key is pressed."
                                 (vector-ref terminal 4))
                       (vector-set! terminal 4 '())
                       (%acp-terminal-changed! name)))
-         'directory (or (%acp-get params 'cwd) %acp-root (working-directory))
-         'environment (map (lambda (variable)
+         #:directory (or (%acp-get params 'cwd) %acp-root (working-directory))
+         #:environment (map (lambda (variable)
                              (list (%acp-get variable 'name) (%acp-get variable 'value)))
                            (%acp-list (%acp-get params 'env)))))
       (%acp-respond id (json-object 'terminalId name)))))
@@ -1379,10 +1379,10 @@ conversation up where it was."
   (set! %acp-process
     (make-process (%acp-name "claude-acp" (vector-ref %acp-here 1))
                   (option 'acp-command)
-                  'filter (%acp-bound %acp-filter)
-                  'stderr %acp-stderr
-                  'sentinel (%acp-bound %acp-sentinel)
-                  'directory root))
+                  #:filter (%acp-bound %acp-filter)
+                  #:stderr %acp-stderr
+                  #:sentinel (%acp-bound %acp-sentinel)
+                  #:directory root))
   (%acp-note "Starting Claude…")
   (%acp-request "initialize"
     (json-object 'protocolVersion 1

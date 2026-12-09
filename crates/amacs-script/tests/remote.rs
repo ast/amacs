@@ -338,7 +338,7 @@ fn programs_run_in_the_directory_of_a_remote_buffer() {
     // A process that goes on, with a buffer.
     h.eval(&format!(
         "(switch-to-buffer \"*remote*\") \
-         (define p (make-process \"remote-cat\" '(\"sh\" \"-c\" \"pwd; cat\") 'buffer \"*remote*\" 'directory {:?}))",
+         (define p (make-process \"remote-cat\" '(\"sh\" \"-c\" \"pwd; cat\") #:buffer \"*remote*\" #:directory {:?}))",
         there(dir.path())
     ));
     assert_eq!(h.eval("(number? p)"), "#t");
@@ -350,7 +350,7 @@ fn programs_run_in_the_directory_of_a_remote_buffer() {
 
     // On a terminal, the program has one.
     h.eval(
-        "(define tty #f) (make-process \"tty\" '(\"sh\" \"-c\" \"test -t 0 && echo terminal\") 'pty #t 'filter (lambda (p text) (set! tty text)))",
+        "(define tty #f) (make-process \"tty\" '(\"sh\" \"-c\" \"test -t 0 && echo terminal\") #:pty #t #:filter (lambda (p text) (set! tty text)))",
     );
     h.wait_until(|h| h.eval("tty") != "#f");
     assert!(h.eval("tty").contains("terminal"), "{}", h.eval("tty"));
@@ -400,7 +400,7 @@ fn programs_run_in_the_directory_of_a_remote_buffer() {
 
     // A directory that is not there says so.
     h.eval(&format!(
-        "(define gone #f) (run-later (lambda () (set! gone (with-current-buffer \"notes.txt\" (let ((p (make-process \"gone\" '(\"true\") 'directory {:?} 'sentinel (lambda (p status) (set! gone status)))))  #f)))))",
+        "(define gone #f) (run-later (lambda () (set! gone (with-current-buffer \"notes.txt\" (let ((p (make-process \"gone\" '(\"true\") #:directory {:?} #:sentinel (lambda (p status) (set! gone status)))))  #f)))))",
         there(&dir.path().join("missing"))
     ));
     h.wait_until(|h| h.eval("gone") != "#f");

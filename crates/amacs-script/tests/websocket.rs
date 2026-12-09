@@ -15,13 +15,13 @@ fn setup(properties: &str) -> (Harness, u16) {
            (define closed '())
            (define server
              (make-websocket-server 0
-               'open (lambda (connection origin)
+               #:open (lambda (connection origin)
                        (set! opened (cons (list connection origin) opened)))
-               'message (lambda (connection text)
+               #:message (lambda (connection text)
                           (if (equal? text "bye")
                               (websocket-close connection)
                               (websocket-send connection (string-append "got " text))))
-               'close (lambda (connection) (set! closed (cons connection closed)))
+               #:close (lambda (connection) (set! closed (cons connection closed)))
                {properties}))"#
     ));
     let port = h.eval("(websocket-server-port server)").parse().unwrap();
@@ -56,7 +56,7 @@ fn messages_go_both_ways_and_either_side_can_close() {
 
 #[test]
 fn only_the_origins_named_are_served() {
-    let (mut h, port) = setup(r#"'origins '("moz-extension://") 'reply "{\"a\":1}""#);
+    let (mut h, port) = setup(r#"#:origins '("moz-extension://") #:reply "{\"a\":1}""#);
     assert_eq!(
         browser::connect(port, Some("https://example.com")).err(),
         Some(403)

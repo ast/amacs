@@ -37,15 +37,15 @@ started from now on."
 
 (askpass-use-variables!)
 
-(define (askpass-environment who . properties)
+(define (askpass-environment who #:key host user)
   "The environment variables with which a program asks the user its
-questions through the editor, as the 'environment of make-process and
+questions through the editor, as the #:environment of make-process and
 run-process takes them. ssh, sudo -A and git obey them. `who` is a short
 name for the program, which starts each question: \"git push\". After it
-can come keys and values:
+can come keywords:
 
-  'host  The host that the program can ask a password for.
-  'user  The user on that host.
+  #:host  The host that the program can ask a password for.
+  #:user  The user on that host.
 
 With a host, the first question of the program is answered from the
 sources of secrets, see secret-get, if they have a password for it. Give a
@@ -53,9 +53,7 @@ host only for a program whose first question is for that password and
 nothing else: its questions are not read to see what they ask. Call (askpass-done! environment) when the program has ended.
 An error if nobody can answer in this session: see askpass-served?."
   (%askpass-variables
-   (%askpass-ticket who
-                    (%property properties 'host #f)
-                    (%property properties 'user #f))))
+   (%askpass-ticket who host user)))
 
 (define (askpass-done! environment)
   "Ends the permission to ask that askpass-environment gave: the argument
@@ -129,8 +127,8 @@ secret-get). Then the user."
                                   (error-object-message e))
                          #f))
              (if user
-                 (secret-get 'host host 'user user)
-                 (secret-get 'host host))))]
+                 (secret-get #:host host #:user user)
+                 (secret-get #:host host))))]
      [else (%askpass-put %read-secret who lines)])))
 
 ;;; Questions, one at a time

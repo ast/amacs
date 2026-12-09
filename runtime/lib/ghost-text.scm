@@ -355,9 +355,9 @@ port is the `ghost-text-port` option. For an init file:
                 ;; The extension first asks which port the WebSocket is on:
                 ;; this one, whatever number it turns out to have.
                 (make-websocket-server asked
-                                       'origins (option 'ghost-text-origins)
-                                       'message %ghost-message
-                                       'close %ghost-closed))))
+                                       #:origins (option 'ghost-text-origins)
+                                       #:message %ghost-message
+                                       #:close %ghost-closed))))
         (set! %ghost-server server)
         (%ghost-answer! server)
         (message "The editor listens for GhostText on port "

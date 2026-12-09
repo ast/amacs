@@ -682,7 +682,7 @@ it are read too, and the ones after it are not read yet.")
 (define (%matrix-passphrase)
   ;; The passphrase of the store: the secret of the option, or one typed.
   (or (guard (e (#t #f))
-        (secret-get 'host (option 'matrix-store-secret) 'user (option 'matrix-user-id)))
+        (secret-get #:host (option 'matrix-store-secret) #:user (option 'matrix-user-id)))
       (read-passwd "Passphrase of the Matrix store: ")))
 
 (define (%matrix-start!)
@@ -703,10 +703,10 @@ it are read too, and the ones after it are not read yet.")
       (set! %matrix-verified #t)
       (set! %matrix-process
             (make-process "matrix" (option 'matrix-program)
-                          'filter %matrix-filter
-                          'stderr %matrix-stderr
-                          'sentinel %matrix-sentinel
-                          'directory 'local))
+                          #:filter %matrix-filter
+                          #:stderr %matrix-stderr
+                          #:sentinel %matrix-sentinel
+                          #:directory 'local))
       (%matrix-request "start"
                        (json-object 'user user
                                     'homeserver (or (option 'matrix-homeserver) 'null)

@@ -389,27 +389,27 @@ fn other_code_gets_secrets_by_what_it_knows() {
         names(
             &store
                 .h
-                .eval("(map car (secret-search 'host \"example.org\"))")
+                .eval("(map car (secret-search #:host \"example.org\"))")
         ),
         "(\"servers/bob@example.org\" \"example.org/alice\" \"example.org\")"
     );
     assert_eq!(
         store
             .h
-            .eval("(map caddr (secret-search 'host \"example.org\"))"),
+            .eval("(map caddr (secret-search #:host \"example.org\"))"),
         "(\"bob\" \"alice\" #f)"
     );
     assert_eq!(
         wait_for(
             &mut store.h,
-            "(secret-get 'host \"example.org\" 'user \"alice\")"
+            "(secret-get #:host \"example.org\" #:user \"alice\")"
         ),
         "\"pw-alice\""
     );
     assert_eq!(
         wait_for(
             &mut store.h,
-            "(secret-get 'host \"example.org\" 'user \"bob\")"
+            "(secret-get #:host \"example.org\" #:user \"bob\")"
         ),
         "\"pw-bob\""
     );
@@ -417,26 +417,26 @@ fn other_code_gets_secrets_by_what_it_knows() {
     assert_eq!(
         wait_for(
             &mut store.h,
-            "(secret-get 'host \"example.org\" 'user \"carol\")"
+            "(secret-get #:host \"example.org\" #:user \"carol\")"
         ),
         "\"pw-host\""
     );
     assert_eq!(
         wait_for(
             &mut store.h,
-            "(secret-get 'host \"example.org\" 'port 2222 'user \"carol\")"
+            "(secret-get #:host \"example.org\" #:port 2222 #:user \"carol\")"
         ),
         "\"pw-port\""
     );
     assert_eq!(
-        wait_for(&mut store.h, "(secret-get 'host \"nowhere.example\")"),
+        wait_for(&mut store.h, "(secret-get #:host \"nowhere.example\")"),
         "#f"
     );
 
     // Nothing of it is for a program that asks the editor.
     for asked in [
         "(pass-password \"mail/work\")",
-        "(secret-get 'host \"example.org\")",
+        "(secret-get #:host \"example.org\")",
         &format!("(crypt-decrypt {})", quoted(&store.file("mail/work"))),
     ] {
         let refused = store.h.session.eval_quietly(asked).unwrap_err();

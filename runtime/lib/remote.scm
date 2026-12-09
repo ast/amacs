@@ -510,7 +510,7 @@ can follow, so that a chain such as ssh:evo|sudo:: needs no memory."
        (guard (e (#t #f))
          (let ((facts (%ssh-password-facts who (filter string? %ssh-options))))
            (and facts
-                (secret-get 'host (car facts) 'user (cadr facts) 'port (caddr facts)))))))
+                (secret-get #:host (car facts) #:user (cadr facts) #:port (caddr facts)))))))
 
 (add-hook! 'askpass-functions %ssh-stored-password)
 
