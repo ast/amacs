@@ -1,6 +1,27 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
+# What `cargo build`, `cargo test` and `cargo clippy` take without
+# --workspace. The program for Matrix is left out: the Matrix SDK takes long
+# to build. `cargo build -p amacs-matrix` or --workspace includes it.
+default-members = [
+    "crates/amacs-client",
+    "crates/amacs-core",
+    "crates/amacs-gpu-surface",
+    "crates/amacs-gui",
+    "crates/amacs-lsp",
+    "crates/amacs-mcp",
+    "crates/amacs-proto",
+    "crates/amacs-remote",
+    "crates/amacs-scheme",
+    "crates/amacs-script",
+    "crates/amacs-server",
+    "crates/amacs-term",
+    "crates/amacs-testkit",
+    "crates/amacs-text",
+    "crates/amacs-treesit",
+    "crates/amacs-tty",
+]
 
 [workspace.package]
 version = "0.1.0"

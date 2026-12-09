@@ -64,8 +64,21 @@ start:
 open *files:
     {{bindir}}/amacsclient -c -n {{files}}
 
-# What the commit routine checks, short of the flake.
+# Build the program for Matrix, which `build` leaves out: the Matrix SDK
+# takes long to build.
+build-matrix:
+    cargo build --profile {{profile}} -p amacs-matrix
+
+# What the commit routine checks, short of the flake. The program for
+# Matrix is left out; `check-all` has it.
 check:
+    cargo fmt --all -- --check
+    cargo clippy --all-targets -- -D warnings
+    cargo test
+    cargo deny check
+
+# `check` with the program for Matrix, as the flake check has it.
+check-all:
     cargo fmt --all -- --check
     cargo clippy --workspace --all-targets -- -D warnings
     cargo test --workspace

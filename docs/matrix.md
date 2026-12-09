@@ -10,11 +10,13 @@ Calls are not part of it.
 
 ## Setting up
 
-**The program.** `amacs-matrix` is built with the editor, from
+**The program.** `amacs-matrix` is built from
 `crates/amacs-matrix`, and the Nix package installs it beside `amacs`. The
 editor runs what the option `matrix-program` names, `amacs-matrix` on the
-`PATH` unless changed. In a checkout, `just build` builds it and the
-development shell has `target/debug` on its `PATH`. It needs the
+`PATH` unless changed. In a checkout it is not built by `just build` or
+`cargo build`, because the Matrix SDK takes long to build; `just build-matrix`
+(`cargo build -p amacs-matrix`) builds it, and the development shell has
+`target/debug` on its `PATH`. It needs the
 certificates of the web's authorities that the system has, as a browser
 does.
 
