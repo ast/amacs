@@ -7,6 +7,10 @@
 ;;; A backend is found by the end of a file's name. `define-crypt-backend`
 ;;; adds one.
 
+(module crypt
+  (export define-crypt-backend crypt-backend crypt-suffixes
+          crypt-decrypt crypt-encrypt crypt-recipients crypt-keys))
+
 (define-option 'crypt-gpg-program "gpg"
   "The program that encrypts and decrypts OpenPGP files, those whose names
 end in .gpg or .asc.")

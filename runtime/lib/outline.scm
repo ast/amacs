@@ -11,6 +11,12 @@
 
 ;;; What each mode knows of headings
 
+(module outline
+  (export define-outline outline-headings outline-heading-at
+          outline-current-heading outline-subtree-end outline-folded?
+          outline-fold outline-unfold outline-fold-overview
+          outline-fold-contents))
+
 (define %outline-modes (make-hash-table))
 
 (define (define-outline mode . properties)

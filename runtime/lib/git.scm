@@ -4,6 +4,11 @@
 ;;;
 ;;; C-x g shows the status of the repository that the current buffer is in.
 
+(module git
+  (export git-run git git-lines git-view git-view? git-view-kind
+          git-view-root git-view-sections git-view-argument git-root
+          git-parse-diff git-refresh git-show-commit git-gutter-update))
+
 (set-face! 'git-heading 'fg 'blue 'bold #t)
 (set-face! 'git-branch 'fg 'cyan 'bold #t)
 (set-face! 'git-file 'bold #t)

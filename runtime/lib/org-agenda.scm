@@ -16,6 +16,21 @@
 ;;;
 ;;; The words that the user sees are in Simplified Technical English.
 
+(module org-agenda
+  (export today day-weekday day-add org-timestamp org-timestamp?
+          org-timestamp-active? org-timestamp-day org-timestamp-start
+          org-timestamp-end org-timestamp-repeater
+          org-timestamp-warning org-timestamp-range-end
+          org-timestamp-from org-timestamp-to org-timestamps-in
+          org-parse-timestamp org-format-timestamp org-timestamp-on?
+          org-timestamp-next org-read-date-string org-read-date
+          org-entry org-entry? org-entry-file org-entry-category
+          org-entry-pos org-entry-level org-entry-state
+          org-entry-title org-entry-tags org-entry-scheduled
+          org-entry-deadline org-entry-closed org-entry-timestamps
+          org-entries-in org-agenda-file-list org-agenda-entries
+          save-window-buffer org-set-planning!))
+
 (define-option 'org-agenda-files '()
   "The files of Org that the agenda is made of: names of files and of
 directories, whose files that end in .org are taken. A name that is not

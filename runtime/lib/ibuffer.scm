@@ -7,6 +7,16 @@
 ;;; "Other buffers", unless their mode is one that lives in a project, as a
 ;;; listing of a directory does.
 
+(module ibuffer
+  (export ibuffer-row ibuffer-row? ibuffer-row-name ibuffer-row-file
+          ibuffer-row-mode ibuffer-row-size ibuffer-row-modified?
+          ibuffer-row-read-only? ibuffer-row-group ibuffer-row-recency
+          ibuffer-state ibuffer-state? ibuffer-state-view
+          ibuffer-state-rows ibuffer-state-marks ibuffer-state-order
+          ibuffer-state-filter ibuffer-state-hidden? ibuffer-rows
+          ibuffer-refresh ibuffer-buffer-at-point ibuffer-row-at-point
+          ibuffer-marked-buffers))
+
 (define-option 'ibuffer-show-hidden #f
   "Whether the buffer list shows the buffers whose names start with a
 space, which the editor keeps for itself.")

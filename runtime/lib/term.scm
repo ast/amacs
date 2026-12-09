@@ -24,6 +24,9 @@
 ;;; `term-copy-mode`, with both of those off, where every key is the
 ;;; editor's, to search, select and copy.
 
+(module term
+  (export term-define-key term-start term-send-string))
+
 (define-option 'term-shell #f
   "The program that `term` runs: a list of the program and its arguments,
 or #f for the SHELL of the environment, or sh.")

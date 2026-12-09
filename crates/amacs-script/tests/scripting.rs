@@ -1016,7 +1016,9 @@ fn the_editor_can_be_asked_about_itself() {
             "(filter (lambda (name)
                        (and (procedure? (global-ref name))
                             (not (documentation name))
-                            (not (char=? #\\% (string-ref (symbol->string name) 0)))))
+                            (not (char=? #\\% (string-ref (symbol->string name) 0)))
+                            ;; Private to a module: module:%name.
+                            (not (string-search (symbol->string name) \":%\"))))
                      (global-names))"
         ),
         "()"

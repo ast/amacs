@@ -4,6 +4,15 @@
 ;;; unzip and the compressors, which must be installed where the files are:
 ;;; the files of another host are worked on there.
 
+(module archive
+  (export archive-file? archive-member archive-member?
+          archive-member-name archive-member-kind archive-member-size
+          archive-member-changed archive-member-link archive-members
+          archive-state archive-state? archive-state-path
+          archive-state-members archive-state-positions
+          archive-state-marks archive-member-at-point
+          archive-marked-members archive-open))
+
 (define-option 'archive-compress-extension "zst"
   "What the file manager compresses with when Z is pressed on a file that
 is not compressed, as the extension without the dot: \"zst\", \"gz\", \"xz\"
