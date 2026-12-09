@@ -1,6 +1,7 @@
 use std::collections::VecDeque;
 use std::ops::Range;
 
+/// The length of the ring until the `kill-ring-max` option says another.
 const KILL_RING_MAX: usize = 120;
 
 /// Which end of the latest entry a consecutive kill extends.
@@ -21,9 +22,39 @@ pub struct KillRing {
     killed_last_command: bool,
     killed_this_command: bool,
     yanked_this_command: bool,
+    /// Entries kept, from the `kill-ring-max` option; 0 means the default.
+    max: usize,
+    /// Whether text equal to the newest entry is left out, from the
+    /// `kill-do-not-save-duplicates` option.
+    no_duplicates: bool,
 }
 
 impl KillRing {
+    /// Takes the settings that the options give.
+    pub fn configure(&mut self, max: usize, no_duplicates: bool) {
+        self.max = max;
+        self.no_duplicates = no_duplicates;
+        self.truncate();
+    }
+
+    fn truncate(&mut self) {
+        let max = if self.max == 0 {
+            KILL_RING_MAX
+        } else {
+            self.max
+        };
+        self.entries.truncate(max);
+    }
+
+    fn is_duplicate(&self, text: &str) -> bool {
+        self.no_duplicates && self.entries.front().is_some_and(|front| front == text)
+    }
+
+    /// Makes the next kill add to the newest entry, as `C-M-w` does.
+    pub fn append_next_kill(&mut self) {
+        self.killed_this_command = true;
+    }
+
     pub fn kill(&mut self, text: String, direction: KillDirection) {
         if text.is_empty() {
             return;
@@ -36,17 +67,30 @@ impl KillRing {
                 KillDirection::Backward => front.insert_str(0, &text),
             },
             _ => {
-                self.entries.push_front(text);
-                self.entries.truncate(KILL_RING_MAX);
+                if !self.is_duplicate(&text) {
+                    self.entries.push_front(text);
+                    self.truncate();
+                }
             }
         }
     }
 
+    /// Adds an entry just behind the newest, as for text that was on the
+    /// clipboard before a kill replaced it.
+    pub fn push_behind(&mut self, text: String) {
+        if text.is_empty() || self.entries.iter().any(|entry| *entry == text) {
+            return;
+        }
+        let at = self.entries.len().min(1);
+        self.entries.insert(at, text);
+        self.truncate();
+    }
+
     /// Adds an entry without making the next kill append to it.
     pub fn push(&mut self, text: String) {
-        if !text.is_empty() {
+        if !text.is_empty() && !self.is_duplicate(&text) {
             self.entries.push_front(text);
-            self.entries.truncate(KILL_RING_MAX);
+            self.truncate();
         }
     }
 

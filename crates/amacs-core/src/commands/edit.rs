@@ -280,6 +280,12 @@ pub fn kill_ring_save(ed: &mut Editor) -> CmdResult {
     Ok(())
 }
 
+pub fn append_next_kill(ed: &mut Editor) -> CmdResult {
+    ed.kill_ring.append_next_kill();
+    ed.message("If the next command is a kill, it will append");
+    Ok(())
+}
+
 pub fn yank(ed: &mut Editor) -> CmdResult {
     ed.import_clipboard();
     let Some(text) = ed.kill_ring.current().map(str::to_owned) else {

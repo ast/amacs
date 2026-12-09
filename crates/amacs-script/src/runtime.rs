@@ -23,6 +23,7 @@ const FILES: &[(&str, &str)] = &[
     file!("core/modes.scm"),
     file!("core/processes.scm"),
     file!("core/websockets.scm"),
+    file!("core/clipboard.scm"),
     file!("core/themes.scm"),
     file!("core/tools.scm"),
     file!("modes/languages.scm"),

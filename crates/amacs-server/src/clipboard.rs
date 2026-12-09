@@ -121,6 +121,15 @@ impl Clipboard for WaylandClipboard {
         );
     }
 
+    fn set_primary(&mut self, text: &str) {
+        copy(text, &["--primary"]);
+    }
+
+    fn get_primary(&mut self) -> Option<String> {
+        paste(&["--primary", "--no-newline", "--type", TEXT])
+            .or_else(|| paste(&["--primary", "--no-newline"]))
+    }
+
     fn clear(&mut self) {
         let _ = Command::new("wl-copy")
             .arg("--clear")

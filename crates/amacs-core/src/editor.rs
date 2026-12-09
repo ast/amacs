@@ -131,6 +131,13 @@ pub trait Clipboard {
     fn clear(&mut self) {
         self.set("");
     }
+    /// Makes text the primary selection, which the middle button pastes,
+    /// where there is one.
+    fn set_primary(&mut self, _text: &str) {}
+    /// The primary selection, if there is one and it holds text.
+    fn get_primary(&mut self) -> Option<String> {
+        None
+    }
 }
 
 /// Something the editor did that its host has to act on.
@@ -257,6 +264,8 @@ pub struct Editor {
     clipboard: Option<Box<dyn Clipboard>>,
     /// The kill ring head when it and the clipboard last agreed.
     clipboard_synced: Option<String>,
+    /// What the editor last made the primary selection.
+    primary_synced: Option<String>,
     /// The secret that the editor put on the clipboard, until it is
     /// cleared from there.
     clipboard_secret: Option<String>,
@@ -340,6 +349,7 @@ impl Editor {
             key_hint_due: None,
             clipboard: None,
             clipboard_synced: None,
+            primary_synced: None,
             clipboard_secret: None,
             file_handler_keys: Vec::new(),
             file_viewer_keys: Vec::new(),
@@ -503,7 +513,12 @@ impl Editor {
         if !self.keep_goal {
             self.window_mut().goal_col = None;
         }
-        self.kill_ring.end_command();
+        // A hook or a timer that runs between two commands does not end
+        // the kill that came before, nor the yank that `M-y` follows.
+        if is_command {
+            self.kill_ring.end_command();
+        }
+        self.configure_kill_ring();
         self.export_kill();
         self.sync_minibuffer(Instant::now());
         // A command run from within another, as with M-x, has already been
@@ -1258,17 +1273,81 @@ impl Editor {
         self.clipboard = Some(clipboard);
     }
 
+    fn bool_option(&self, name: &str, default: bool) -> bool {
+        match self.global_option(name) {
+            Some(Value::Bool(value)) => value,
+            _ => default,
+        }
+    }
+
+    /// Gives the kill ring the settings of its options.
+    fn configure_kill_ring(&mut self) {
+        let max = match self.global_option("kill-ring-max") {
+            Some(Value::Int(max)) => usize::try_from(max).unwrap_or(0),
+            _ => 0,
+        };
+        let no_duplicates = self.bool_option("kill-do-not-save-duplicates", true);
+        self.kill_ring.configure(max, no_duplicates);
+    }
+
     /// Copies the newest kill to the clipboard if it is new since the last
-    /// time the two agreed.
+    /// time the two agreed. Text that another program put there meanwhile
+    /// is first saved on the kill ring, behind the kill, so that the kill
+    /// does not lose it (`save-interprogram-paste-before-kill`).
     fn export_kill(&mut self) {
+        if !self.bool_option("select-enable-clipboard", true) {
+            return;
+        }
+        let save = self.bool_option("save-interprogram-paste-before-kill", true);
         let Some(clipboard) = &mut self.clipboard else {
             return;
         };
-        let head = self.kill_ring.head();
-        if head.is_some() && head != self.clipboard_synced.as_deref() {
-            clipboard.set(head.unwrap_or_default());
-            self.clipboard_synced = head.map(str::to_owned);
+        let Some(head) = self.kill_ring.head() else {
+            return;
+        };
+        if Some(head) == self.clipboard_synced.as_deref() {
+            return;
         }
+        if save
+            && let Some(theirs) = clipboard.get()
+            && Some(theirs.as_str()) != self.clipboard_synced.as_deref()
+            && Some(theirs.as_str()) != self.clipboard_secret.as_deref()
+        {
+            self.kill_ring.push_behind(theirs);
+        }
+        let Some(head) = self.kill_ring.head().map(str::to_owned) else {
+            return;
+        };
+        if let Some(clipboard) = &mut self.clipboard {
+            clipboard.set(&head);
+        }
+        self.clipboard_synced = Some(head);
+    }
+
+    /// Makes the region the primary selection, as selecting with the
+    /// pointer does, if it is not that already.
+    pub(crate) fn export_primary(&mut self) {
+        if self.clipboard.is_none() || !self.bool_option("select-enable-primary", true) {
+            return;
+        }
+        let Ok(region) = self.region() else {
+            return;
+        };
+        if region.is_empty() || !self.buffer().mark_active {
+            return;
+        }
+        let text = self.text().slice(region);
+        if self.primary_synced.as_deref() != Some(text.as_str())
+            && let Some(clipboard) = &mut self.clipboard
+        {
+            clipboard.set_primary(&text);
+            self.primary_synced = Some(text);
+        }
+    }
+
+    /// The primary selection, which the middle button pastes.
+    pub(crate) fn primary_selection(&mut self) -> Option<String> {
+        self.clipboard.as_mut()?.get_primary()
     }
 
     /// Puts the clipboard's text on the kill ring if another program put it
@@ -1281,6 +1360,9 @@ impl Editor {
         else {
             return;
         };
+        if !self.bool_option("select-enable-clipboard", true) {
+            return;
+        }
         if !text.is_empty() && self.kill_ring.head() != Some(text.as_str()) {
             self.kill_ring.push(text.clone());
         }

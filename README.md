@@ -1612,6 +1612,15 @@ The server reaches the system clipboard through `wl-copy` and `wl-paste`, for
 terminal frames too: a kill is copied, and `C-y` yanks what another program
 copied last. This needs `WAYLAND_DISPLAY` in the server's environment.
 
+As in Emacs, a kill does not lose what another program had copied: it is
+saved on the kill ring, behind the kill, where `M-y` finds it
+(`save-interprogram-paste-before-kill`). Text selected with the pointer is
+the primary selection, and the middle button pastes it where it is
+pressed (`select-enable-primary`). `C-M-w` makes the next kill add to the
+newest entry. A kill of text equal to the newest entry is not saved twice
+(`kill-do-not-save-duplicates`), and `kill-ring-max` and
+`select-enable-clipboard` are options too.
+
 A click puts point there and selects the window, and the wheel scrolls the
 window under the pointer. Dragging with the button held selects text, as
 the region; a second click takes the word and a third the line, and

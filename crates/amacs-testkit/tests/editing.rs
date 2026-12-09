@@ -673,3 +673,41 @@ fn kills_go_to_the_clipboard_and_foreign_text_can_be_yanked() {
         "yanking does not copy"
     );
 }
+
+#[test]
+fn a_kill_does_not_lose_what_another_program_copied() {
+    let clipboard = FakeClipboard::default();
+    let mut h = harness();
+    h.editor.set_clipboard(Box::new(clipboard.clone()));
+
+    h.type_text("one two").keys("M-DEL");
+    *clipboard.0.borrow_mut() = Some("theirs".to_owned());
+    h.keys("M-DEL");
+    assert_eq!(clipboard.0.borrow().as_deref(), Some("one two"));
+    // Behind the kill, where `M-y` reaches it.
+    h.keys("C-y M-y");
+    assert_eq!(h.buffer_text(), "theirs");
+}
+
+#[test]
+fn killing_the_same_text_twice_keeps_one_entry() {
+    let mut h = harness();
+    h.type_text("a").keys("M-DEL");
+    h.type_text("a").keys("M-DEL M-DEL");
+    h.type_text("b").keys("M-DEL");
+    h.keys("C-y M-y M-y");
+    assert_eq!(
+        h.buffer_text(),
+        "b",
+        "b, a, then b again: a is on the ring once"
+    );
+}
+
+#[test]
+fn append_next_kill_adds_to_the_newest_entry() {
+    let mut h = harness();
+    h.type_text("one two").keys("M-DEL");
+    h.type_text("x y").keys("C-M-w M-DEL");
+    h.keys("C-y");
+    assert_eq!(h.buffer_text(), "one x ytwo");
+}

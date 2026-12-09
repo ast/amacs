@@ -36,6 +36,7 @@ pub fn install(ed: &mut Editor) {
         "backward-kill-word" => edit::backward_kill_word, "Kill back to the start of the previous word.";
         "kill-region" => edit::kill_region, "Kill the text between point and mark.";
         "kill-ring-save" => edit::kill_ring_save, "Save the region as if killed, without killing it.";
+        "append-next-kill" => edit::append_next_kill, "Make the next kill add to the newest entry of the kill ring.";
         "yank" => edit::yank, "Reinsert the most recently killed text.";
         "yank-pop" => search::yank_pop, "Replace the just-yanked text with an earlier kill, or choose a kill to insert.";
         "search-lines" => search::search_lines, "Go to a line of the buffer chosen by its text.";
@@ -104,6 +105,7 @@ pub fn install(ed: &mut Editor) {
 
         "mouse-set-point" => crate::mouse::mouse_set_point, "Put point where the button was pressed; a second press takes the word and a third the line.";
         "mouse-extend-region" => crate::mouse::mouse_extend_region, "Make the region reach to where the button was pressed.";
+        "mouse-yank-primary" => crate::mouse::mouse_yank_primary, "Insert the primary selection where the button was pressed.";
         "mouse-drag-region" => crate::mouse::mouse_drag_region, "Make the region reach from where the button was pressed to where the pointer is.";
 
         "windmove-left" => windows::windmove_left, "Select the window to the left.";
@@ -248,6 +250,8 @@ pub fn install(ed: &mut Editor) {
         ("<double-mouse-1>", "mouse-set-point"),
         ("<triple-mouse-1>", "mouse-set-point"),
         ("S-<mouse-1>", "mouse-extend-region"),
+        ("<mouse-2>", "mouse-yank-primary"),
+        ("C-M-w", "append-next-kill"),
         ("<motion-mouse-1>", "mouse-drag-region"),
         ("TAB", "indent-for-tab-command"),
         ("C-i", "indent-for-tab-command"),

@@ -123,6 +123,9 @@ impl Editor {
                 ]
                 .into_iter()
                 .any(|(key, mods)| self.run_mouse_key(Key::new(KeyCode::Named(key), mods)));
+                if found && clicks > 1 {
+                    self.export_primary();
+                }
                 if !found {
                     self.mouse.press = None;
                 }
@@ -150,6 +153,7 @@ impl Editor {
                 press.held = false;
                 if press.moved {
                     self.run_mouse_key(Key::named(NamedKey::DragMouse(button)));
+                    self.export_primary();
                 }
             }
         }
@@ -285,5 +289,20 @@ pub(crate) fn mouse_drag_region(ed: &mut Editor) -> CmdResult {
     let buffer = ed.buffer_mut();
     buffer.set_mark(mark);
     buffer.mark_active = mark != point;
+    Ok(())
+}
+
+/// Inserts the primary selection where the button was pressed, as the
+/// middle button does in other programs.
+pub(crate) fn mouse_yank_primary(ed: &mut Editor) -> CmdResult {
+    let pos = ed.press()?.pos;
+    let Some(text) = ed.primary_selection().filter(|text| !text.is_empty()) else {
+        return Err(CmdError::msg("No selection is available"));
+    };
+    ed.set_point(pos);
+    ed.buffer_mut().mark_active = false;
+    let start = ed.point();
+    ed.insert(&text)?;
+    ed.buffer_mut().set_mark(start);
     Ok(())
 }

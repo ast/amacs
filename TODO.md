@@ -169,8 +169,8 @@ the ones that are still not there, the ones that need the core first.
       would also give a native clipboard in place of `wl-copy` and
       `wl-paste`. Dropping in first (`<drop>` with a list of paths),
       dragging out after. The client is on libwayland already.
-- [ ] A selection made with the mouse does not become the primary
-      selection, and the middle button does not paste it.
+- [ ] The primary selection is set by the pointer only, not by a region
+      made with the keys (Emacs does that after a pause, with a timer).
 - [ ] A menu at the pointer for `<mouse-3>`; the file manager uses the
       menu of keys under the echo area.
 - [ ] Mouse in the terminal frontend (only the Wayland client sends it).
