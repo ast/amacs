@@ -55,6 +55,9 @@ pub enum NamedKey {
     /// is pressed either: a mode binds it to take the paths, with
     /// `last-drop`.
     Drop,
+    /// Files that another program drags are over the window. It shows
+    /// where they would go: a mode binds it to say so.
+    DropHover,
 }
 
 /// Makes the key of a kind that has a given number.
@@ -101,6 +104,7 @@ impl NamedKey {
         (NamedKey::PageDown, "<next>"),
         (NamedKey::Paste, "<paste>"),
         (NamedKey::Drop, "<drop>"),
+        (NamedKey::DropHover, "<drop-hover>"),
     ];
 }
 

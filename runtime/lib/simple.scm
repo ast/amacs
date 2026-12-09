@@ -744,9 +744,14 @@ next if point is at the end of one already."
 window; one that is a directory is listed."
   (for-each find-file (last-drop)))
 
+(define-command (drop-hover)
+  "Do nothing while files that another program drags are over a window:
+the window is selected, which is where `drop-files` would visit them."
+  #t)
+
 (for-each
  (lambda (binding) (global-set-key (car binding) (cadr binding)))
- '(("<drop>" drop-files)
+ '(("<drop>" drop-files) ("<drop-hover>" drop-hover)
    ("C-x i" insert-file)
    ("C-x n n" narrow-to-region) ("C-x n w" widen) ("C-x n d" narrow-to-defun)
    ("C-M-a" beginning-of-defun) ("C-M-e" end-of-defun) ("C-M-h" mark-defun)

@@ -1634,7 +1634,8 @@ held, so modes and the init file bind them as they bind other keys:
 
 Files dragged from another program onto the window are visited, or, over a
 listing, copied into its directory: `<drop>` is the key that a mode binds to
-take them, with `(last-drop)`.
+take them, with `(last-drop)`. While they are over the window, it is the
+selected one, and over a listing the directory they would go to is shown.
 
 Not there yet: the mouse in the terminal, dragging out to other
 programs, input methods and compose

@@ -237,6 +237,9 @@ pub struct Editor {
     last_paste: Option<String>,
     /// The paths last dropped on a window whose keymap binds `<drop>`.
     pub(crate) last_drop: Vec<String>,
+    /// The window that was selected before a drag of files came over
+    /// another, which is selected again when the drag is gone.
+    pub(crate) drop_restore: Option<WindowId>,
     /// What each window showed and how much of it, at the last layout, to
     /// tell when a size changes.
     window_sizes: HashMap<WindowId, (BufferId, usize, usize)>,
@@ -337,6 +340,7 @@ impl Editor {
             macros: crate::kmacro::Macros::default(),
             last_paste: None,
             last_drop: Vec::new(),
+            drop_restore: None,
             window_sizes: HashMap::new(),
             this_command: None,
             last_command: None,
@@ -652,6 +656,7 @@ impl Editor {
             InputEvent::Paste(text) => self.handle_paste(&text),
             InputEvent::Mouse(event) => self.handle_mouse(event),
             InputEvent::Drop { col, row, paths } => self.handle_drop(col, row, paths),
+            InputEvent::DropHover(at) => self.handle_drop_hover(at),
         }
     }
 

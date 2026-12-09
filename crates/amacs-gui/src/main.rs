@@ -212,6 +212,9 @@ struct App {
     data_device: Option<DataDevice>,
     /// Where a drag of files from another program is, in surface units.
     drag_at: (f64, f64),
+    /// The cell that the server was last told a drag is over, if the drag
+    /// offers files.
+    drag_cell: Option<(u16, u16)>,
     /// The drop that is being read, until it is.
     dropping: Option<DragOffer>,
     /// What a thread has read of a drop: where, and the list of addresses.
@@ -550,6 +553,7 @@ fn run() -> Result<ExitCode> {
         data_device_manager: DataDeviceManagerState::bind(&globals, &qh).ok(),
         data_device: None,
         drag_at: (0.0, 0.0),
+        drag_cell: None,
         dropping: None,
         dropped,
         scroll_rest: 0.0,
@@ -761,7 +765,9 @@ impl DataDeviceHandler for App {
         _: &wl_surface::WlSurface,
     ) {
         self.drag_at = (x, y);
-        self.accept_drag(device);
+        if self.accept_drag(device) {
+            self.drag_over();
+        }
     }
 
     fn leave(
@@ -770,6 +776,10 @@ impl DataDeviceHandler for App {
         _: &QueueHandle<Self>,
         _: &wl_data_device::WlDataDevice,
     ) {
+        // A drop is a leave too, but it ends what the hover showed.
+        if self.drag_cell.take().is_some() {
+            self.send(InputEvent::DropHover(None));
+        }
     }
 
     fn motion(
@@ -781,6 +791,9 @@ impl DataDeviceHandler for App {
         y: f64,
     ) {
         self.drag_at = (x, y);
+        if self.drag_cell.is_some() {
+            self.drag_over();
+        }
     }
 
     fn selection(
@@ -804,7 +817,10 @@ impl DataDeviceHandler for App {
         else {
             return;
         };
+        // The server ends what the hover showed when the files arrive.
+        self.drag_cell = None;
         let Ok(mut pipe) = offer.receive(dnd::URI_LIST.to_owned()) else {
+            self.send(InputEvent::DropHover(None));
             return;
         };
         let (col, row) = self.cell_at(self.drag_at.0, self.drag_at.1);
@@ -843,19 +859,32 @@ impl DataOfferHandler for App {
 
 impl App {
     /// Says that a drag of files is welcome here, and that they would be
-    /// copied.
-    fn accept_drag(&self, _: &wl_data_device::WlDataDevice) {
+    /// copied. Returns whether it offers files.
+    fn accept_drag(&mut self, _: &wl_data_device::WlDataDevice) -> bool {
         let Some(offer) = self
             .data_device
             .as_ref()
             .and_then(|device| device.data().drag_offer())
         else {
-            return;
+            return false;
         };
         let wanted = offer.with_mime_types(|types| types.iter().any(|t| t == dnd::URI_LIST));
         offer.accept_mime_type(offer.serial, wanted.then(|| dnd::URI_LIST.to_owned()));
         if wanted {
             offer.set_actions(DndAction::Copy, DndAction::Copy);
+            // Over the frame, which shows where the files would go.
+            self.drag_cell = Some((u16::MAX, u16::MAX));
+        }
+        wanted
+    }
+
+    /// Tells the server which cell a drag of files is over, when that is
+    /// another than it was told.
+    fn drag_over(&mut self) {
+        let cell = self.cell_at(self.drag_at.0, self.drag_at.1);
+        if self.drag_cell != Some(cell) {
+            self.drag_cell = Some(cell);
+            self.send(InputEvent::DropHover(Some(cell)));
         }
     }
 }

@@ -59,6 +59,9 @@ pub enum InputEvent {
         row: u16,
         paths: Vec<String>,
     },
+    /// A drag of files from another program is over this cell of the frame,
+    /// or, with `None`, has left it.
+    DropHover(Option<(u16, u16)>),
 }
 
 /// Something done with the pointer, at a character cell of the frame.

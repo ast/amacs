@@ -1228,6 +1228,12 @@ marked files if it is one of them."
 (define (%dired-drop-verb)
   (if (memq 'control (mouse-modifiers)) "Copy" "Move"))
 
+;; The line of the directory under the pointer shows where files would go.
+(define (%dired-show-drop-row target)
+  (when (and target (caddr target))
+    (with-selected-window (car target)
+      (goto-char (vector-ref (dired-state-positions (dired-state)) (caddr target))))))
+
 (define-command (dired-mouse-drag)
   "Carry the file that the button was pressed on, or the marked files if
 it is one of them, and say where they would go."
@@ -1243,10 +1249,7 @@ it is one of them, and say where they would go."
     (let* ((paths (car %dired-drag))
            (target (%dired-drop-target))
            (directory (and target (cadr target))))
-      ;; The line of the directory under the pointer shows where to.
-      (when (and target (caddr target))
-        (with-selected-window (car target)
-          (goto-char (vector-ref (dired-state-positions (dired-state)) (caddr target)))))
+      (%dired-show-drop-row target)
       (cond
        [(and directory (pair? (%dired-drop-pairs paths directory)))
         (message (%dired-drop-verb) " " (%dired-describe paths) " to "
@@ -1281,6 +1284,18 @@ shows something else is visited there."
           (select-window (car target))
           (%dired-visit (car paths))]
          [else (message "Nothing was moved")])))))
+
+;; What a drag of files from another program shows while it is over a
+;; listing: where they would be copied to, as a drag within one does.
+(define-command (dired-drop-hover)
+  "Show where files that another program drags would be copied to: the
+directory under the pointer."
+  (let* ((target (%dired-drop-target))
+         (directory (and target (cadr target))))
+    (%dired-show-drop-row target)
+    (if directory
+        (message "Copy to " (abbreviate-file-name directory) "/")
+        (message "Nowhere to copy to here"))))
 
 ;; Files that another program drops are copied into the directory under
 ;; the pointer, after the question that moving them would get.
@@ -1326,7 +1341,7 @@ they were dropped over; a drop over a file goes to the directory it is in."
    ("C-<mouse-1>" dired-mouse-toggle-mark) ("S-<mouse-1>" dired-mouse-mark-range)
    ("<mouse-3>" dired-mouse-menu) ("<mouse-8>" dired-up-directory)
    ("<motion-mouse-1>" dired-mouse-drag) ("<drag-mouse-1>" dired-mouse-drop)
-   ("<drop>" dired-drop-files)))
+   ("<drop>" dired-drop-files) ("<drop-hover>" dired-drop-hover)))
 
 (define-command (dired-jump)
   "Show the directory of this buffer's file, with point on the file. In

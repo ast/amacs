@@ -252,6 +252,7 @@ fn event_name(event: &InputEvent) -> &'static str {
         InputEvent::Paste(_) => "paste",
         InputEvent::Mouse(_) => "mouse",
         InputEvent::Drop { .. } => "drop",
+        InputEvent::DropHover(_) => "drop-hover",
     }
 }
 

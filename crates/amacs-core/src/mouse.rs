@@ -159,10 +159,54 @@ impl Editor {
         }
     }
 
+    /// Files that another program drags are over a cell, or have left the
+    /// frame. The window under them is selected, as the drop would select
+    /// it, and what its buffer binds to `<drop-hover>` shows where they would
+    /// go. The window that was selected before is selected again when they
+    /// are gone.
+    pub(crate) fn handle_drop_hover(&mut self, at: Option<(u16, u16)>) {
+        let Some((col, row)) = at else {
+            self.end_drop_hover();
+            return;
+        };
+        self.relayout();
+        self.mouse.cell = (col, row);
+        self.mouse.mods = Mods::empty();
+        if self.in_minibuffer() || self.key_prompt.is_some() {
+            return;
+        }
+        let Some((id, _, _)) = self.window_at(col, row) else {
+            return;
+        };
+        let selected = self.selected();
+        if self.drop_restore.is_none() {
+            self.drop_restore = Some(selected);
+        }
+        self.frame_mut().selected = id;
+        let key = Key::named(NamedKey::DropHover);
+        if let Some(command) = self.key_binding(&[key]) {
+            self.last_key = Some(key);
+            self.execute(&command);
+        }
+    }
+
+    /// Ends what a drag of files showed: selects the window that was
+    /// selected before, if it is still there, and clears the echo area.
+    fn end_drop_hover(&mut self) {
+        let Some(window) = self.drop_restore.take() else {
+            return;
+        };
+        if self.windows.contains_key(window) && self.frame().layout.leaves().contains(&window) {
+            self.frame_mut().selected = window;
+        }
+        self.frame_mut().echo = None;
+    }
+
     /// Files dropped by another program: the window under them is
     /// selected, and what its buffer binds to `<drop>` takes the paths
     /// from `last-drop`.
     pub(crate) fn handle_drop(&mut self, col: u16, row: u16, paths: Vec<String>) {
+        self.end_drop_hover();
         self.relayout();
         self.mouse.press = None;
         self.mouse.cell = (col, row);

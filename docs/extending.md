@@ -61,7 +61,10 @@ runs the command for any single key that no active keymap binds, and
 `(last-key)` tells the command which key it was. Keys that the global map
 binds, such as `C-x C-f` and `M-x`, keep working; a mode that wants one of
 them binds it outright. A mode that binds `"<drop>"` gets files dropped on its window by another
-program, as a list of names from `(last-drop)`. A mode that binds `"<paste>"` gets pasted text
+program, as a list of names from `(last-drop)`. `"<drop-hover>"` is run
+while they are dragged over the window, which is selected meanwhile and
+selected no more when they leave; a mode binds it to show where they would go,
+as a listing does. A mode that binds `"<paste>"` gets pasted text
 through `(last-paste)` instead of having it inserted. `(window-width)` and
 `(window-height)` are the size of the text area of a window.
 
