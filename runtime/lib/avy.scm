@@ -69,7 +69,7 @@ places than keys, some keys lead on to a second key, and so on."
                       (cons (+ start index) found)
                       found)))))))
 
-(define (avy-candidates match? . windows)
+(define (avy-candidates match? #:optional (windows (window-list)))
   "The places on screen where match? holds, as (window position) lists, the
 nearest to point first. The optional argument is the windows to look in;
 without it, every window of the frame. Match? is called with the text a
@@ -81,9 +81,9 @@ char."
      (lambda (window)
        (map (lambda (position) (list window position))
             (%avy-window-candidates window (= window selected) match?)))
-     (if (null? windows) (window-list) (car windows)))))
+     windows)))
 
-(define (avy-pick candidates . dim)
+(define (avy-pick candidates #:optional (dim #t))
   "Shows a label on each candidate, a (window position) list whose position
 may be #f for the window itself, and waits for the user to type one. Returns
 the candidate. A single candidate is returned at once, and it is an error if
@@ -96,7 +96,7 @@ there is none."
        (show-labels! (map (lambda (entry)
                             (list (cadr entry) (caddr entry) (car entry)))
                           labelled)
-                     (or (null? dim) (car dim)))
+                     dim)
        (let* ((key (unwind-protect (read-key "Jump to: ") (hide-labels!)))
               (left (filter-map
                      (lambda (entry)

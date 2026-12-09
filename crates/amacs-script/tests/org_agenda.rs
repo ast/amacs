@@ -83,8 +83,8 @@ fn timestamps_are_read_and_written() {
     );
     assert_eq!(
         h.eval(
-            "(org-format-timestamp (date->day 2026 11 28) 'start 570 'end 600 \
-             'repeater '(\".+\" 2 #\\d) 'warning '(3 #\\d))"
+            "(org-format-timestamp (date->day 2026 11 28) #:start 570 #:end 600 \
+             #:repeater '(\".+\" 2 #\\d) #:warning '(3 #\\d))"
         ),
         "\"<2026-11-28 Sat 9:30-10:00 .+2d -3d>\""
     );

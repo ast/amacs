@@ -48,13 +48,11 @@ On the hooks of prog-mode and conf-mode."
 
 ;;; Asking the dictionaries
 
-(define (spell-suggest word . languages)
+(define (spell-suggest word #:optional (languages (option 'spell-languages)))
   "What a word may have been meant to be: a list of words, the likeliest
 first, from the dictionaries of the buffer's languages or of the list of
 languages given."
-  (await (%spell-suggest word (if (null? languages)
-                                  (option 'spell-languages)
-                                  (car languages)))))
+  (await (%spell-suggest word languages)))
 
 (define (spell-misspellings . range)
   "The misspelled words of the current buffer, or of it between two

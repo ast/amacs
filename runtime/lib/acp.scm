@@ -1762,7 +1762,7 @@ window that shows a file."
       (set! %acp-queue (cdr %acp-queue))
       (apply %acp-send-prompt entry))))
 
-(define (%acp-send-prompt text . blocks)
+(define (%acp-send-prompt text #:optional blocks)
   ;; Starts a turn with a prompt. What is sent for it is its text, unless
   ;; it is given: the text with the images that it names.
   (%acp-start-turn! text)
@@ -1770,8 +1770,8 @@ window that shows a file."
   (%acp-show-state)
   (%acp-request "session/prompt"
     (json-object 'sessionId %acp-session
-                 'prompt (if (pair? blocks)
-                             (car blocks)
+                 'prompt (if blocks
+                             blocks
                              (json-array (json-object 'type "text" 'text text))))
     (lambda (result error)
       (set! %acp-busy #f)

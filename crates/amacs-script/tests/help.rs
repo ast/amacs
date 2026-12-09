@@ -208,7 +208,7 @@ fn a_name_is_described_as_a_command_and_as_a_procedure() {
     );
     assert!(text.contains("\nKeys: C-x C-f\n"), "{text}");
     assert!(
-        text.contains("\nfind-file is a procedure: (find-file name . anyway)\n"),
+        text.contains("\nfind-file is a procedure: (find-file name #:optional anyway)\n"),
         "{text}"
     );
     assert!(

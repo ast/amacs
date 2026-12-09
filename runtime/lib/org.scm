@@ -35,15 +35,14 @@ them in this order.")
 (define (%org-states)
   (apply append (option 'org-todo-keywords)))
 
-(define (org-parse-heading line . states)
+(define (org-parse-heading line #:optional (states (%org-states)))
   "The parts of a line that is a heading of Org, or #f for another line: a
 list of the level, the word for its state or #f, the title, and the tags
 as a list of strings. The words that are states are those of the
 org-todo-keywords option, or the list given."
   (let ((match (regexp-search "^(\\*+) (.*)$" line)))
     (and match
-         (let* ((states (if (pair? states) (car states) (%org-states)))
-                (level (cadr (cadr match)))
+         (let* ((level (cadr (cadr match)))
                 (rest (apply substring line (caddr match)))
                 (tagged (regexp-search "(?:^|[ \\t]+)(:[\\w@#%:]+:)[ \\t]*$" rest))
                 (tags (if tagged

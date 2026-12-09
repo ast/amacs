@@ -127,7 +127,7 @@ after a backslash is part of its cell."
     (and (pair? cells)
          (>= (* 2 (length numbers)) (length cells)))))
 
-(define (table-format lines . style)
+(define (table-format lines #:optional (style (prose-style)))
   "Takes the lines of a table and returns them with the cells of each
 column made equally wide. Rows that are short of cells get empty ones, and
 every line starts as the first one does. The style, which is that of the
@@ -135,8 +135,7 @@ current buffer if none is given, says how the row of dashes is written.
 With bars, as in Markdown, that row says how each column is lined up: `:--`
 left, `--:` right, `:-:` in the middle. With plus signs, as in Org, a
 column of numbers is lined up to the right."
-  (let* ((style (if (pair? style) (car style) (prose-style)))
-         (plus? (eq? (property-ref style 'rule) 'plus))
+  (let* ((plus? (eq? (property-ref style 'rule) 'plus))
          (indent (substring (car lines) 0 (%prose-indentation (car lines))))
          ;; Each row is its cells, or the cells of the row of dashes after
          ;; the word rule. With plus signs that row has no cells.

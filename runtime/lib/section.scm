@@ -18,12 +18,12 @@
   ;; Whether what is under it is hidden until asked for.
   (folded section-folded-at-first?))
 
-(define (make-section key heading children value . folded)
+(define (make-section key heading children value #:optional folded)
   "A section: a key that tells it from its siblings, a heading (a string, or
 a list of (text . face) pairs), the sections under it, and a value for the
 code that made it to find again. With a fifth argument that is not #f, what
 is under it is hidden until the user opens it."
-  (%make-section key heading children value (and (pair? folded) (car folded))))
+  (%make-section key heading children value folded))
 
 (define-record-type section-view
   (%make-section-view sections chains paths states)

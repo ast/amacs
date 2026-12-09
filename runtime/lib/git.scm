@@ -232,12 +232,12 @@ header, and its hunks, each a list of lines that starts with the @@ line."
 (define (%git-blank key)
   (make-section key "" '() #f))
 
-(define (%git-group key title count children value . folded)
+(define (%git-group key title count children value #:optional folded)
   (make-section key
                 (list (cons title 'git-heading)
                       (cons (string-append " (" (number->string count) ")") #f))
                 children value
-                (and (pair? folded) (car folded))))
+                folded))
 
 ;; Asks git everything the status buffer shows. This waits for git, so it
 ;; is done before the buffer is touched.

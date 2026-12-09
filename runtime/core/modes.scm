@@ -120,14 +120,14 @@ none has. The keys of the table are names of modes."
          (or (hash-table-ref table mode)
              (loop (%mode-parent mode))))))
 
-(define (property-ref properties key . default)
+(define (property-ref properties key #:optional default)
   "The value after a key in a list of keys and values, such as
 '(marker \"#\" max-level 6); the default, or else #f, if the key is not
 there."
   (cond [(or (null? properties) (null? (cdr properties)))
-         (and (pair? default) (car default))]
+         default]
         [(eq? (car properties) key) (cadr properties)]
-        [else (apply property-ref (cddr properties) key default)]))
+        [else (property-ref (cddr properties) key default)]))
 
 ;;; Choosing a major mode for a file
 ;;;
@@ -196,19 +196,18 @@ the line says none."
                          (and (string-prefix? "." pattern)
                               (string-suffix? pattern base)))))))
 
-(define (auto-mode file . first-line)
+(define (auto-mode file #:optional (line ""))
   "The mode that a file opens in, or #f if nothing says: the name of the
 file and, if given, the first line of its text. `add-auto-mode!`,
 `add-interpreter-mode!` and `add-auto-mode-function!` say which."
-  (let ((line (if (pair? first-line) (car first-line) "")))
-    (or (let loop ((procedures %auto-mode-functions))
-          (and (pair? procedures)
-               (or ((car procedures) file line)
-                   (loop (cdr procedures)))))
-        (%auto-mode-by-name file)
-        (let* ((program (interpreter-of line))
-               (entry (and program (assoc program %interpreter-modes))))
-          (and entry (cdr entry))))))
+  (or (let loop ((procedures %auto-mode-functions))
+        (and (pair? procedures)
+             (or ((car procedures) file line)
+                 (loop (cdr procedures)))))
+      (%auto-mode-by-name file)
+      (let* ((program (interpreter-of line))
+             (entry (and program (assoc program %interpreter-modes))))
+        (and entry (cdr entry)))))
 
 (define (%buffer-first-line)
   (buffer-substring (point-min) (line-end-position (point-min))))

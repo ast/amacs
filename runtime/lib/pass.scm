@@ -301,13 +301,12 @@ twice. An entry that is there already is replaced after a question."
 (define %pass-letters "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")
 (define %pass-symbols "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~")
 
-(define (pass-generate-password size . symbols?)
+(define (pass-generate-password size #:optional (symbols? (option 'pass-generated-symbols)))
   "A password of a length, from the random numbers of the operating
 system, each char as likely as any other. With a second argument, that
 says whether it has chars that are no letters or digits; without, the
 pass-generated-symbols option does."
-  (let* ((symbols? (if (pair? symbols?) (car symbols?) (option 'pass-generated-symbols)))
-         (chars (if symbols? (string-append %pass-letters %pass-symbols) %pass-letters))
+  (let* ((chars (if symbols? (string-append %pass-letters %pass-symbols) %pass-letters))
          (count (string-length chars))
          ;; A byte at or above this would make the first chars more likely.
          (limit (- 256 (modulo 256 count))))

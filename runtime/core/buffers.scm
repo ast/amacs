@@ -116,9 +116,9 @@ key is an error."
 ;; file above large-file-threshold is asked about, which is else an error
 ;; unless `anyway`. With a fourth argument that is not #f, what is typed
 ;; waits too, without the question.
-(define (%visit-remote path anyway ask? . hold?)
+(define (%visit-remote path anyway ask? #:optional hold?)
   (message "Reading " path "...")
-  (let* ((found (await (%fetch-file path anyway (or ask? (and (pair? hold?) (car hold?))))))
+  (let* ((found (await (%fetch-file path anyway (or ask? hold?))))
          (what (car found)))
     (cond ((eq? what 'buffer)
            (switch-to-buffer (cadr found))
@@ -134,22 +134,21 @@ key is an error."
            (error (string-append (cadr found) ", above large-file-threshold")))
           (else (error (cadr found))))))
 
-(define (find-file name . anyway)
+(define (find-file name #:optional anyway)
   "Visits a file in the selected window. A file that is not text is an
 error, and so is one above the size of the large-file-threshold option,
 unless the second argument is given and not #f. A file on another host,
 named as tramp names it, /ssh:user@host:/path, is read while the editor
 goes on working, and so is a file of some megabytes; either is there when
 this returns."
-  (let ((anyway (and (pair? anyway) (car anyway))))
-    (cond
-     [(or (file-remote? name) (%file-read-in-background? name))
-      (%visit-remote (expand-file-name name) anyway #f)]
-     ;; A directory is one whatever its name ends in.
-     [(file-directory? name) (%find-file name anyway)]
-     [(or (file-handler name) (file-viewer name))
-      (%visit-handled (expand-file-name name))]
-     [else (%find-file name anyway)])))
+  (cond
+   [(or (file-remote? name) (%file-read-in-background? name))
+    (%visit-remote (expand-file-name name) anyway #f)]
+   ;; A directory is one whatever its name ends in.
+   [(file-directory? name) (%find-file name anyway)]
+   [(or (file-handler name) (file-viewer name))
+    (%visit-handled (expand-file-name name))]
+   [else (%find-file name anyway)]))
 
 ;; The editor comes here to visit a file that is shown later, where it
 ;; has something to do in the buffer after that, as going to a place.
@@ -194,7 +193,7 @@ this returns."
 ;; whether the text is a secret.
 (define %file-handlers '())
 
-(define (define-file-handler key visit save . secret?)
+(define (define-file-handler key visit save #:optional secret?)
   "Makes procedures read and write files whose bytes are not their text.
 The key says which files: the end of their names, such as \".gpg\", or
 their media type, such as \"application/gzip\", which is what `file-type`
@@ -207,7 +206,7 @@ any other. With a fourth argument that is not #f, the text is a secret:
 the buffer has the buffer-secret option set from the start. A file on
 another host is not handled."
   (set! %file-handlers
-        (cons (list key visit save (and (pair? secret?) (car secret?) #t))
+        (cons (list key visit save (and secret? #t))
               (filter (lambda (handler) (not (equal? (car handler) key)))
                       %file-handlers)))
   (%tell-file-keys!))
@@ -406,7 +405,7 @@ deletes nothing of the original. The promise then gives #f and
   (when (and (string? directory) (file-remote? directory) (not (file-connected? directory)))
     (%file-job 'directory directory)))
 
-(define (run-process program arguments . more)
+(define (run-process program arguments #:optional input environment)
   "Runs a program with a list of arguments, in the working directory and
 with the environment of the project, and waits for it while the editor
 goes on working. Where the working directory is on another host, the
@@ -418,9 +417,9 @@ environment variables to set for it, as a list of lists of a name and a
 value. Returns a list of the exit status, what it wrote to standard output
 and what it wrote to standard error. The status is #f if the program could
 not be run."
-  (apply run-process-in #f program arguments more))
+  (run-process-in #f program arguments input environment))
 
-(define (run-process-in directory program arguments . more)
+(define (run-process-in directory program arguments #:optional (input "") (environment '()))
   "Runs a program as run-process does, in a directory that is given: on
 the host of that directory, whatever the current buffer is. With the
 symbol local for the directory, the program runs on this machine also
@@ -431,8 +430,8 @@ with files of this machine. #f for the directory is the working
 directory."
   (%reach-host (or directory (working-directory)))
   (await (%run-process program arguments
-                       (if (null? more) "" (car more))
-                       (if (or (null? more) (null? (cdr more))) '() (cadr more))
+                       (or input "")
+                       (or environment '())
                        directory)))
 
 (define (process-lines program . arguments)

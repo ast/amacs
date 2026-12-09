@@ -67,22 +67,21 @@ dates: %Y is the year, %m the month and %d the day.")
           (string-split entry #\newline))
      "\n")))
 
-(define (org-capture-edit text path entry . prepend?)
+(define (org-capture-edit text path entry #:optional prepend?)
   "Where an entry goes in a text of Org, and what is put there: a pair of
 a position and a string. The path is the titles of the headings that the
 entry goes under, from the outermost: '() for the file itself. Headings of
 the path that the text does not have are part of the string. The entry
 goes last under its heading, or first if the optional argument is true,
 with its headings at the level under that heading."
-  (let ((place (apply %org-capture-place text path entry prepend?)))
+  (let ((place (%org-capture-place text path entry prepend?)))
     (cons (car place) (string-append (cadr place) (caddr place)))))
 
 ;; What org-capture-edit says, in three parts: the position, what goes
 ;; before the entry (a line break and the headings that are made), and the
 ;; entry at its level.
-(define (%org-capture-place text path entry . prepend?)
-  (let* ((prepend? (and (pair? prepend?) (car prepend?)))
-         (size (string-length text))
+(define (%org-capture-place text path entry prepend?)
+  (let* ((size (string-length text))
          (headings (org-headings-in text))
          (entry (string-append (string-trim-right entry) "\n")))
     (let loop ((path path) (parent #f) (start 0) (end size) (level 0))
@@ -143,7 +142,7 @@ with its headings at the level under that heading."
           [(equal? (buffer-file-name (car buffers)) file) (car buffers)]
           [else (loop (cdr buffers))])))
 
-(define (org-capture-write file path entry . prepend?)
+(define (org-capture-write file path entry #:optional prepend?)
   "Puts an entry in a file of Org, as org-capture-edit says, and saves the
 file. A buffer that visits the file gets the entry too; a file that is not
 there is made, with its directory. A file that is encrypted or on another
@@ -156,7 +155,7 @@ host is visited for it, and stays so."
     (cond
      [buffer
       (with-current-buffer buffer
-        (let ((edit (apply org-capture-edit (buffer-string) path entry prepend?)))
+        (let ((edit (org-capture-edit (buffer-string) path entry prepend?)))
           (save-excursion
             (goto-char (car edit))
             (insert (cdr edit)))))
@@ -167,7 +166,7 @@ host is visited for it, and stays so."
           (%save-buffer buffer file #f))]
      [else
       (let* ((text (if (file-exists? file) (read-file file) ""))
-             (edit (apply org-capture-edit text path entry prepend?))
+             (edit (org-capture-edit text path entry prepend?))
              (directory (file-name-directory file)))
         (when (and directory (not (file-exists? directory)))
           (make-directory directory))

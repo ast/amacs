@@ -135,11 +135,11 @@ the end of February."
                     (loop (cdr parts) repeater (list count unit))
                     (loop (cdr parts) (list kind count unit) warning))))))))
 
-(define (org-timestamps-in text . from)
+(define (org-timestamps-in text #:optional (from 0))
   "The timestamps of Org in a text, from a position on (default 0), in
 order, as org-timestamp records. A range <...>--<...> is one timestamp,
 with its last day."
-  (let loop ((at (if (pair? from) (car from) 0)) (found '()))
+  (let loop ((at from) (found '()))
     (let ((match (regexp-search %org-timestamp-regexp text at)))
       (if (not match)
           (reverse found)
@@ -176,36 +176,31 @@ with its last day."
   (string-append (number->string (quotient minutes 60)) ":"
                  (string-pad-left (number->string (remainder minutes 60)) 2 #\0)))
 
-(define (org-format-timestamp day . options)
+(define (org-format-timestamp day #:key start end repeater warning inactive)
   "A timestamp of Org for a day, as <2026-11-28 Sat>, with keys and values
-after the day: 'start and 'end, times in minutes from midnight; 'repeater
-and 'warning, as org-timestamp-repeater and org-timestamp-warning give
-them; and 'inactive #t for one in []."
-  (let* ((start (property-ref options 'start #f))
-         (end (property-ref options 'end #f))
-         (repeater (property-ref options 'repeater #f))
-         (warning (property-ref options 'warning #f))
-         (inactive (property-ref options 'inactive #f)))
-    (string-append
-     (if inactive "[" "<")
-     (format-day day "%Y-%m-%d %a")
-     (if start (string-append " " (%org-time start)) "")
-     (if (and start end) (string-append "-" (%org-time end)) "")
-     (if repeater
-         (string-append " " (car repeater) (number->string (cadr repeater))
-                        (string (caddr repeater)))
-         "")
-     (if warning
-         (string-append " -" (number->string (car warning)) (string (cadr warning)))
-         "")
-     (if inactive "]" ">"))))
+after the day: #:start and #:end, times in minutes from midnight;
+#:repeater and #:warning, as org-timestamp-repeater and
+org-timestamp-warning give them; and #:inactive #t for one in []."
+  (string-append
+   (if inactive "[" "<")
+   (format-day day "%Y-%m-%d %a")
+   (if start (string-append " " (%org-time start)) "")
+   (if (and start end) (string-append "-" (%org-time end)) "")
+   (if repeater
+       (string-append " " (car repeater) (number->string (cadr repeater))
+                      (string (caddr repeater)))
+       "")
+   (if warning
+       (string-append " -" (number->string (car warning)) (string (cadr warning)))
+       "")
+   (if inactive "]" ">")))
 
 (define (%org-timestamp-text stamp day)
   ;; A timestamp written again for another day, with all else kept.
-  (org-format-timestamp day 'start (org-timestamp-start stamp) 'end (org-timestamp-end stamp)
-                        'repeater (org-timestamp-repeater stamp)
-                        'warning (org-timestamp-warning stamp)
-                        'inactive (not (org-timestamp-active? stamp))))
+  (org-format-timestamp day #:start (org-timestamp-start stamp) #:end (org-timestamp-end stamp)
+                        #:repeater (org-timestamp-repeater stamp)
+                        #:warning (org-timestamp-warning stamp)
+                        #:inactive (not (org-timestamp-active? stamp))))
 
 (define (org-timestamp-on? stamp day)
   "Whether a timestamp falls on a day: its own, a day of its range, or a
@@ -249,7 +244,7 @@ done: on from its day once (+), as often as it takes to be after today
 
 (define %org-weekdays '("mon" "tue" "wed" "thu" "fri" "sat" "sun"))
 
-(define (org-read-date-string text . default)
+(define (org-read-date-string text #:optional (default (today)))
   "The day and the time that a date as one types it says: a pair of the
 day and the time in minutes from midnight, or #f for no time; #f if the
 text says no date. Days are counted from the day given (default today):
@@ -259,7 +254,7 @@ Friday from it, the day itself counted, \"2026-12-24\" and \"12-24\"
 a date, \"24\" a day of the month, the next one from it, and \"today\"
 and \"tomorrow\" the days of their names. A time such as \"10:00\" or
 \"9:30-11:00\" may go before or after."
-  (let* ((base (if (pair? default) (car default) (today)))
+  (let* ((base default)
          (time (regexp-search "(?:^| )(\\d{1,2}):(\\d{2})(?:-(\\d{1,2}):(\\d{2}))?(?: |$)" text))
          (start (and time (%org-minutes text time 1 2)))
          (end (and time (%org-minutes text time 3 4)))
@@ -304,12 +299,12 @@ and \"tomorrow\" the days of their names. A time such as \"10:00\" or
            [else #f])))
     (and day (list day start end))))
 
-(define (org-read-date prompt . default)
+(define (org-read-date prompt #:optional (default (today)))
   "Asks for a date in the minibuffer, as org-read-date-string reads it,
 and returns a list of the day and the times it starts and ends at in
 minutes from midnight, each #f if none was given. RET alone takes the day
 given (default today)."
-  (let* ((base (if (pair? default) (car default) (today)))
+  (let* ((base default)
          (text (read-string (string-append prompt "(" (format-day base "%Y-%m-%d %a")
                                            "; +3, fri, 12-24, 10:00): ")))
          (read (org-read-date-string text base)))
@@ -369,12 +364,11 @@ given (default today)."
                       (cons (cons (%org-group line match 1) stamp) found))
                 (loop after found)))))))
 
-(define (org-entries-in text . file)
+(define (org-entries-in text #:optional file)
   "The headings of a text of Org with their dates, in order, as org-entry
 records. The optional argument is the file that the text is of, for the
 entries to say."
-  (let* ((file (and (pair? file) (car file)))
-         (category (let ((match (regexp-search "(?m)^#\\+CATEGORY:[ \\t]*(.+?)[ \\t]*$" text)))
+  (let* ((category (let ((match (regexp-search "(?m)^#\\+CATEGORY:[ \\t]*(.+?)[ \\t]*$" text)))
                      (cond [match (%org-group text match 1)]
                            [file (let ((name (file-name-nondirectory file)))
                                    (if (string-suffix? ".org" name)
@@ -539,10 +533,9 @@ in another window, t gives it its next state, f and b show the next and
 the span before, . today, g makes the agenda anew, and q leaves it."
   (set-buffer-read-only! #t))
 
-(define (%org-agenda-line entry time label . end)
+(define (%org-agenda-line entry time label #:optional end)
   ;; The text of the line of an item.
   (let* ((category (string-pad-right (string-append (org-entry-category entry) ":") 12))
-         (end (and (pair? end) (car end)))
          (time (cond [(not time) ""]
                      [end (string-append (string-pad-left (%org-time time) 5) "-"
                                          (string-pad-right (%org-time end) 5) " ")]
@@ -842,9 +835,9 @@ planning line left empty with it."
              (read (org-read-date (string-append (if (equal? keyword "DEADLINE") "Deadline" "Schedule")
                                                  " ")
                                   (if old (org-timestamp-day old) (today))))
-             (stamp (org-format-timestamp (car read) 'start (cadr read) 'end (caddr read)
-                                          'repeater (and old (org-timestamp-repeater old))
-                                          'warning (and old (org-timestamp-warning old)))))
+             (stamp (org-format-timestamp (car read) #:start (cadr read) #:end (caddr read)
+                                          #:repeater (and old (org-timestamp-repeater old))
+                                          #:warning (and old (org-timestamp-warning old)))))
         (org-set-planning! keyword stamp)
         (message (string-append (if (equal? keyword "DEADLINE") "Deadline " "Scheduled ") stamp)))))
 
@@ -864,7 +857,7 @@ taken out."
   "Insert a date as Org writes it, such as <2026-11-26 Thu>: the date is
 asked for, and RET alone takes today."
   (let ((read (org-read-date "Date ")))
-    (insert (org-format-timestamp (car read) 'start (cadr read) 'end (caddr read)))))
+    (insert (org-format-timestamp (car read) #:start (cadr read) #:end (caddr read)))))
 
 ;; A heading that repeats is not done when it is done: its dates go on to
 ;; the next time, and it goes back to the state it was in.

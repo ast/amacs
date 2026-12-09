@@ -41,7 +41,7 @@
   "The milliseconds that one time took on average."
   (/ (telemetry-entry-total entry) (inexact (telemetry-entry-count entry))))
 
-(define (telemetry . all?)
+(define (telemetry #:optional all?)
   "(telemetry [all?]) What ran and how long it took: a list of entries,
 the one that took most time in all first. With a true argument the numbers
 are of every session, else of this one; with 'everyday they are of every
@@ -57,16 +57,14 @@ of the longest time, and the count of slow times, those of 16 ms or more;
                                       (/ (list-ref row 3) 1000.0)
                                       (/ (list-ref row 4) 1000.0)
                                       (list-ref row 5)))
-             (%telemetry (cond [(null? all?) #f]
-                               [(eq? (car all?) 'everyday) 'everyday]
-                               [else (and (car all?) #t)])))
+             (%telemetry (if (eq? all? 'everyday) 'everyday (and all? #t))))
         (lambda (a b) (> (telemetry-entry-total a) (telemetry-entry-total b)))))
 
-(define (telemetry-of kind . all?)
+(define (telemetry-of kind #:optional all?)
   "(telemetry-of kind [all?]) The entries of `telemetry` of one kind, such
 as 'command."
   (filter (lambda (entry) (eq? (telemetry-entry-kind entry) kind))
-          (apply telemetry all?)))
+          (telemetry all?)))
 
 ;; The kinds in the order they are shown, with what follows theirs.
 (define %telemetry-kinds '(event redisplay command hook call scheme load))
@@ -100,10 +98,10 @@ as 'command."
                entries)
           '("\n"))))
 
-(define (telemetry-report . all?)
+(define (telemetry-report #:optional all?)
   "(telemetry-report [all?]) The numbers of `telemetry` as text: a table
 for each kind of thing that ran, with what took most time in all first."
-  (let* ((entries (apply telemetry all?))
+  (let* ((entries (telemetry all?))
          (kinds (append %telemetry-kinds
                         (filter (lambda (kind) (not (memq kind %telemetry-kinds)))
                                 (delete-duplicates (map telemetry-entry-kind entries))))))

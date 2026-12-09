@@ -6,10 +6,10 @@
 is shown as `display` would show it."
   (%message (apply string-append (map value->string parts))))
 
-(define (read-string prompt . initial)
+(define (read-string prompt #:optional (initial ""))
   "Reads a line in the minibuffer and returns it. The optional argument is
 the text the line starts with."
-  (await (%read-string prompt (if (null? initial) "" (car initial)) 'none)))
+  (await (%read-string prompt initial 'none)))
 
 (define (read-passwd prompt)
   "Reads a secret, such as a password, in the minibuffer and returns it.
@@ -17,15 +17,13 @@ What is typed is shown as stars. It is not kept in a history, and no hook
 sees it."
   (await (%read-secret prompt)))
 
-(define (read-file-name prompt . initial)
+(define (read-file-name prompt #:optional (initial (string-append (working-directory) "/")))
   "Reads a file name, with completion. The input starts as the optional
 argument, or else as the working directory. As in Emacs, // and /~ in what
 is typed start the name anew, and what is before them is not returned."
   (%typed-file-name
    (await (%read-string prompt
-                        (if (null? initial)
-                            (string-append (working-directory) "/")
-                            (car initial))
+                        initial
                         'file))))
 
 ;; What the open prompt for a directory suggests: the input that it
@@ -48,7 +46,7 @@ input is still what it started with; else #f."
                   (cdr %prompt-suggestions))
              #f)))
 
-(define (read-directory-name prompt . more)
+(define (read-directory-name prompt #:optional initial (suggestions '()))
   "Reads where to put something: the name of a directory, or a new name in
 one. Directories are offered as completions; RET takes a name that ends in
 a slash as it stands, and otherwise completes it. As in Emacs, // and /~
@@ -59,10 +57,7 @@ directory. The optional third argument is a list of suggestions, each a
 list of a directory and a few words about it: they are listed before the
 entries of the directory for as long as the input is untouched, and RET on
 one that was chosen takes it."
-  (let ((initial (if (or (null? more) (not (car more)))
-                     (string-append (working-directory) "/")
-                     (car more)))
-        (suggestions (if (and (pair? more) (pair? (cdr more))) (cadr more) '()))
+  (let ((initial (or initial (string-append (working-directory) "/")))
         (before %prompt-suggestions))
     (dynamic-wind
       (lambda ()
@@ -75,13 +70,13 @@ one that was chosen takes it."
   "Reads a buffer name, with completion."
   (await (%read-string prompt "" 'buffer)))
 
-(define (completing-read prompt candidates . category)
+(define (completing-read prompt candidates #:optional (category 'choice))
   "Lets the user choose one of the candidates, narrowing them by typing,
 and returns the choice as a string. A candidate is a string, or a list of a
 string and an annotation shown beside it. If nothing matches, the text
 typed is returned. The optional category names the kind of thing, which
 keeps a separate input history for it."
-  (await (%completing-read prompt candidates (if (null? category) 'choice (car category)))))
+  (await (%completing-read prompt candidates category)))
 
 (define (y-or-n? prompt)
   "Asks a yes-or-no question and returns #t or #f."

@@ -1001,7 +1001,7 @@ fn the_editor_can_be_asked_about_itself() {
     );
     assert_eq!(
         h.eval("(describe 'read-string)"),
-        "\"read-string is a procedure: (read-string prompt . initial)\\nReads a line in the minibuffer and returns it. The optional argument is\\nthe text the line starts with.\\nDefined at runtime/core/prompts.scm:9:1\""
+        "\"read-string is a procedure: (read-string prompt #:optional initial)\\nReads a line in the minibuffer and returns it. The optional argument is\\nthe text the line starts with.\\nDefined at runtime/core/prompts.scm:9:1\""
     );
     assert!(
         h.eval("(describe 'define-command)")

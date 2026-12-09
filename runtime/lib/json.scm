@@ -5,15 +5,14 @@
 ;;; pairs, so `{}` is '(); an array is a vector, so `[]` is #(); `null` is
 ;;; the symbol 'null. These helpers read and build that data.
 
-(define (json-ref object key . default)
+(define (json-ref object key #:optional default)
   "The value of a key in a decoded JSON object, or the default (#f unless
 given) when the key, or the object itself, is absent. A missing object
 reads as missing, so `(json-ref (json-ref m 'a) 'b)` is safe when `a` is
 absent."
   (let ((pair (and (pair? object) (assq key object))))
     (cond [pair (cdr pair)]
-          [(pair? default) (car default)]
-          [else #f])))
+          [else default])))
 
 (define (json-object . pairs)
   "A JSON object from alternating keys and values: (json-object 'a 1 'b 2)."
