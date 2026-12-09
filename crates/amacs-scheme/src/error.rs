@@ -13,6 +13,18 @@ pub struct TraceFrame {
     pub span: Option<Span>,
 }
 
+/// What kind of mistake an error is about, as `read-error?` and
+/// `file-error?` ask.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ErrorKind {
+    #[default]
+    Other,
+    /// Text that `read` could not make a datum of.
+    Read,
+    /// A file that could not be opened or read.
+    File,
+}
+
 /// An error inside the interpreter. It refers to values on the heap, so it
 /// is only meaningful while the interpreter is; [`Report`] is what leaves.
 #[derive(Debug, Clone, PartialEq)]
@@ -27,6 +39,7 @@ pub struct Error {
     /// The value given to `raise`, when the program raised something of its
     /// own rather than an error.
     pub payload: Option<Value>,
+    pub kind: ErrorKind,
 }
 
 impl Error {
@@ -37,7 +50,13 @@ impl Error {
             span: None,
             trace: Vec::new(),
             payload: None,
+            kind: ErrorKind::Other,
         }
+    }
+
+    pub fn of_kind(mut self, kind: ErrorKind) -> Self {
+        self.kind = kind;
+        self
     }
 
     pub fn with_irritants(mut self, irritants: Vec<Value>) -> Self {

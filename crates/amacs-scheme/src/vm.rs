@@ -14,6 +14,7 @@ use crate::error::{Error, Report, TraceFrame};
 use crate::expand::{Macro, Names};
 use crate::fiber::{Cleanup, Fiber, FiberState, Frame, Handler, Restore};
 use crate::heap::Heap;
+use crate::module::Module;
 use crate::reader::read_next;
 use crate::source::{Sources, Span};
 use crate::symbol::Interner;
@@ -76,6 +77,10 @@ pub struct Core {
     global_index: HashMap<Symbol, u32>,
     pub macros: HashMap<Symbol, Rc<Macro>>,
     pub specials: HashMap<Symbol, Special>,
+    /// The modules there are, by name; see [`crate::module`].
+    pub modules: HashMap<Symbol, Rc<Module>>,
+    /// The module each source text is in, by its number.
+    pub file_modules: HashMap<u32, Rc<Module>>,
     /// Documentation given to names that cannot carry their own: macros
     /// and variables.
     pub docs: HashMap<Symbol, String>,
@@ -137,6 +142,7 @@ impl Core {
                 name: None,
                 doc: None,
                 parameters: Vec::new(),
+                written: false,
                 span: Span {
                     file: NO_FILE,
                     start: 0,
@@ -160,6 +166,8 @@ impl Core {
             globals: Vec::new(),
             global_index: HashMap::new(),
             macros: HashMap::new(),
+            modules: HashMap::new(),
+            file_modules: HashMap::new(),
             specials,
             docs: HashMap::new(),
             keywords,
@@ -537,9 +545,14 @@ fn comparison(kind: Intrinsic, a: Value, b: Value) -> Option<bool> {
     }
 }
 
-/// Whether two values are the same, as `eq?` and `eqv?` have it.
+/// Whether two values are the same, as `eq?` and `eqv?` have it. Two
+/// objects that are not one are left to `eqv?` itself, which looks at
+/// numbers that are objects.
 #[inline(always)]
-fn same(_: Intrinsic, a: Value, b: Value) -> Option<bool> {
+fn same(kind: Intrinsic, a: Value, b: Value) -> Option<bool> {
+    if kind == Intrinsic::Eqv && a != b && matches!((a, b), (Value::Obj(_), Value::Obj(_))) {
+        return None;
+    }
     Some(crate::builtins::eqv(a, b))
 }
 
@@ -782,6 +795,7 @@ impl Vm {
                     irritants: error.irritants,
                     trace,
                     span: error.span,
+                    kind: error.kind,
                 })))
             }
         };
@@ -1131,6 +1145,7 @@ impl Vm {
                     irritants,
                     trace,
                     span: None,
+                    kind: crate::error::ErrorKind::Other,
                 })));
                 self.raise(payload, false)?;
                 Ok(Flow::Frame)

@@ -69,6 +69,16 @@ impl From<usize> for Value {
     }
 }
 
+/// A value of the program that embeds the interpreter, such as a marker
+/// of the editor.
+pub trait Foreign: Any {
+    /// What kind of thing it is: it is written `#<name>`, and errors call
+    /// it so.
+    fn type_name(&self) -> &'static str;
+
+    fn as_any(&self) -> &dyn Any;
+}
+
 /// A procedure written in Rust. It gets the interpreter's state and its
 /// arguments; it cannot call back into Scheme, which keeps every call
 /// stack in one place where it can be shown and suspended.
@@ -127,6 +137,10 @@ pub enum Key {
     Char(char),
     Sym(Symbol),
     Str(String),
+    /// Boxed, so that keys of the usual kinds stay small.
+    Exact(Box<num_rational::BigRational>),
+    /// The bits of the real and the imaginary part.
+    Complex(u64, u64),
     Obj(Handle),
 }
 
@@ -141,6 +155,8 @@ pub enum KeyRef<'a> {
     Char(char),
     Sym(Symbol),
     Str(&'a str),
+    Exact(&'a num_rational::BigRational),
+    Complex(u64, u64),
     Obj(Handle),
 }
 
@@ -154,6 +170,8 @@ impl Key {
             Key::Char(c) => KeyRef::Char(*c),
             Key::Sym(symbol) => KeyRef::Sym(*symbol),
             Key::Str(text) => KeyRef::Str(text),
+            Key::Exact(value) => KeyRef::Exact(value),
+            Key::Complex(re, im) => KeyRef::Complex(*re, *im),
             Key::Obj(handle) => KeyRef::Obj(*handle),
         }
     }
@@ -169,6 +187,8 @@ impl KeyRef<'_> {
             KeyRef::Char(c) => Key::Char(c),
             KeyRef::Sym(symbol) => Key::Sym(symbol),
             KeyRef::Str(text) => Key::Str(text.to_owned()),
+            KeyRef::Exact(value) => Key::Exact(Box::new(value.clone())),
+            KeyRef::Complex(re, im) => Key::Complex(re, im),
             KeyRef::Obj(handle) => Key::Obj(handle),
         }
     }
@@ -194,6 +214,39 @@ pub struct Table {
     pub entries: IndexMap<Key, (Value, Value)>,
 }
 
+/// Where `read` and its like take from, or `write` and its like put to.
+pub struct Port {
+    pub kind: PortKind,
+    pub open: bool,
+}
+
+pub enum PortKind {
+    /// The chars of a text, from a byte offset in it on.
+    TextIn { text: Rc<str>, pos: usize },
+    /// What is written, kept as text.
+    TextOut(String),
+    /// Bytes, from an offset in them on.
+    BytesIn { bytes: Rc<[u8]>, pos: usize },
+    /// What is written, kept as bytes.
+    BytesOut(Vec<u8>),
+    /// The output that the program which embeds the interpreter takes:
+    /// where `display` and its like write unless told otherwise.
+    Console,
+}
+
+impl Port {
+    pub fn is_input(&self) -> bool {
+        matches!(
+            self.kind,
+            PortKind::TextIn { .. } | PortKind::BytesIn { .. }
+        )
+    }
+
+    pub fn is_binary(&self) -> bool {
+        matches!(self.kind, PortKind::BytesIn { .. } | PortKind::BytesOut(_))
+    }
+}
+
 /// An error as a Scheme value.
 pub struct ErrorObject {
     pub message: String,
@@ -204,12 +257,22 @@ pub struct ErrorObject {
     /// than where the innermost call had got to: in code being read or
     /// compiled.
     pub span: Option<crate::source::Span>,
+    pub kind: crate::error::ErrorKind,
 }
 
 pub enum Object {
     Pair(Value, Value),
     Str(String),
     Vector(Vec<Value>),
+    Bytevector(Vec<u8>),
+    /// An exact number that is not an integer of 64 bits: a big integer,
+    /// whose denominator is 1, or a fraction. Never one that would fit in
+    /// [`Value::Int`].
+    Exact(num_rational::BigRational),
+    /// A complex number whose imaginary part is not zero: the real part
+    /// and the imaginary part, both floats.
+    Complex(f64, f64),
+    Port(Box<Port>),
     Closure(Closure),
     Native(Rc<Native>),
     /// A variable that is both captured by a closure and assigned to.
@@ -235,7 +298,7 @@ pub enum Object {
     /// escape it is, and the values to deliver.
     Escape(Value, Value),
     /// A value of the program that embeds the interpreter.
-    Foreign(Rc<dyn Any>),
+    Foreign(Rc<dyn Foreign>),
 }
 
 impl Object {
@@ -245,6 +308,9 @@ impl Object {
             Object::Pair(..) => "pair",
             Object::Str(_) => "string",
             Object::Vector(_) => "vector",
+            Object::Bytevector(_) => "bytevector",
+            Object::Exact(_) | Object::Complex(..) => "number",
+            Object::Port(_) => "port",
             Object::Closure(_) | Object::Native(_) => "procedure",
             Object::Cell(_) => "cell",
             Object::Table(_) => "hash table",
@@ -255,7 +321,7 @@ impl Object {
             Object::Fiber(_) => "coroutine",
             Object::Error(_) => "error",
             Object::Escape(..) => "escape",
-            Object::Foreign(_) => "foreign object",
+            Object::Foreign(foreign) => foreign.type_name(),
         }
     }
 }

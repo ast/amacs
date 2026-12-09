@@ -20,6 +20,7 @@ mod error;
 mod expand;
 mod fiber;
 mod heap;
+mod module;
 mod printer;
 mod reader;
 mod source;
@@ -28,9 +29,9 @@ mod syntax;
 mod value;
 mod vm;
 
-pub use error::{Error, Report};
+pub use error::{Error, ErrorKind, Report};
 pub use source::Location;
-pub use value::{Handle, Object, Symbol, Value};
+pub use value::{Foreign, Handle, Object, Symbol, Value};
 pub use vm::{Core, Outcome, Rooted, Vm};
 
 /// Definitions written in Scheme itself, loaded into every interpreter.
@@ -40,4 +41,11 @@ pub(crate) const PRELUDE: &str = include_str!("prelude.scm");
 /// little. Source code and data can be nested without limit.
 pub(crate) fn deep<R>(run: impl FnOnce() -> R) -> R {
     stacker::maybe_grow(128 * 1024, 2 * 1024 * 1024, run)
+}
+
+/// The nearest float to a number: also to a big integer or a fraction,
+/// which the program embedding the interpreter may have no other way to
+/// take. `None` for what is no number.
+pub fn exact_to_float(core: &Core, value: Value) -> Option<f64> {
+    builtins::to_float(core, value)
 }

@@ -500,8 +500,25 @@ lines start with, the marks of a comment or their indentation, is kept."
 
 ;;; Evaluating
 
+(define (buffer-module)
+  "The name of the module that the code of the current buffer is in, as a
+symbol: what a (module name ...) form at the start of a line says, or #f
+if there is none."
+  (let* ((text (buffer-string))
+         (found (regexp-search "^\\(module[ \t\n]+([^ \t\n()]+)" text)))
+    (and found
+         (let ((name (cadr found)))
+           (string->symbol (substring text (car name) (cadr name)))))))
+
 (define (%simple-eval-and-show text)
-  (message (value->string (eval-string text))))
+  ;; Code of a module is evaluated in it, so that a private procedure is
+  ;; defined anew where its module has it.
+  (let ((module (buffer-module)))
+    (message (value->string
+              (eval-string (if module
+                               (string-append "(in-module " (symbol->string module)
+                                              "\n" text "\n)")
+                               text))))))
 
 (define-command (eval-last-sexp)
   "Evaluate the Scheme expression before point and show its value."

@@ -35,6 +35,24 @@ impl PartialEq for ScriptFn {
     }
 }
 
+/// A value of the script that the core keeps and hands back without
+/// looking into it, such as a record or a hash table: the same object
+/// comes back, not a copy.
+#[derive(Clone)]
+pub struct ScriptObject(pub Rc<dyn Any>);
+
+impl fmt::Debug for ScriptObject {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("#<object>")
+    }
+}
+
+impl PartialEq for ScriptObject {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+
 /// A value passed between the core and Scheme.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Value {
@@ -46,6 +64,10 @@ pub enum Value {
     Sym(String),
     List(Vec<Value>),
     Func(ScriptFn),
+    /// A value of the script that the core only keeps.
+    Object(ScriptObject),
+    /// A place in a buffer that moves with the text.
+    Marker(crate::marker::Marker),
 }
 
 impl Value {

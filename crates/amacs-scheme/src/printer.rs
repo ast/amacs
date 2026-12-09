@@ -17,8 +17,61 @@ pub fn float_string(value: f64) -> String {
     } else if value.is_infinite() {
         if value > 0.0 { "+inf.0" } else { "-inf.0" }.to_owned()
     } else {
-        format!("{value:?}")
+        // Rust writes very large and small floats with an exponent, as
+        // 5e-324; Scheme has a point in the mantissa and a sign on the
+        // exponent: 5.0e-324, 1.0e+300.
+        let shown = format!("{value:?}");
+        match shown.split_once('e') {
+            Some((mantissa, exponent)) => {
+                let point = if mantissa.contains('.') { "" } else { ".0" };
+                let sign = if exponent.starts_with('-') { "" } else { "+" };
+                format!("{mantissa}{point}e{sign}{exponent}")
+            }
+            None => shown,
+        }
     }
+}
+
+/// A complex number as text: `1.5-2.0i`, `+2.0i` where the real part is
+/// zero. The imaginary part always has a sign.
+pub fn complex_string(re: f64, im: f64) -> String {
+    let real = if re.to_bits() == 0 {
+        String::new()
+    } else {
+        float_string(re)
+    };
+    let imag = float_string(im);
+    let sign = if imag.starts_with(['+', '-']) {
+        ""
+    } else {
+        "+"
+    };
+    format!("{real}{sign}{imag}i")
+}
+
+/// Whether a symbol's name would be read back as something else unless
+/// it is written between bars: as a number, a dot, or more than one datum.
+fn needs_bars(name: &str) -> bool {
+    if name.is_empty()
+        || name == "."
+        || name.contains(|c: char| c.is_whitespace() || "()[]\"';`,|\\".contains(c))
+        // A keyword is written as it is read: #:name.
+        || (name.starts_with('#') && !(name.starts_with("#:") && name.len() > 2))
+        || crate::reader::parse_number(name, 10).is_some()
+    {
+        return true;
+    }
+    let mut chars = name.chars();
+    let first = chars.next().unwrap_or(' ');
+    let rest = chars.as_str();
+    let lower = rest.to_lowercase();
+    first.is_ascii_digit()
+        || (first == '.' && rest.starts_with(|c: char| c.is_ascii_digit()))
+        || (matches!(first, '+' | '-')
+            && (rest.starts_with(|c: char| c.is_ascii_digit())
+                || (rest.starts_with('.') && rest[1..].starts_with(|c: char| c.is_ascii_digit()))))
+        || (matches!(first, '+' | '-')
+            && (lower == "i" || lower.starts_with("inf.") || lower.starts_with("nan.")))
 }
 
 fn write_string(out: &mut String, text: &str) {
@@ -98,10 +151,15 @@ impl Printer<'_> {
             Value::Char(c) => self.out.push(c),
             Value::Sym(symbol) => {
                 let name = core.symbols.name(symbol);
-                let odd = name.is_empty()
-                    || name.contains(|c: char| c.is_whitespace() || "()[]\"';`,|".contains(c));
-                if self.readable && odd {
-                    let _ = write!(self.out, "|{name}|");
+                if self.readable && needs_bars(name) {
+                    self.out.push('|');
+                    for c in name.chars() {
+                        if c == '|' || c == '\\' {
+                            self.out.push('\\');
+                        }
+                        self.out.push(c);
+                    }
+                    self.out.push('|');
                 } else {
                     self.out.push_str(name);
                 }
@@ -113,6 +171,23 @@ impl Printer<'_> {
                 Object::Vector(items) => {
                     self.out.push_str("#(");
                     deep(|| self.items(items));
+                    self.out.push(')');
+                }
+                Object::Port(port) => {
+                    self.out
+                        .push_str(match (port.is_input(), port.is_binary()) {
+                            (true, false) => "#<input port>",
+                            (true, true) => "#<binary input port>",
+                            (false, false) => "#<output port>",
+                            (false, true) => "#<binary output port>",
+                        })
+                }
+                Object::Exact(value) => self.out.push_str(&value.to_string()),
+                Object::Complex(re, im) => self.out.push_str(&complex_string(*re, *im)),
+                Object::Bytevector(bytes) => {
+                    self.out.push_str("#u8(");
+                    let shown: Vec<String> = bytes.iter().map(u8::to_string).collect();
+                    self.out.push_str(&shown.join(" "));
                     self.out.push(')');
                 }
                 Object::Closure(closure) => match closure.proto.name {
@@ -156,7 +231,11 @@ impl Printer<'_> {
                     self.out.push('>');
                 }
                 Object::Escape(..) => self.out.push_str("#<escape>"),
-                Object::Foreign(_) => self.out.push_str("#<foreign>"),
+                Object::Foreign(foreign) => {
+                    self.out.push_str("#<");
+                    self.out.push_str(foreign.type_name());
+                    self.out.push('>');
+                }
             },
         }
     }

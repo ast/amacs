@@ -244,7 +244,11 @@ pub struct Proto {
     pub name: Option<Symbol>,
     /// The documentation string, if the body began with one.
     pub doc: Option<Rc<str>>,
+    /// The parameters' names, the one for further arguments last if there
+    /// is one; or, when `written`, the parameters as written, with
+    /// `#:optional` and `#:key` among them.
     pub parameters: Vec<Symbol>,
+    pub written: bool,
     /// Where the whole `lambda` is in the source.
     pub span: Span,
     /// Where the source of each call instruction is: instruction index

@@ -114,6 +114,10 @@ impl Marker<'_> {
                 Object::Fiber(fiber) => fiber.mark(self),
                 Object::Error(error) => self.values(&error.irritants),
                 Object::Str(_)
+                | Object::Bytevector(_)
+                | Object::Exact(_)
+                | Object::Complex(..)
+                | Object::Port(_)
                 | Object::Native(_)
                 | Object::RecordType { .. }
                 | Object::Foreign(_) => {}

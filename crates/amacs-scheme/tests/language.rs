@@ -653,13 +653,13 @@ fn coroutines() {
 fn numbers() {
     assert_eq!(
         run("(list (+) (*) (+ 1 2.5) (- 5) (/ 6 3) (/ 1 2) (/ 2.0) (* 1.5 2))"),
-        "(0 1 3.5 -5 2 0.5 0.5 3.0)"
+        "(0 1 3.5 -5 2 1/2 0.5 3.0)"
     );
     assert_eq!(
         run(
             "(list (quotient 7 2) (remainder -7 2) (modulo -7 2) (modulo 7 -2) (expt 2 10) (expt 2 0.5) (expt 2 -1))"
         ),
-        "(3 -1 1 -1 1024 1.4142135623730951 0.5)"
+        "(3 -1 1 -1 1024 1.4142135623730951 1/2)"
     );
     assert_eq!(
         run(
@@ -675,12 +675,40 @@ fn numbers() {
         run("(list (= 1 1.0) (< 1 2 3) (< 1 3 2) (>= 2 2 1) (eqv? 1 1.0) (equal? 2 2))"),
         "(#t #t #f #t #f #t)"
     );
-    // Integers that overflow become floats rather than wrap around.
+    // Integers that outgrow 64 bits go on exactly, and come back when
+    // they fit again.
     assert_eq!(
         run(
-            "(list (* 4611686018427387904 2) (+ 9223372036854775807 1) (- -9223372036854775807 2))"
+            "(list (* 4611686018427387904 2) (+ 9223372036854775807 1) (- -9223372036854775807 2)
+                   (- (expt 2 64) (expt 2 64) -1) (exact-integer? (expt 3 100)) (expt 2 100))"
         ),
-        "(9.223372036854776e18 9.223372036854776e18 -9.223372036854776e18)"
+        "(9223372036854775808 9223372036854775808 -9223372036854775809 1 #t 1267650600228229401496703205376)"
+    );
+    // Fractions are exact, in lowest terms, and become integers when they
+    // are whole.
+    assert_eq!(
+        run(
+            "(list (+ 1/3 1/6) (* 2/3 3/2) (/ 6 4) (exact .25) (inexact 1/3) (numerator 6/4) (denominator 6/4)
+                   (floor -7/2) (round 5/2) (round 7/2) (< 1/3 0.34) (= 1/2 0.5) (max 1/2 0.25))"
+        ),
+        "(1/2 1 3/2 1/4 0.3333333333333333 3 2 -4 2 4 #t #t 0.5)"
+    );
+    // Equal numbers are eqv? and the same key, also when each is an object.
+    assert_eq!(
+        run(
+            "(define t (make-hash-table))
+             (hash-table-set! t (expt 2 70) 'big)
+             (hash-table-set! t 1/3 'third)
+             (list (eqv? (expt 2 70) (expt 2 70)) (equal? 1/3 (/ 2 6)) (memv (expt 2 70) (list 1 (expt 2 70)))
+                   (hash-table-ref t (* (expt 2 35) (expt 2 35))) (hash-table-ref t (/ 1 3)))"
+        ),
+        "(#t #t (1180591620717411303424) big third)"
+    );
+    assert_eq!(
+        run(
+            "(list (exact-integer-sqrt (expt 10 40)) (sqrt 1/4) (rationalize (exact .3) 1/10) (string->number \"#e1.2\"))"
+        ),
+        "(100000000000000000000 0 1/2 1/3 6/5)"
     );
     assert_eq!(
         run(
@@ -1044,4 +1072,297 @@ fn strings_as_keys_of_a_hash_table() {
              (list before (hash-table-keys t) (hash-table-ref t \"ab\" 'none))"),
         "((3 2 3 #t) (ab \"c\") none)"
     );
+}
+
+#[test]
+fn optional_and_keyword_parameters() {
+    let define = "(define (box text #:optional (pad 1) fill #:key (width (+ pad 10)) height)
+                    \"A box.\"
+                    (list text pad fill width height))";
+    let call = |args: &str| run(&format!("{define} (box {args})"));
+    assert_eq!(call("\"a\""), "(\"a\" 1 #f 11 #f)");
+    // Optional ones by place; a default can use the parameters before it.
+    assert_eq!(call("\"a\" 3 #\\x"), "(\"a\" 3 #\\x 13 #f)");
+    // Keywords after them, in any order, and the optional ones stop at
+    // the first keyword.
+    assert_eq!(call("\"a\" #:height 2 #:width 5"), "(\"a\" 1 #f 5 2)");
+    assert_eq!(call("\"a\" 4 #:width 5"), "(\"a\" 4 #f 5 #f)");
+    // What is wrong is said with the procedure's name and its keywords.
+    // The error is placed at the parameters, and the trace has the call.
+    let error = call("\"a\" #:wdth 5");
+    assert!(
+        error.ends_with("box: there is no keyword #:wdth; it takes #:width, #:height"),
+        "{error}"
+    );
+    let error = call("\"a\" #:width");
+    assert!(
+        error.ends_with("box: #:width needs a value after it"),
+        "{error}"
+    );
+    let error = call("\"a\" 1 2 3");
+    assert!(
+        error.ends_with("box: expected a keyword (#:width, #:height), got 3"),
+        "{error}"
+    );
+    assert!(call("").starts_with("error: "), "the text is required");
+
+    // The parameters show as they were written; the documentation stays
+    // the procedure's.
+    assert_eq!(
+        run(&format!("{define} (procedure-parameters box)")),
+        "(text #:optional pad fill #:key width height)"
+    );
+    assert_eq!(
+        run(&format!("{define} (procedure-documentation box)")),
+        "\"A box.\""
+    );
+    assert_eq!(run(&format!("{define} (procedure-arity box)")), "(1 . #f)");
+
+    // Optional ones alone, a rest after keywords, and lambda.
+    assert_eq!(
+        run("(define (f a #:optional b) (list a b)) (list (f 1) (f 1 2))"),
+        "((1 #f) (1 2))"
+    );
+    let error = run("(define (f a #:optional b) b) (f 1 2 3)");
+    assert!(
+        error.ends_with("f: too many arguments, 1 more than it takes"),
+        "{error}"
+    );
+    assert_eq!(
+        run("((lambda (#:key (x 1) #:rest more) (list x more)) #:x 2 'other 3)"),
+        "(2 (#:x 2 other 3))"
+    );
+    // The names used inside cannot be seen by the body.
+    assert_eq!(
+        run("(define %further 'mine) (define (f #:key x) %further) (f #:x 1)"),
+        "mine"
+    );
+    // Mistakes in the parameters are said where they are.
+    assert!(
+        run("(define (f #:key a #:optional b) a)").contains("in the order"),
+        "{}",
+        run("(define (f #:key a #:optional b) a)")
+    );
+    assert!(run("(define (f #:width a) a)").contains("#:width is not one of"));
+}
+
+#[test]
+fn a_module_keeps_its_own_names() {
+    let mut vm = Vm::new();
+    let shapes = r#"
+        (module shapes (export area describe-shape))
+        ;; Uses what is defined further down.
+        (define (area s) (* (side s) (side s) factor))
+        (define (describe-shape s) (string-append "a square of " (number->string (area s))))
+        (define factor 1)
+        (define-record-type square (make-square side) square? (side side))
+        (define-syntax twice (syntax-rules () ((_ x) (* 2 x))))
+        (define (double-area s) (twice (area s)))
+        (define counter 0)
+        (define (count!) (set! counter (+ counter 1)) counter)
+    "#;
+    run_in(&mut vm, shapes);
+    assert_eq!(
+        run_in(&mut vm, "shapes:count!"),
+        "#<procedure shapes:count!>"
+    );
+    // Exported names are plain; the others have the module's name before
+    // them and are not there by their short names.
+    assert_eq!(run_in(&mut vm, "(area (shapes:make-square 3))"), "9");
+    assert_eq!(
+        run_in(&mut vm, "(describe-shape (shapes:make-square 2))"),
+        "\"a square of 4\""
+    );
+    assert!(run_in(&mut vm, "factor").contains("unbound variable: factor"));
+    assert!(run_in(&mut vm, "(make-square 1)").contains("unbound variable: make-square"));
+    assert_eq!(
+        run_in(&mut vm, "(shapes:double-area (shapes:make-square 1))"),
+        "2"
+    );
+    assert_eq!(
+        run_in(&mut vm, "(procedure-name shapes:double-area)"),
+        "shapes:double-area"
+    );
+    assert!(run_in(&mut vm, "(describe 'shapes:factor)").contains("shapes:factor"));
+
+    // Another module may have names of the same short names.
+    run_in(
+        &mut vm,
+        "(module other (export other-area)) (define factor 100) (define (other-area) factor)",
+    );
+    assert_eq!(
+        run_in(&mut vm, "(list (other-area) shapes:factor)"),
+        "(100 1)"
+    );
+
+    // Code from elsewhere can work inside the module: redefine a private
+    // procedure, add one, and assign to a private variable.
+    run_in(
+        &mut vm,
+        "(in-module shapes (define factor 10) (define (helper) (* factor 3)))",
+    );
+    assert_eq!(run_in(&mut vm, "(area (shapes:make-square 1))"), "10");
+    assert_eq!(run_in(&mut vm, "(shapes:helper)"), "30");
+    assert!(run_in(&mut vm, "helper").contains("unbound variable: helper"));
+    assert_eq!(run_in(&mut vm, "(shapes:count!) (shapes:count!)"), "2");
+    assert_eq!(run_in(&mut vm, "shapes:counter"), "2");
+
+    // Mistakes are said.
+    assert!(run_in(&mut vm, "(in-module nowhere 1)").contains("there is no module"));
+    assert!(run_in(&mut vm, "(list (module x))").contains("only allowed at the top level"));
+    assert!(run_in(&mut vm, "(module x (exports a))").contains("(export name ...)"));
+}
+
+#[test]
+fn ports_read_and_write_strings_and_bytes() {
+    // Output goes where it went, unless a port is given or current-output-port
+    // is made another for a while.
+    assert_eq!(
+        run(r#"(with-output-to-string (lambda () (display "a") (write "b") (newline)))"#),
+        "\"a\\\"b\\\"\\n\""
+    );
+    assert_eq!(
+        run(r#"(define out (open-output-string))
+               (display 1 out) (write-char #\- out) (write-string "two" out)
+               (get-output-string out)"#),
+        "\"1-two\""
+    );
+    assert_eq!(
+        run(r#"(define out (open-output-string))
+               (list (with-output-to-string
+                       (lambda () (parameterize ((current-output-port out)) (display "in"))))
+                     (get-output-string out))"#),
+        "(\"\" \"in\")"
+    );
+    // Reading chars, lines and data.
+    assert_eq!(
+        run(
+            r#"(define in (open-input-string "ab\ncd (1 \"x\" #(2)) rest"))
+               (list (read-char in) (peek-char in) (read-line in) (read-string 2 in)
+                     (read in) (read in) (eof-object? (read in)))"#
+        ),
+        "(#\\a #\\b \"b\" \"cd\" (1 \"x\" #(2)) rest #t)"
+    );
+    assert_eq!(
+        run(
+            r#"(parameterize ((current-input-port (open-input-string "42 x")))
+                 (list (read) (read)))"#
+        ),
+        "(42 x)"
+    );
+    // Errors of reading and of files say which they are.
+    assert_eq!(
+        run(r#"(read-error? (guard (e (#t e)) (read (open-input-string ")"))))"#),
+        "#t"
+    );
+    assert_eq!(
+        run(
+            r#"(list (file-error? (guard (e (#t e)) (open-input-file "/no/such/file")))
+                     (file-error? (guard (e (#t e)) (error "other"))))"#
+        ),
+        "(#t #f)"
+    );
+    // Bytes, and text as bytes.
+    assert_eq!(
+        run(r#"(define out (open-output-bytevector))
+               (write-u8 1 out) (write-bytevector (bytevector 2 3 4) out 1)
+               (define in (open-input-bytevector (get-output-bytevector out)))
+               (list (read-u8 in) (read-bytevector 5 in) (eof-object? (read-u8 in))
+                     (utf8->string (string->utf8 "λx")) #u8(255 0))"#),
+        "(1 #u8(3 4) #t \"λx\" #u8(255 0))"
+    );
+    // A closed port is closed.
+    assert!(
+        run(r#"(define p (open-input-string "x")) (close-port p) (read-char p)"#)
+            .contains("closed")
+    );
+}
+
+#[test]
+fn complex_numbers() {
+    // Reading and writing.
+    assert_eq!(
+        run(
+            "(list 1+2i 1.5-2.5i +i -i +2i 1e2+1e-1i (string->number \"3-4i\") (string->number \"i\"))"
+        ),
+        "(1.0+2.0i 1.5-2.5i +1.0i -1.0i +2.0i 100.0+0.1i 3.0-4.0i #f)"
+    );
+    assert_eq!(
+        run("(list 1+0i (number->string 1+2i))"),
+        "(1.0 \"1.0+2.0i\")"
+    );
+    assert_eq!(
+        run(
+            "(list (number? 1+2i) (complex? 1+2i) (real? 1+2i) (real? 1.5) (rational? 1+2i) (exact? 1+2i) (inexact? 1+2i) (integer? +i))"
+        ),
+        "(#t #t #f #t #f #f #t #f)"
+    );
+    // Arithmetic.
+    assert_eq!(
+        run(
+            "(list (+ 1+2i 3-1i) (- 1+2i 1+2i) (* 1+2i 3-1i) (/ 1+2i 3-1i) (* 2 1+2i) (/ 1+2i 2) (- +i) (/ +i))"
+        ),
+        "(4.0+1.0i 0.0 5.0+5.0i 0.1+0.7000000000000001i 2.0+4.0i 0.5+1.0i -1.0i -1.0i)"
+    );
+    assert_eq!(
+        run(
+            "(list (= 1+2i 1+2i) (= 1+2i 1+3i) (= 1.0 1+2i) (equal? 1+2i 1+2i) (eqv? 1+2i 1+2i) (eq? 1+2i 1+2i))"
+        ),
+        "(#t #f #f #t #t #f)"
+    );
+    // Parts.
+    assert_eq!(
+        run(
+            "(list (real-part 3+4i) (imag-part 3+4i) (magnitude 3+4i) (angle +i) (conjugate 3+4i) (real-part 5) (imag-part 5) (magnitude -5) (angle -1))"
+        ),
+        "(3.0 4.0 5.0 1.5707963267948966 3.0-4.0i 5 0 5 3.141592653589793)"
+    );
+    assert_eq!(
+        run(
+            "(list (make-rectangular 1 2) (make-rectangular 1.5 0) (make-polar 2 0) (magnitude (make-polar 2 1.0)))"
+        ),
+        "(1.0+2.0i 1.5 2 2.0)"
+    );
+    // Functions.
+    assert_eq!(
+        run(
+            "(list (sqrt -4) (sqrt -4.0) (sqrt 3+4i) (square +i) (expt +i 2) (expt 1+i 4) (expt -8 1/3))"
+        ),
+        "(+2.0i +2.0i 2.0+1.0i -1.0 -1.0 -4.0 1.0+1.732050807568877i)"
+    );
+    // Euler's identity, within rounding.
+    assert_eq!(
+        run("(let ((z (+ (exp (* +i 3.141592653589793)) 1))) (< (magnitude z) 1e-15))"),
+        "#t"
+    );
+    assert_eq!(
+        run(
+            "(let ((z (exp (make-rectangular 0 (/ 3.141592653589793 2))))) (list (< (abs (real-part z)) 1e-15) (imag-part z)))"
+        ),
+        "(#t 1.0)"
+    );
+    assert_eq!(
+        run("(list (log -1) (exact->inexact (magnitude (log +i))))"),
+        "(+3.141592653589793i 1.5707963267948966)"
+    );
+    assert_eq!(
+        run("(list (asin 2) (acos 2))"),
+        "(1.5707963267948966-1.3169578969248166i +1.3169578969248166i)"
+    );
+    // Roots of unity add up to nothing.
+    assert_eq!(
+        run("(let loop ((k 0) (sum 0.0))
+               (if (= k 8)
+                   (< (magnitude sum) 1e-12)
+                   (loop (+ k 1) (+ sum (exp (* +i 2 3.141592653589793 (/ k 8)))))))"),
+        "#t"
+    );
+    // Hash tables use them as keys.
+    assert_eq!(
+        run("(let ((t (make-hash-table))) (hash-table-set! t 1+2i 'a) (hash-table-ref t 1+2i))"),
+        "a"
+    );
+    // Ordering is for real numbers.
+    assert!(run("(< 1+2i 3)").contains("real number"));
+    assert!(run("(exact 1+2i)").contains("no exact complex"));
 }

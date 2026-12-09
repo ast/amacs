@@ -22,16 +22,30 @@ its own.
 
 The dialect is R7RS-small with these differences:
 
-- Numbers are 64-bit integers and floats. There are no fractions, complex
-  numbers or integers of any size; integer arithmetic that would overflow
-  gives a float.
+- Numbers are exact integers of any size, exact fractions, floats, and
+  complex numbers. `(/ 1 3)` is `1/3`, and `(inexact 1/3)` or a float among
+  the arguments gives a float. An exact number that the editor is given, as
+  an argument to one of its procedures, is the nearest float if it is not an
+  integer of 64 bits. A complex number is a pair of floats, written
+  `1.5-2.0i`, `+i` or, by magnitude and angle, `2@0.5`; there are no exact
+  ones, so `1+2i` reads as `1.0+2.0i`, and a result whose imaginary part is
+  zero is a real number again: `(* +i +i)` is `-1.0`. `+ - * / = expt exp
+  log sqrt sin cos tan asin acos atan square` take them, and so do
+  `real-part`, `imag-part`, `magnitude`, `angle`, `conjugate`,
+  `make-rectangular` and `make-polar`. `(sqrt -4)` is `+2.0i`, and `(log -1)`
+  is `+3.141592653589793i`. The editor does not take complex numbers.
 - `call/cc` gives an escape procedure: it works while the call that made it
   is in progress. Coroutines (`make-coroutine`, `coroutine-resume`, `yield`)
   cover what full continuations are otherwise used for.
 - Strings cannot be changed in place, and positions in them count chars.
-- There are no ports, bytevectors, libraries or environments. `display` and
-  its like write to a buffer that the host takes; in the editor it ends up
-  in `*Messages*`. `with-output-to-string` collects it instead.
+- Ports read strings, bytevectors and files, and write to strings and
+  bytevectors; a file is read whole when its port is opened, and there are
+  no ports that write files (the editor has `write-file`). `display` and
+  its like write, unless given a port or `current-output-port` is made
+  another, to a buffer that the host takes; in the editor it ends up in
+  `*Messages*`. `with-output-to-string` collects it instead.
+- There are no libraries or environments; modules (below) are this
+  Scheme's own.
 - Brackets can be nested 1000 deep in source text.
 
 Beyond the standard: hash tables that keep insertion order, `string-split`,
@@ -40,9 +54,57 @@ and their like, `unwind-protect`, `while`, `define-syntax-rule`, keywords
 written `#:name`, and a string at the start of a procedure's body as its
 documentation.
 
-Of the 980 tests and test forms in chibi-scheme's R7RS suite, 735 pass; the
-rest exercise the parts listed above. `tests/r7rs.rs` holds the numbers, and
+Parameters can be optional or given by keyword, written as in Guile, in
+any `define` or `lambda`:
+
+```scheme
+(define (box text #:optional (pad 1) fill #:key (width 80) height #:rest more)
+  ...)
+(box "a")                       ; pad 1, fill #f, width 80, height #f
+(box "a" 2 #:height 3)          ; optional ones by place, then keywords
+```
+
+A parameter that is not given has its default, worked out after the
+parameters before it, or `#f`. A keyword the procedure does not take is an
+error that names those it does, unless there is a `#:rest`, which gets
+every further argument, keywords among them. `describe` and
+`procedure-parameters` show the parameters as written.
+
+Of the 1234 tests and test forms in chibi-scheme's R7RS suite that can be
+told apart, 1200 pass. Most of the rest are about exact complex numbers,
+strings changed in place, re-entrant continuations, and data with labels
+(`#0=`), none of which this Scheme has. `tests/r7rs.rs` holds the numbers, and
 fails if they get worse.
+
+## Modules
+
+A file that starts with a `module` form keeps the names it defines to
+itself, but for those it exports:
+
+```scheme
+(module shapes (export area))
+(define (area s) (* (side s) (side s)))
+(define (side s) (car s))        ; private: shapes:side at the top level
+```
+
+What the file defines with `define`, `define-values`, `define-record-type`,
+`define-syntax` and `define-syntax-rule` is private unless exported; the
+file's code means the private one where it says the short name, also
+before the definition. What other forms define, such as commands, options
+and modes, is public as it would be anyway.
+
+A private name is still a name of the top level, under the module's name
+and a colon: `(describe 'shapes:side)`, `(apropos "shapes:")` and
+`(trace! 'shapes:side)` work on it, and another file can call it so,
+knowing it reaches inside. There is no `import`: what a module exports is
+there for everyone, as names always were.
+
+`(in-module shapes form ...)` evaluates forms as if they were in the
+module's file, so that `(in-module shapes (define (side s) (cadr s)))`
+redefines the private procedure; a name that it defines anew is private
+too. `eval-last-sexp` and `eval-region` do this by themselves in a buffer
+whose text has a `module` form, and `(buffer-module)` says which module
+that is.
 
 ## Looking at the running program
 

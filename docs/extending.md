@@ -8,6 +8,10 @@ describes the language.
 `runtime/lib/avy.scm` is a whole feature written this way, and a model for
 others: jumping to places on screen by label, in 200 lines.
 
+A file of code can keep its helpers to itself by starting with
+`(module name (export ...))`; see "Modules" in `docs/scheme.md`. Its
+commands, options and modes are public all the same.
+
 ## Commands
 
 ```scheme
@@ -124,6 +128,24 @@ it was after its body, which may widen to reach the rest:
 
 ```scheme
 (save-restriction (widen) (goto-char (point-max)) (insert "a last line\n"))
+```
+
+A position is a number and stays where it is when text is inserted
+before it. A marker is a place that moves with the text: `(point-marker)`
+makes one at point, `(copy-marker pos)` at a position or at another
+marker, and `(marker-position m)` says where it is now. Text inserted
+exactly at a marker goes after it, or before it for one made with
+`(copy-marker pos #t)`. Wherever a primitive takes a position, a marker
+in the current buffer does too. `(set-marker! m pos)` moves one, to
+another buffer if a third argument names it, and `(marker-buffer m)`
+says which it is in; both of these give `#f` when the buffer is killed.
+A marker that nothing holds any longer is let go of by the editor.
+
+```scheme
+(define last-place (point-marker))
+(goto-char 0)
+(insert ";; header\n")
+(goto-char last-place)   ; the same place in the text, ten chars on
 ```
 
 `(syntax-nodes-at pos)` gives the named nodes of the syntax tree around a

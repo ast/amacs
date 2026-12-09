@@ -1,5 +1,9 @@
 //! The reader: text to syntax.
 
+use num_bigint::BigInt;
+use num_rational::BigRational;
+use num_traits::{ToPrimitive, Zero};
+
 use crate::error::Error;
 use crate::source::Span;
 use crate::symbol::Interner;
@@ -12,6 +16,8 @@ struct Reader<'a> {
     symbols: &'a mut Interner,
     /// How many brackets are open.
     depth: usize,
+    /// Whether names are read in lower case, after `#!fold-case`.
+    fold_case: bool,
 }
 
 /// How deep brackets can be nested. Code that deep is a mistake, and what
@@ -22,80 +28,202 @@ fn is_delimiter(c: char) -> bool {
     c.is_whitespace() || matches!(c, '(' | ')' | '[' | ']' | '"' | ';' | '\'' | '`' | ',')
 }
 
-/// Reads a number written in `radix`, or `None` if the text is not one.
-pub fn parse_number(text: &str, radix: u32) -> Option<Datum> {
-    let (text, radix) = match text.get(..2) {
-        Some("#x" | "#X") => (&text[2..], 16),
-        Some("#b" | "#B") => (&text[2..], 2),
-        Some("#o" | "#O") => (&text[2..], 8),
-        Some("#d" | "#D") => (&text[2..], 10),
-        Some("#e" | "#E") => {
-            // Exact: a float with no fraction becomes an integer.
-            return match parse_number(&text[2..], radix)? {
-                Datum::Float(value) if value.fract() == 0.0 && value.abs() < 9.0e18 => {
-                    Some(Datum::Int(value as i64))
-                }
-                other => Some(other),
-            };
+/// A text with case folded away, as `string-foldcase` and `#!fold-case`
+/// do: lower case, with the letters whose folding is not their lower case
+/// folded as Unicode says.
+pub fn fold_case(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            'ß' | 'ẞ' => out.push_str("ss"),
+            'ς' => out.push('σ'),
+            'ſ' => out.push('s'),
+            _ => out.extend(c.to_lowercase()),
         }
-        Some("#i" | "#I") => {
-            return match parse_number(&text[2..], radix)? {
-                Datum::Int(value) => Some(Datum::Float(value as f64)),
-                other => Some(other),
-            };
-        }
-        _ => (text, radix),
-    };
-    match text {
-        "+inf.0" => return Some(Datum::Float(f64::INFINITY)),
-        "-inf.0" => return Some(Datum::Float(f64::NEG_INFINITY)),
-        "+nan.0" | "-nan.0" => return Some(Datum::Float(f64::NAN)),
-        _ => {}
     }
-    let digits = text.strip_prefix(['+', '-']).unwrap_or(text);
+    out
+}
+
+/// A real number as it is read: exact, or a float.
+enum Real {
+    Exact(BigRational),
+    Float(f64),
+}
+
+/// Reads a number written in `radix`, or `None` if the text is not one.
+/// Prefixes may say another radix (`#x`, `#o`, `#b`, `#d`) and whether the
+/// number is exact (`#e`) or not (`#i`), in either order. Exact numbers
+/// that are not integers of 64 bits are [`Datum::Exact`].
+pub fn parse_number(text: &str, radix: u32) -> Option<Datum> {
+    let (mut text, mut radix) = (text, radix);
+    let (mut radix_given, mut exactness) = (false, None);
+    while let Some(prefix) = text.get(..2).filter(|prefix| prefix.starts_with('#')) {
+        match prefix.to_ascii_lowercase().as_str() {
+            "#x" | "#o" | "#b" | "#d" if !radix_given => {
+                radix = match &prefix[1..].to_ascii_lowercase()[..] {
+                    "x" => 16,
+                    "o" => 8,
+                    "b" => 2,
+                    _ => 10,
+                };
+                radix_given = true;
+            }
+            "#e" if exactness.is_none() => exactness = Some(true),
+            "#i" if exactness.is_none() => exactness = Some(false),
+            _ => return None,
+        }
+        text = &text[2..];
+    }
+    if let Some(datum) = parse_complex(text, radix, exactness) {
+        return Some(datum);
+    }
+    let real = parse_real(text, radix, exactness == Some(true))?;
+    Some(match (real, exactness) {
+        (Real::Float(value), Some(true)) => Datum::Exact(BigRational::from_float(value)?),
+        (Real::Exact(value), Some(false)) => Datum::Float(value.to_f64()?),
+        (Real::Exact(value), _) => exact_datum(value),
+        (Real::Float(value), _) => Datum::Float(value),
+    })
+    .map(|datum| match datum {
+        Datum::Exact(value) => exact_datum(value),
+        other => other,
+    })
+}
+
+/// A complex number: `1+2i`, `-i`, `3.5@0.25` (magnitude and angle).
+/// Both parts become floats; a number whose imaginary part is zero is
+/// real, as the datum it would otherwise be.
+fn parse_complex(text: &str, radix: u32, exactness: Option<bool>) -> Option<Datum> {
+    if exactness == Some(true) {
+        return None;
+    }
+    let float = |text: &str| -> Option<f64> {
+        let real = parse_real(text, radix, false)?;
+        match real {
+            Real::Float(value) => Some(value),
+            Real::Exact(value) => value.to_f64(),
+        }
+    };
+    let (re, im) = if let Some((magnitude, angle)) = text.split_once('@') {
+        let (magnitude, angle) = (float(magnitude)?, float(angle)?);
+        (magnitude * angle.cos(), magnitude * angle.sin())
+    } else {
+        let body = text.strip_suffix(['i', 'I'])?;
+        // The imaginary part starts at the last sign that is not the
+        // sign of an exponent.
+        let bytes = body.as_bytes();
+        let split = (0..bytes.len()).rev().find(|&at| {
+            matches!(bytes[at], b'+' | b'-')
+                && (at == 0 || radix != 10 || !matches!(bytes[at - 1], b'e' | b'E'))
+        })?;
+        let (real, imaginary) = body.split_at(split);
+        let im = match imaginary {
+            "+" => 1.0,
+            "-" => -1.0,
+            _ => float(imaginary)?,
+        };
+        let re = if real.is_empty() { 0.0 } else { float(real)? };
+        (re, im)
+    };
+    Some(if im == 0.0 {
+        Datum::Float(re)
+    } else {
+        Datum::Complex(re, im)
+    })
+}
+
+/// An exact number as a datum: an integer where it is one of 64 bits.
+pub fn exact_datum(value: BigRational) -> Datum {
+    if value.is_integer()
+        && let Some(small) = value.numer().to_i64()
+    {
+        return Datum::Int(small);
+    }
+    Datum::Exact(value)
+}
+
+fn parse_real(text: &str, radix: u32, exact_decimals: bool) -> Option<Real> {
+    let (negative, digits) = match text.as_bytes().first()? {
+        b'+' => (false, &text[1..]),
+        b'-' => (true, &text[1..]),
+        _ => (false, text),
+    };
+    let signed = digits.len() < text.len();
+    if signed {
+        match digits.to_ascii_lowercase().as_str() {
+            "inf.0" => {
+                return Some(Real::Float(if negative {
+                    f64::NEG_INFINITY
+                } else {
+                    f64::INFINITY
+                }));
+            }
+            "nan.0" => return Some(Real::Float(f64::NAN)),
+            _ => {}
+        }
+    }
     if digits.is_empty() {
         return None;
     }
-    if digits.chars().all(|c| c.is_digit(radix)) {
-        return match i64::from_str_radix(text, radix) {
-            Ok(value) => Some(Datum::Int(value)),
-            // Too big to be exact here: the nearest float.
-            Err(_) if radix == 10 => text.parse().ok().map(Datum::Float),
-            Err(_) => None,
-        };
+    let integer = |part: &str| {
+        if part.is_empty() || !part.chars().all(|c| c.is_digit(radix)) {
+            return None;
+        }
+        BigInt::parse_bytes(part.as_bytes(), radix)
+    };
+    let sign = |value: BigRational| if negative { -value } else { value };
+    if let Some((top, bottom)) = digits.split_once('/') {
+        let (top, bottom) = (integer(top)?, integer(bottom)?);
+        if bottom.is_zero() {
+            return None;
+        }
+        return Some(Real::Exact(sign(BigRational::new(top, bottom))));
+    }
+    if let Some(value) = integer(digits) {
+        return Some(Real::Exact(sign(BigRational::from_integer(value))));
     }
     if radix != 10 {
         return None;
     }
-    // A ratio is read as the float it comes to.
-    if let Some((numerator, denominator)) = text.split_once('/') {
-        let is_integer = |part: &str| !part.is_empty() && part.chars().all(|c| c.is_ascii_digit());
-        let unsigned = numerator.strip_prefix(['+', '-']).unwrap_or(numerator);
-        if is_integer(unsigned) && is_integer(denominator) {
-            let (top, bottom) = (
-                numerator.parse::<f64>().ok()?,
-                denominator.parse::<f64>().ok()?,
-            );
-            let value = top / bottom;
-            return Some(if value.fract() == 0.0 && bottom != 0.0 {
-                Datum::Int(value as i64)
-            } else {
-                Datum::Float(value)
-            });
-        }
+    // A decimal: digits, a point, more digits, and an exponent after any
+    // of the markers e, s, f, d and l.
+    let lower = digits.to_ascii_lowercase();
+    let (mantissa, exponent) = match lower.find(['e', 's', 'f', 'd', 'l']) {
+        Some(at) => (&lower[..at], Some(&lower[at + 1..])),
+        None => (lower.as_str(), None),
+    };
+    let (whole, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+    let is_digits = |part: &str| part.chars().all(|c| c.is_ascii_digit());
+    if !is_digits(whole) || !is_digits(fraction) || (whole.is_empty() && fraction.is_empty()) {
         return None;
     }
-    // What Rust takes for a float is more than Scheme does.
-    let shaped = digits.starts_with(|c: char| c.is_ascii_digit() || c == '.')
-        && digits.chars().any(|c| c.is_ascii_digit())
-        && digits
-            .chars()
-            .all(|c| c.is_ascii_digit() || matches!(c, '.' | 'e' | 'E' | '+' | '-'));
-    if shaped {
-        text.parse().ok().map(Datum::Float)
-    } else {
-        None
+    let exponent: i64 = match exponent {
+        Some(exponent) => {
+            let unsigned = exponent.strip_prefix(['+', '-']).unwrap_or(exponent);
+            if unsigned.is_empty() || !is_digits(unsigned) {
+                return None;
+            }
+            exponent.parse().ok()?
+        }
+        None => 0,
+    };
+    if exact_decimals {
+        let digits = BigInt::parse_bytes(format!("{whole}{fraction}").as_bytes(), 10)?;
+        let scale = exponent - fraction.len() as i64;
+        let power = BigRational::from_integer(BigInt::from(10).pow(scale.unsigned_abs() as u32));
+        let value = BigRational::from_integer(digits);
+        let value = if scale >= 0 {
+            value * power
+        } else {
+            value / power
+        };
+        return Some(Real::Exact(sign(value)));
     }
+    let shaped = format!(
+        "{}{whole}.{fraction}e{exponent}",
+        if negative { "-" } else { "" }
+    );
+    shaped.parse().ok().map(Real::Float)
 }
 
 impl Reader<'_> {
@@ -148,6 +276,15 @@ impl Reader<'_> {
                             return Err(self.error(start, "this comment is never closed"));
                         }
                     }
+                }
+                // Directives that say how names are read from here on.
+                Some('#') if self.text[self.pos..].starts_with("#!fold-case") => {
+                    self.pos += "#!fold-case".len();
+                    self.fold_case = true;
+                }
+                Some('#') if self.text[self.pos..].starts_with("#!no-fold-case") => {
+                    self.pos += "#!no-fold-case".len();
+                    self.fold_case = false;
                 }
                 Some('#') if self.text[self.pos..].starts_with("#;") => {
                     self.pos += 2;
@@ -289,10 +426,21 @@ impl Reader<'_> {
     fn hash(&mut self, start: usize) -> Result<Syntax, Error> {
         // Past the `#`.
         match self.peek() {
-            // There are no bytevectors: `#u8(...)` is a vector of numbers.
             Some('u') if self.text[self.pos..].starts_with("u8(") => {
-                self.pos += 2;
-                self.hash(start)
+                self.pos += 3;
+                let list = self.list(start, ')')?;
+                let Datum::List(items) = list.datum else {
+                    return Err(self.error(start, "a bytevector cannot have a dot in it"));
+                };
+                let bytes = items
+                    .iter()
+                    .map(|item| match item.datum {
+                        Datum::Int(byte) => u8::try_from(byte).ok(),
+                        _ => None,
+                    })
+                    .collect::<Option<Vec<u8>>>()
+                    .ok_or_else(|| self.error(start, "a bytevector holds numbers from 0 to 255"))?;
+                Ok(Syntax::new(Datum::Bytevector(bytes), self.span(start)))
             }
             Some('(') => {
                 self.bump();
@@ -409,23 +557,65 @@ impl Reader<'_> {
                 self.hash(start)?
             }
             '|' => {
-                // A symbol with any chars in it, between bars.
+                // A symbol with any chars in it, between bars, where a
+                // backslash starts an escape as in a string.
                 self.bump();
-                let name_start = self.pos;
-                while self.peek().is_some_and(|c| c != '|') {
-                    self.bump();
-                }
-                let name = self.text[name_start..self.pos].to_owned();
-                if self.bump().is_none() {
-                    return Err(self.error(start, "this symbol is never closed"));
+                let mut name = String::new();
+                loop {
+                    match self.bump() {
+                        None => return Err(self.error(start, "this symbol is never closed")),
+                        Some('|') => break,
+                        Some('\\') => {
+                            let escape = self.pos - 1;
+                            match self.bump() {
+                                Some('n') => name.push('\n'),
+                                Some('t') => name.push('\t'),
+                                Some('r') => name.push('\r'),
+                                Some('a') => name.push('\u{7}'),
+                                Some('b') => name.push('\u{8}'),
+                                Some('x') => {
+                                    let digits_start = self.pos;
+                                    while self.peek().is_some_and(|c| c != ';' && c != '|') {
+                                        self.bump();
+                                    }
+                                    let c =
+                                        u32::from_str_radix(&self.text[digits_start..self.pos], 16)
+                                            .ok()
+                                            .and_then(char::from_u32)
+                                            .filter(|_| self.peek() == Some(';'));
+                                    let Some(c) = c else {
+                                        return Err(self.error(
+                                            escape,
+                                            "a char escape is written \\x41; in hex",
+                                        ));
+                                    };
+                                    self.bump();
+                                    name.push(c);
+                                }
+                                Some(c) => name.push(c),
+                                None => {
+                                    return Err(self.error(start, "this symbol is never closed"));
+                                }
+                            }
+                        }
+                        Some(c) => name.push(c),
+                    }
                 }
                 let symbol = self.symbols.intern(&name);
                 Syntax::new(Datum::Ident(Ident::plain(symbol)), self.span(start))
             }
             _ => {
                 let token = self.token().to_owned();
+                if token == "." {
+                    return Err(
+                        self.error(start, "a dot belongs between the last two items of a list")
+                    );
+                }
                 let datum = match parse_number(&token, 10) {
                     Some(number) => number,
+                    None if self.fold_case => {
+                        Datum::Ident(Ident::plain(self.symbols.intern(&fold_case(&token))))
+                    }
                     None => Datum::Ident(Ident::plain(self.symbols.intern(&token))),
                 };
                 Syntax::new(datum, self.span(start))
@@ -450,6 +640,7 @@ pub fn read_next(
         pos,
         symbols,
         depth: 0,
+        fold_case: false,
     };
     Ok(reader.datum()?.map(|datum| (datum, reader.pos)))
 }
@@ -481,6 +672,9 @@ mod tests {
             Datum::Str(text) => format!("{text:?}"),
             Datum::Ident(ident) => symbols.name(ident.name).to_owned(),
             Datum::Keyword(name) => format!("#:{}", symbols.name(*name)),
+            Datum::Bytevector(bytes) => format!("#u8{bytes:?}"),
+            Datum::Exact(value) => value.to_string(),
+            Datum::Complex(re, im) => crate::printer::complex_string(*re, *im),
             Datum::List(items) => {
                 let items: Vec<String> = items.iter().map(|item| show(item, symbols)).collect();
                 format!("({})", items.join(" "))
@@ -529,14 +723,17 @@ mod tests {
     #[test]
     fn numbers_are_told_from_symbols() {
         assert_eq!(
-            read("1 -2 +3 1.5 -.5 1e3 #x1F #b101 1/2 4/2"),
-            "1 -2 3 1.5 -0.5 1000.0 31 5 0.5 2"
+            read("1 -2 +3 1.5 -.5 1e3 1s3 #x1F #b101 1/2 4/2 #x#e1/A #e1.5"),
+            "1 -2 3 1.5 -0.5 1000.0 1000.0 31 5 1/2 2 1/10 3/2"
         );
         assert_eq!(
             read("+ - ... 1+ -a +inf.0 1.2.3 e"),
             "+ - ... 1+ -a inf 1.2.3 e"
         );
-        assert_eq!(read("#e1.0 #i2 99999999999999999999"), "1 2.0 1e20");
+        assert_eq!(
+            read("#e1.0 #i2 99999999999999999999 +InF.0"),
+            "1 2.0 99999999999999999999 inf"
+        );
     }
 
     #[test]

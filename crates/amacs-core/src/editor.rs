@@ -170,6 +170,8 @@ pub struct Editor {
     /// the terminal then closes a frame instead of exiting the editor.
     pub(crate) daemon: bool,
     events: Vec<EditorEvent>,
+    /// Markers that scripts no longer hold; see [`crate::marker`].
+    pub(crate) released_markers: crate::marker::Released,
 
     commands: HashMap<String, Command>,
     /// The built-in commands. A command of the same name defined in Scheme
@@ -289,6 +291,7 @@ impl Editor {
             key_prompt: None,
             daemon: false,
             events: Vec::new(),
+            released_markers: Default::default(),
             commands: HashMap::new(),
             keymaps: HashMap::new(),
             natives: HashMap::new(),

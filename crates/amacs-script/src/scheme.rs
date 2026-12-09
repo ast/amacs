@@ -7,14 +7,29 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use amacs_core::{Editor, ScriptCall, ScriptFn, ScriptOutcome, ScriptTarget, Value};
-use amacs_scheme::{Core, Error, Object, Outcome, Report, Rooted, Vm};
+use amacs_core::{
+    Editor, Marker, ScriptCall, ScriptFn, ScriptObject, ScriptOutcome, ScriptTarget, Value,
+};
+use amacs_scheme::{Core, Error, Foreign, Object, Outcome, Report, Rooted, Vm};
 
 use crate::api::API;
 use crate::host::{CurrentEditor, EvalError, EvalResult, InterruptHandle, current_editor};
 use crate::runtime;
 
 type Scheme = amacs_scheme::Value;
+
+/// A marker of the editor, as Scheme holds it.
+struct ForeignMarker(Marker);
+
+impl Foreign for ForeignMarker {
+    fn type_name(&self) -> &'static str {
+        "marker"
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
 
 /// A Scheme value as the editor sees it.
 fn from_scheme(core: &Core, value: Scheme) -> Result<Value, Error> {
@@ -28,6 +43,12 @@ fn from_scheme(core: &Core, value: Scheme) -> Result<Value, Error> {
         Scheme::Sym(name) => Value::Sym(core.symbols.name(name).to_owned()),
         _ => match core.object(value) {
             Some(Object::Str(text)) => Value::Str(text.clone()),
+            // A big integer or a fraction is the nearest float to the
+            // editor, as integers that overflowed were before there were
+            // such numbers.
+            Some(Object::Exact(_)) => {
+                Value::Float(amacs_scheme::exact_to_float(core, value).unwrap_or(f64::NAN))
+            }
             Some(Object::Pair(..)) => {
                 let items = core.list_to_vec(value).ok_or_else(|| {
                     Error::new(format!(
@@ -49,6 +70,24 @@ fn from_scheme(core: &Core, value: Scheme) -> Result<Value, Error> {
                     .collect::<Result<_, _>>()?,
             ),
             _ if core.is_procedure(value) => Value::Func(ScriptFn(Rc::new(core.root(value)))),
+            Some(Object::Foreign(foreign))
+                if let Some(ForeignMarker(marker)) = foreign.as_any().downcast_ref() =>
+            {
+                Value::Marker(marker.clone())
+            }
+            // What the editor does not look into it keeps, and gives back
+            // as the same object.
+            Some(
+                Object::Table(_)
+                | Object::Bytevector(_)
+                | Object::Port(_)
+                | Object::Record { .. }
+                | Object::RecordType { .. }
+                | Object::Error(_)
+                | Object::Parameter { .. }
+                | Object::Fiber(_)
+                | Object::Foreign(_),
+            ) => Value::Object(ScriptObject(Rc::new(core.root(value)))),
             _ => {
                 return Err(Error::new(format!(
                     "the editor cannot use this value: {}",
@@ -75,6 +114,14 @@ fn to_scheme(core: &mut Core, value: &Value) -> Scheme {
             .downcast_ref::<Rooted>()
             .map(Rooted::value)
             // Not a procedure of this interpreter.
+            .unwrap_or(Scheme::Void),
+        Value::Marker(marker) => {
+            core.alloc(Object::Foreign(Rc::new(ForeignMarker(marker.clone()))))
+        }
+        Value::Object(ScriptObject(object)) => object
+            .downcast_ref::<Rooted>()
+            .map(Rooted::value)
+            // Not an object of this interpreter.
             .unwrap_or(Scheme::Void),
     }
 }

@@ -342,3 +342,106 @@ fn the_windows_that_show_a_buffer_are_found() {
         "#t"
     );
 }
+
+#[test]
+fn records_and_hash_tables_go_through_the_editor_as_themselves() {
+    let mut h = Harness::new(60, 8);
+    h.eval(
+        r#"(define-record-type point (make-point x y) point? (x point-x) (y point-y set-point-y!))
+           (define table (make-hash-table))
+           (hash-table-set! table 'a 1)
+           (define p (make-point 1 2))
+           (define-option 'my-table #f "A table, for the test.")
+           (define-option 'my-point #f "A record, for the test.")
+           (set-option! 'my-table table)
+           (set-local! 'my-point p)"#,
+    );
+    // The same objects come back, not copies: a change made to one after
+    // it went in shows in what comes out.
+    h.eval("(hash-table-set! table 'b 2) (set-point-y! p 5)");
+    assert_eq!(h.eval("(eq? (option 'my-table) table)"), "#t");
+    assert_eq!(h.eval("(hash-table-ref (option 'my-table) 'b)"), "2");
+    assert_eq!(h.eval("(eq? (option 'my-point) p)"), "#t");
+    assert_eq!(h.eval("(point-y (option 'my-point))"), "5");
+    // They live as long as the editor holds them, through collections,
+    // which enough garbage brings about.
+    h.eval(
+        "(set! table #f) (set! p #f)
+         (do ((i 0 (+ i 1))) ((= i 300000)) (list i i i))",
+    );
+    assert_eq!(h.eval("(hash-table-ref (option 'my-table) 'a)"), "1");
+    assert_eq!(h.eval("(point? (option 'my-point))"), "#t");
+}
+
+#[test]
+fn markers_move_with_the_text_around_them() {
+    let mut h = Harness::new(60, 8);
+    h.paste("hello world");
+    h.eval(
+        r#"(goto-char 6)
+           (define m (point-marker))
+           (define after (copy-marker 6 #t))
+           (goto-char 0)
+           (insert ">> ")"#,
+    );
+    // Text before a marker moves it on.
+    assert_eq!(h.eval("(marker-position m)"), "9");
+    assert_eq!(h.eval("(marker? m)"), "#t");
+    assert_eq!(h.eval("(marker? 9)"), "#f");
+    assert_eq!(h.eval("m"), "#<marker>");
+    // Text inserted exactly at a marker goes after it, or before it for
+    // one that advances.
+    h.eval("(goto-char m) (insert \"big \")");
+    assert_eq!(
+        h.eval("(list (marker-position m) (marker-position after))"),
+        "(9 13)"
+    );
+    assert_eq!(h.eval("(marker-advances? after)"), "#t");
+    // A deletion around it takes it to where the deletion was.
+    h.eval("(delete-region 7 11)");
+    assert_eq!(h.eval("(marker-position m)"), "7");
+    // A marker is a position wherever one is asked for.
+    h.eval("(goto-char after)");
+    assert_eq!(h.eval("(point)"), h.eval("(marker-position after)"));
+    assert_eq!(h.eval("(marker-buffer m)"), h.eval("(buffer-name)"));
+
+    // A copy is a marker of its own.
+    h.eval("(define copy (copy-marker m)) (set-marker! copy 0)");
+    assert_eq!(
+        h.eval("(list (marker-position m) (marker-position copy))"),
+        "(7 0)"
+    );
+
+    // In another buffer it is not a position of this one, and it can be
+    // moved there.
+    h.eval(r#"(switch-to-buffer "other") (insert "abc")"#);
+    let error = h.session.eval("(goto-char m)").unwrap_err();
+    assert!(
+        error.summary.contains("marker of another buffer"),
+        "{}",
+        error.summary
+    );
+    h.eval(r#"(set-marker! m 1 "other")"#);
+    assert_eq!(
+        h.eval("(list (marker-buffer m) (marker-position m))"),
+        r#"("other" 1)"#
+    );
+    h.eval("(goto-char 0) (insert \"X\")");
+    assert_eq!(h.eval("(marker-position m)"), "2");
+
+    // When its buffer is gone, so is its place.
+    h.eval(r#"(kill-buffer "other")"#);
+    assert_eq!(
+        h.eval("(list (marker-position m) (marker-buffer m))"),
+        "(#f #f)"
+    );
+
+    // Markers that nothing holds are let go of, and those that are held
+    // stay through collections.
+    h.eval(
+        "(do ((i 0 (+ i 1))) ((= i 2000)) (point-marker))
+         (do ((i 0 (+ i 1))) ((= i 300000)) (list i i i))
+         (point-marker)",
+    );
+    assert_eq!(h.eval("(integer? (marker-position after))"), "#t");
+}

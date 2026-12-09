@@ -7,6 +7,7 @@ use std::rc::Rc;
 
 use crate::error::Error;
 use crate::expand::{Macro, Names};
+use crate::module::{Module, defined_names};
 use crate::source::Span;
 use crate::syntax::{Datum, Ident, Mark, Syntax};
 use crate::value::{Object, Symbol, Value};
@@ -83,7 +84,7 @@ enum Resolved {
     Global(Symbol),
 }
 
-fn resolve(ident: &Ident, env: &Env) -> Resolved {
+fn resolve_in(ident: &Ident, env: &Env) -> Resolved {
     let mut scope = env.clone();
     while let Some(current) = scope {
         match current.find(ident) {
@@ -95,7 +96,7 @@ fn resolve(ident: &Ident, env: &Env) -> Resolved {
     // A name a macro introduced means what it meant where the macro was
     // defined.
     match &ident.mark {
-        Some(mark) => resolve(
+        Some(mark) => resolve_in(
             &Ident {
                 name: ident.name,
                 mark: mark.inner.clone(),
@@ -135,6 +136,8 @@ pub enum Special {
     LetStarValues,
     DefineValues,
     Import,
+    Module,
+    InModule,
 }
 
 pub const SPECIAL_FORMS: &[(&str, Special)] = &[
@@ -167,6 +170,8 @@ pub const SPECIAL_FORMS: &[(&str, Special)] = &[
     ("let*-values", Special::LetStarValues),
     ("define-values", Special::DefineValues),
     ("import", Special::Import),
+    ("module", Special::Module),
+    ("in-module", Special::InModule),
 ];
 
 /// Symbols the compiler compares against, interned once.
@@ -178,6 +183,18 @@ pub struct Keywords {
     pub unquote: Symbol,
     pub unquote_splicing: Symbol,
     pub quasiquote: Symbol,
+}
+
+/// Whether a list of parameters has keywords in it: `#:optional`,
+/// `#:key` or `#:rest`.
+fn has_keywords(formals: &Syntax) -> bool {
+    let items = match &formals.datum {
+        Datum::List(items) | Datum::Dotted(items, _) => items,
+        _ => return false,
+    };
+    items
+        .iter()
+        .any(|item| matches!(item.datum, Datum::Keyword(_)))
 }
 
 /// A `lambda` after analysis.
@@ -204,6 +221,10 @@ pub struct Lambda {
     pub self_var: Option<Rc<Var>>,
     /// Every local variable of the function, the parameters first.
     pub vars: Vec<Rc<Var>>,
+    /// The parameters as they were written, where that is not what
+    /// `params` says: with `#:optional` and `#:key`, which are taken from
+    /// the further arguments.
+    pub written: Option<Vec<Symbol>>,
 }
 
 #[derive(Debug)]
@@ -256,6 +277,11 @@ pub struct Compiler<'a> {
     expansions: u32,
     /// How deep in nested expressions the compiler is.
     depth: u32,
+    /// The module whose code this is, if any.
+    module: Option<Rc<Module>>,
+    /// Whether a definition makes a name of the module private, as in
+    /// `in-module`, where no reading of a file says which are.
+    module_adds: bool,
 }
 
 /// What a form in a body turned out to be.
@@ -329,6 +355,30 @@ impl<'a> Compiler<'a> {
             keywords,
             expansions: 0,
             depth: 0,
+            module: None,
+            module_adds: false,
+        }
+    }
+
+    /// What a name means where it is used: a name of the top level is a
+    /// private one of the module, under its long name, if the module has
+    /// it.
+    fn resolve(&self, ident: &Ident, env: &Env) -> Resolved {
+        match resolve_in(ident, env) {
+            Resolved::Global(name) => match &self.module {
+                Some(module) => Resolved::Global(module.global(name)),
+                None => Resolved::Global(name),
+            },
+            other => other,
+        }
+    }
+
+    /// The name of the top level that a definition there of `name` sets.
+    fn defined_name(&mut self, name: Symbol) -> Symbol {
+        match self.module.clone() {
+            Some(module) if self.module_adds => module.make_private(self.core, name),
+            Some(module) => module.global(name),
+            None => name,
         }
     }
 
@@ -416,6 +466,7 @@ impl<'a> Compiler<'a> {
 
     /// Compiles one form of the top level into a function of no arguments.
     pub fn toplevel(&mut self, form: &Syntax) -> Result<Lambda, Error> {
+        self.module = self.core.file_modules.get(&form.span.file).cloned();
         self.enter_function();
         let body = self.toplevel_form(form)?;
         let func = self.funcs.pop().expect("the function entered above");
@@ -433,6 +484,7 @@ impl<'a> Compiler<'a> {
             toplevel: true,
             self_var: None,
             vars: func.vars,
+            written: None,
         })
     }
 
@@ -451,8 +503,9 @@ impl<'a> Compiler<'a> {
             }
             Special::Define => {
                 let (name, value, _) = self.parse_define(&form, items)?;
-                let slot = self.core.global_slot(name.name);
-                let value = self.named_expr(&value, &None, Some(name.name))?;
+                let global = self.defined_name(name.name);
+                let slot = self.core.global_slot(global);
+                let value = self.named_expr(&value, &None, Some(global))?;
                 self.core.note_definition(slot, form.span);
                 Ok(Expr::DefineGlobal(slot, Box::new(value)))
             }
@@ -470,13 +523,15 @@ impl<'a> Compiler<'a> {
                     let mut steps = Vec::new();
                     let mut tail = Expr::Local(temp.clone());
                     for name in &names {
-                        let slot = compiler.core.global_slot(name.name);
+                        let global = compiler.defined_name(name.name);
+                        let slot = compiler.core.global_slot(global);
                         let car = compiler.call_global("car", vec![tail_clone(&tail)], form.span);
                         steps.push(Expr::DefineGlobal(slot, Box::new(car)));
                         tail = compiler.call_global("cdr", vec![tail], form.span);
                     }
                     if let Some(rest) = &rest {
-                        let slot = compiler.core.global_slot(rest.name);
+                        let global = compiler.defined_name(rest.name);
+                        let slot = compiler.core.global_slot(global);
                         steps.push(Expr::DefineGlobal(slot, Box::new(tail)));
                     }
                     Ok(Expr::Begin(steps))
@@ -490,8 +545,30 @@ impl<'a> Compiler<'a> {
                     .ident()
                     .ok_or_else(|| error("the name of a macro must be an identifier", name))?;
                 let defined = Macro::parse(name.name, spec, None, &self.keywords.names)?;
-                self.core.macros.insert(name.name, Rc::new(defined));
+                let global = self.defined_name(name.name);
+                self.core.macros.insert(global, Rc::new(defined));
                 Ok(Expr::Const(Value::Void))
+            }
+            Special::Module => self.module_form(&form, items),
+            Special::InModule => {
+                let [_, name, body @ ..] = items else {
+                    return Err(error(
+                        "in-module takes the name of a module and forms",
+                        &form,
+                    ));
+                };
+                let module = name
+                    .ident()
+                    .and_then(|ident| self.core.modules.get(&ident.name).cloned())
+                    .ok_or_else(|| error("there is no module of this name", name))?;
+                let saved = (self.module.replace(module), self.module_adds);
+                self.module_adds = true;
+                let forms = body
+                    .iter()
+                    .map(|item| self.toplevel_form(item))
+                    .collect::<Result<Vec<_>, _>>();
+                (self.module, self.module_adds) = saved;
+                Ok(Expr::Begin(forms?))
             }
             Special::DefineRecordType => {
                 let lowered = self.record_type(&form, items)?;
@@ -500,6 +577,56 @@ impl<'a> Compiler<'a> {
             Special::Import => Ok(Expr::Const(Value::Void)),
             _ => self.expr(&form, &None),
         }
+    }
+
+    /// `(module name (export name ...))`: the source text it is in is the
+    /// module's from here on. See [`crate::module`].
+    fn module_form(&mut self, form: &Syntax, items: &[Syntax]) -> Result<Expr, Error> {
+        let (name, exports) = match items {
+            [_, name] => (name, &[][..]),
+            [_, name, exports] => {
+                let parts = exports.list().unwrap_or_default();
+                let is_export = parts
+                    .first()
+                    .and_then(Syntax::ident)
+                    .is_some_and(|head| self.core.symbols.name(head.name) == "export");
+                if !is_export {
+                    return Err(error(
+                        "a module's names are given as (export name ...)",
+                        exports,
+                    ));
+                }
+                (name, &parts[1..])
+            }
+            _ => {
+                return Err(error("module takes a name and (export name ...)", form));
+            }
+        };
+        let name = name
+            .ident()
+            .ok_or_else(|| error("the name of a module must be an identifier", name))?
+            .name;
+        let exports = exports
+            .iter()
+            .map(|export| {
+                export
+                    .ident()
+                    .map(|ident| ident.name)
+                    .ok_or_else(|| error("an exported name must be an identifier", export))
+            })
+            .collect::<Result<_, _>>()?;
+        let module = Rc::new(Module {
+            name,
+            exports,
+            private: Default::default(),
+        });
+        let file = form.span.file;
+        for defined in defined_names(self.core, file, form.span.end as usize) {
+            module.make_private(self.core, defined);
+        }
+        self.core.modules.insert(name, module.clone());
+        self.core.file_modules.insert(file, module);
+        Ok(Expr::Const(Value::Void))
     }
 
     /// Binds a temporary to `value` and compiles what `body` makes of it.
@@ -533,7 +660,7 @@ impl<'a> Compiler<'a> {
     fn special_form<'s>(&self, form: &'s Syntax, env: &Env) -> Option<(Special, &'s [Syntax])> {
         let items = form.list()?;
         let head = items.first()?.ident()?;
-        match resolve(head, env) {
+        match self.resolve(head, env) {
             Resolved::Global(name) if !self.core.macros.contains_key(&name) => {
                 Some((*self.core.specials.get(&name)?, items))
             }
@@ -544,7 +671,7 @@ impl<'a> Compiler<'a> {
     /// The macro a form is a use of, if it is one.
     fn macro_use(&self, form: &Syntax, env: &Env) -> Option<Rc<Macro>> {
         let head = form.list()?.first()?.ident()?;
-        match resolve(head, env) {
+        match self.resolve(head, env) {
             Resolved::Macro(found) => Some(found),
             Resolved::Global(name) => self.core.macros.get(&name).cloned(),
             Resolved::Var(_) => None,
@@ -564,7 +691,7 @@ impl<'a> Compiler<'a> {
             }
             let mark = self.core.fresh_mark();
             let names = self.keywords.names;
-            let is_bound = |ident: &Ident| matches!(resolve(ident, env), Resolved::Var(_));
+            let is_bound = |ident: &Ident| matches!(self.resolve(ident, env), Resolved::Var(_));
             form = found.expand(&form, mark, &names, &is_bound)?;
         }
         Ok(form)
@@ -600,10 +727,13 @@ impl<'a> Compiler<'a> {
             Datum::Int(value) => Ok(Expr::Const(Value::Int(*value))),
             Datum::Float(value) => Ok(Expr::Const(Value::Float(*value))),
             Datum::Char(value) => Ok(Expr::Const(Value::Char(*value))),
-            Datum::Str(_) | Datum::Keyword(_) | Datum::Vector(_) => {
-                Ok(Expr::Const(self.core.datum_value(form)))
-            }
-            Datum::Ident(ident) => match resolve(ident, env) {
+            Datum::Str(_)
+            | Datum::Keyword(_)
+            | Datum::Vector(_)
+            | Datum::Bytevector(_)
+            | Datum::Exact(_)
+            | Datum::Complex(..) => Ok(Expr::Const(self.core.datum_value(form))),
+            Datum::Ident(ident) => match self.resolve(ident, env) {
                 Resolved::Var(var) => {
                     self.refer(&var);
                     Ok(if var.recursive {
@@ -682,6 +812,9 @@ impl<'a> Compiler<'a> {
                 _ => Err(error("quasiquote takes one template", form)),
             },
             Special::Lambda => match items {
+                [_, formals, body @ ..] if !body.is_empty() && has_keywords(formals) => {
+                    self.keyword_lambda(formals, body, env, name, form.span)
+                }
                 [_, formals, body @ ..] if !body.is_empty() => {
                     let (params, rest) = self.parse_formals(formals)?;
                     self.lambda(&params, rest.as_ref(), body, env, name, form.span)
@@ -697,6 +830,10 @@ impl<'a> Compiler<'a> {
                 form,
             )),
             Special::Import => Ok(Expr::Const(Value::Void)),
+            Special::Module | Special::InModule => Err(error(
+                "module and in-module are only allowed at the top level",
+                form,
+            )),
             Special::Set => {
                 let [_, target, value] = items else {
                     return Err(error("set! takes a variable and a value", form));
@@ -704,7 +841,7 @@ impl<'a> Compiler<'a> {
                 let ident = target
                     .ident()
                     .ok_or_else(|| error("set! needs a variable to assign to", target))?;
-                match resolve(ident, env) {
+                match self.resolve(ident, env) {
                     Resolved::Var(var) => {
                         self.refer(&var);
                         var.mutated.set(true);
@@ -1018,6 +1155,195 @@ impl<'a> Compiler<'a> {
         Ok(lambda)
     }
 
+    /// A `lambda` whose parameters have `#:optional`, `#:key` or `#:rest`
+    /// among them, as Guile writes them:
+    ///
+    /// ```scheme
+    /// (lambda (a #:optional (b 1) c #:key (width 80) height #:rest more) ...)
+    /// ```
+    ///
+    /// The required parameters are parameters as usual, and the further
+    /// arguments are sorted out by `%keyword-arguments`: first the optional
+    /// ones by place, then the keywords with their values. A parameter
+    /// that is not given has its default, worked out after the parameters
+    /// before it, or `#f`. The body becomes that of a `let*` that binds
+    /// them, through names that no code of the user's can refer to.
+    fn keyword_lambda(
+        &mut self,
+        formals: &Syntax,
+        body: &[Syntax],
+        env: &Env,
+        name: Option<Symbol>,
+        span: Span,
+    ) -> Result<Expr, Error> {
+        #[derive(PartialEq)]
+        enum Part {
+            Required,
+            Optional,
+            Key,
+            Rest,
+        }
+        let items = match &formals.datum {
+            Datum::List(items) => items,
+            _ => {
+                return Err(error(
+                    "parameters with #:optional or #:key cannot end in a dot; use #:rest",
+                    formals,
+                ));
+            }
+        };
+        let mut part = Part::Required;
+        let mut required = Vec::new();
+        // Each optional or keyword parameter, with its default if any.
+        let mut optional: Vec<(Ident, Option<Syntax>)> = Vec::new();
+        let mut keys: Vec<(Ident, Option<Syntax>)> = Vec::new();
+        let mut rest: Option<Ident> = None;
+        let mut written = Vec::new();
+        for item in items {
+            if let Datum::Keyword(keyword) = &item.datum {
+                let next = match self.core.symbols.name(*keyword) {
+                    "optional" => Part::Optional,
+                    "key" => Part::Key,
+                    "rest" => Part::Rest,
+                    other => {
+                        return Err(error(
+                            &format!("#:{other} is not one of #:optional, #:key and #:rest"),
+                            item,
+                        ));
+                    }
+                };
+                let order = |part: &Part| match part {
+                    Part::Required => 0,
+                    Part::Optional => 1,
+                    Part::Key => 2,
+                    Part::Rest => 3,
+                };
+                if order(&next) <= order(&part) {
+                    return Err(error(
+                        "the parts of the parameters come in the order #:optional, #:key, #:rest, once each",
+                        item,
+                    ));
+                }
+                part = next;
+                let Value::Sym(marker) = self.core.datum_value(item) else {
+                    unreachable!("a keyword is a symbol");
+                };
+                written.push(marker);
+                continue;
+            }
+            let (ident, default) = match &item.datum {
+                Datum::Ident(ident) => (ident.clone(), None),
+                Datum::List(pair) if part != Part::Required && part != Part::Rest => {
+                    match pair.as_slice() {
+                        [name, default] if name.ident().is_some() => (
+                            name.ident().expect("checked").clone(),
+                            Some(default.clone()),
+                        ),
+                        _ => {
+                            return Err(error(
+                                "a parameter with a default is a name and an expression",
+                                item,
+                            ));
+                        }
+                    }
+                }
+                _ => return Err(error("a parameter must be an identifier", item)),
+            };
+            written.push(ident.name);
+            match part {
+                Part::Required => required.push(ident),
+                Part::Optional => optional.push((ident, default)),
+                Part::Key => keys.push((ident, default)),
+                Part::Rest if rest.is_none() => rest = Some(ident),
+                Part::Rest => return Err(error("#:rest takes one name", item)),
+            }
+        }
+        if part == Part::Rest && rest.is_none() {
+            return Err(error("#:rest takes one name", formals));
+        }
+
+        // (let* ((parsed (%keyword-arguments further n-optional '(#:key ...) rest? 'name))
+        //        (b (if (vector-ref parsed 0) (vector-ref parsed 1) default))
+        //        ...)
+        //   body ...)
+        let further = self.global_ident("%further", span);
+        let parsed = self.global_ident("%parsed", span);
+        let quote = |compiler: &mut Self, datum: Syntax| {
+            let quote = compiler.global_ident("quote", span);
+            formals.list_like(vec![quote, datum])
+        };
+        let key_names: Vec<Syntax> = keys
+            .iter()
+            .map(|(ident, _)| Syntax::new(Datum::Keyword(ident.name), span))
+            .collect();
+        let key_list = quote(self, Syntax::new(Datum::List(key_names), span));
+        let who = match name {
+            Some(name) => quote(self, Syntax::new(Datum::Ident(Ident::plain(name)), span)),
+            None => Syntax::new(Datum::Bool(false), span),
+        };
+        let sort = self.global_ident("%keyword-arguments", span);
+        let call = formals.list_like(vec![
+            sort,
+            further.clone(),
+            Syntax::new(Datum::Int(optional.len() as i64), span),
+            key_list,
+            Syntax::new(Datum::Bool(rest.is_some()), span),
+            who,
+        ]);
+        let mut bindings = vec![formals.list_like(vec![parsed.clone(), call])];
+        for (index, (ident, default)) in optional.iter().chain(&keys).enumerate() {
+            let vector_ref = |compiler: &mut Self, at: usize| {
+                let vector_ref = compiler.global_ident("vector-ref", span);
+                formals.list_like(vec![
+                    vector_ref,
+                    parsed.clone(),
+                    Syntax::new(Datum::Int(at as i64), span),
+                ])
+            };
+            let given = vector_ref(self, 2 * index);
+            let value = vector_ref(self, 2 * index + 1);
+            let default = default
+                .clone()
+                .unwrap_or_else(|| Syntax::new(Datum::Bool(false), span));
+            let if_ = self.global_ident("if", span);
+            let choose = formals.list_like(vec![if_, given, value, default]);
+            bindings.push(
+                formals.list_like(vec![Syntax::new(Datum::Ident(ident.clone()), span), choose]),
+            );
+        }
+        if let Some(ident) = &rest {
+            let vector_ref = self.global_ident("vector-ref", span);
+            let at = 2 * (optional.len() + keys.len());
+            bindings.push(formals.list_like(vec![
+                Syntax::new(Datum::Ident(ident.clone()), span),
+                formals.list_like(vec![
+                    vector_ref,
+                    parsed.clone(),
+                    Syntax::new(Datum::Int(at as i64), span),
+                ]),
+            ]));
+        }
+        let let_star = self.global_ident("let*", span);
+        let mut inner = vec![let_star, formals.list_like(bindings)];
+        // A string first in a longer body is the documentation, of the
+        // procedure and not of the `let*`.
+        let (doc, body) = match body {
+            [first, more @ ..] if !more.is_empty() && matches!(first.datum, Datum::Str(_)) => {
+                (Some(first.clone()), more)
+            }
+            _ => (None, body),
+        };
+        inner.extend(body.iter().cloned());
+        let mut new_body: Vec<Syntax> = doc.into_iter().collect();
+        new_body.push(formals.list_like(inner));
+        let further = further.ident().expect("made as an identifier").clone();
+        let mut lambda = self.lambda(&required, Some(&further), &new_body, env, name, span)?;
+        if let Expr::Lambda(lambda) = &mut lambda {
+            lambda.written = Some(written);
+        }
+        Ok(lambda)
+    }
+
     /// A function whose body `make_body` compiles in the scope of the
     /// parameters.
     fn lambda_with(
@@ -1059,6 +1385,7 @@ impl<'a> Compiler<'a> {
             toplevel: false,
             self_var: None,
             vars: func.vars,
+            written: None,
         })))
     }
 
@@ -1247,7 +1574,7 @@ impl<'a> Compiler<'a> {
             .ok_or_else(|| error("a cond clause is a test followed by expressions", clause))?;
         let is = |syntax: &Syntax, name: Symbol| {
             syntax.ident().is_some_and(|ident| {
-                ident.name == name && !matches!(resolve(ident, env), Resolved::Var(_))
+                ident.name == name && !matches!(resolve_in(ident, env), Resolved::Var(_))
             })
         };
         if is(&parts[0], self.keywords.else_) {
@@ -1906,6 +2233,11 @@ impl Core {
                 let items = items.iter().map(|item| self.datum_value(item)).collect();
                 Value::Obj(self.heap.alloc(Object::Vector(items)))
             }
+            Datum::Bytevector(bytes) => {
+                Value::Obj(self.heap.alloc(Object::Bytevector(bytes.clone())))
+            }
+            Datum::Exact(value) => Value::Obj(self.heap.alloc(Object::Exact(value.clone()))),
+            Datum::Complex(re, im) => Value::Obj(self.heap.alloc(Object::Complex(*re, *im))),
         }
     }
 }
@@ -1939,6 +2271,9 @@ impl Core {
             }
             Value::Obj(handle) => match self.heap.get(handle) {
                 Object::Str(text) => Datum::Str(text.as_str().into()),
+                Object::Bytevector(bytes) => Datum::Bytevector(bytes.clone()),
+                Object::Exact(value) => Datum::Exact(value.clone()),
+                Object::Complex(re, im) => Datum::Complex(*re, *im),
                 Object::Vector(items) => Datum::Vector(
                     items
                         .iter()

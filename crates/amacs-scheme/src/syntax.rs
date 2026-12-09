@@ -60,6 +60,13 @@ pub enum Datum {
     /// A list that ends in something other than the empty list.
     Dotted(Vec<Syntax>, Box<Syntax>),
     Vector(Vec<Syntax>),
+    Bytevector(Vec<u8>),
+    /// An exact number that is not an integer of 64 bits: a big integer or
+    /// a fraction.
+    Exact(num_rational::BigRational),
+    /// A complex number: its real part and its imaginary part, which is
+    /// not zero.
+    Complex(f64, f64),
 }
 
 /// A datum and where it was read.

@@ -349,11 +349,12 @@ fn the_program_can_look_at_itself() {
         ),
         "#t"
     );
-    // Every procedure that is built in says what it does.
+    // Every procedure that is built in says what it does, in itself or,
+    // as a parameter does, by its name.
     assert_eq!(
         run_in(
             &mut vm,
-            "(filter (lambda (name) (let ((value (global-ref name))) (and (procedure? value) (not (procedure-documentation value)) (not (char=? #\\% (string-ref (symbol->string name) 0)))))) (global-names))"
+            "(filter (lambda (name) (let ((value (global-ref name))) (and (procedure? value) (not (documentation name)) (not (char=? #\\% (string-ref (symbol->string name) 0)))))) (global-names))"
         ),
         "(sum)"
     );

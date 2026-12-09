@@ -459,6 +459,12 @@ impl Buffer {
         self.markers.create(pos.min(self.len()), advances)
     }
 
+    /// How many markers the buffer has, its own among them.
+    #[cfg(test)]
+    pub(crate) fn marker_count(&self) -> usize {
+        self.markers.len()
+    }
+
     pub fn remove_marker(&mut self, id: MarkerId) {
         self.markers.remove(id);
     }

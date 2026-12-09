@@ -22,8 +22,6 @@ What I would take first, across the sections below:
 
 ## Extension surface
 
-- [ ] Markers as Scheme values.
-- [ ] Records and hash tables cannot be passed to editor primitives.
 - [ ] A long copy or move in the file manager holds typing until it is
       done or `C-g`, as any command that waits for a program does. It
       could call `(release-input!)`, at the price of the "replace it?"
@@ -79,9 +77,11 @@ the ones that are still not there, the ones that need the core first.
 
 ## Scheme language (`crates/amacs-scheme`)
 
-- [ ] Keyword arguments and a module system.
-- [ ] R7RS suite: 735 pass, 231 fail, 14 forms do not read. The thresholds
-      are in `tests/r7rs.rs`; raise them as failures are fixed.
+- [ ] R7RS suite: 1200 pass, 35 fail, 1 form cannot be run. What fails is
+      left out on purpose (exact complex numbers, strings changed in place,
+      re-entrant continuations), but for data with labels (`#0=`), which
+      `read` and `write` could learn. The thresholds are in
+      `tests/r7rs.rs`; raise them as failures are fixed.
 - [ ] `call/cc` is escape-only. Full re-entrant continuations were left out
       on purpose; revisit only if something needs them.
 

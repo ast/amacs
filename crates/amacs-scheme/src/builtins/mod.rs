@@ -1,9 +1,11 @@
 //! The procedures that are written in Rust.
 
+mod bytes;
 mod data;
 mod json;
 mod lists;
 mod numbers;
+mod ports;
 mod system;
 mod text;
 
@@ -14,13 +16,22 @@ use crate::vm::Core;
 
 pub(crate) type Outcome = Result<Value, Error>;
 
+/// See [`crate::exact_to_float`].
+pub(crate) fn to_float(core: &Core, value: Value) -> Option<f64> {
+    numbers::num(core, "", value)
+        .ok()
+        .map(|number| number.float())
+}
+
 pub(crate) fn install(core: &mut Core) {
     numbers::install(core);
     lists::install(core);
     text::install(core);
     data::install(core);
+    bytes::install(core);
     json::install(core);
     system::install(core);
+    ports::install(core);
 }
 
 /// The error for an argument of the wrong kind.
@@ -103,10 +114,25 @@ pub(crate) fn eqv(a: Value, b: Value) -> bool {
     }
 }
 
+/// `eqv?` as programs see it: also two exact numbers of the same value
+/// that are objects of their own, as big integers and fractions are.
+pub(crate) fn eqv_in(core: &Core, a: Value, b: Value) -> bool {
+    eqv(a, b)
+        || matches!(
+            (core.object(a), core.object(b)),
+            (Some(Object::Exact(x)), Some(Object::Exact(y))) if x == y
+        )
+        || matches!(
+            (core.object(a), core.object(b)),
+            (Some(Object::Complex(a, b)), Some(Object::Complex(c, d)))
+                if a.to_bits() == c.to_bits() && b.to_bits() == d.to_bits()
+        )
+}
+
 /// `equal?`: the same structure with the same contents.
 pub(crate) fn equal(core: &Core, mut a: Value, mut b: Value) -> bool {
     loop {
-        if eqv(a, b) {
+        if eqv_in(core, a, b) {
             return true;
         }
         let (Some(left), Some(right)) = (core.object(a), core.object(b)) else {
@@ -114,6 +140,7 @@ pub(crate) fn equal(core: &Core, mut a: Value, mut b: Value) -> bool {
         };
         match (left, right) {
             (Object::Str(left), Object::Str(right)) => return left == right,
+            (Object::Bytevector(left), Object::Bytevector(right)) => return left == right,
             (Object::Pair(car_a, cdr_a), Object::Pair(car_b, cdr_b)) => {
                 if !deep(|| equal(core, *car_a, *car_b)) {
                     return false;
@@ -144,6 +171,8 @@ pub(crate) fn key(core: &Core, value: Value) -> KeyRef<'_> {
         Value::Sym(symbol) => KeyRef::Sym(symbol),
         Value::Obj(handle) => match core.heap.get(handle) {
             Object::Str(text) => KeyRef::Str(text),
+            Object::Exact(value) => KeyRef::Exact(value),
+            Object::Complex(re, im) => KeyRef::Complex(re.to_bits(), im.to_bits()),
             _ => KeyRef::Obj(handle),
         },
     }

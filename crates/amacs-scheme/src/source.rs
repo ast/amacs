@@ -69,6 +69,11 @@ impl Sources {
         })
     }
 
+    /// The whole text of a file.
+    pub fn whole(&self, file: u32) -> Option<Rc<str>> {
+        self.files.get(file as usize).map(|file| file.text.clone())
+    }
+
     /// The text a span covers.
     pub fn text(&self, span: Span) -> Option<&str> {
         let file = self.files.get(span.file as usize)?;

@@ -39,7 +39,7 @@
 
 (define (telemetry-entry-mean entry)
   "The milliseconds that one time took on average."
-  (/ (telemetry-entry-total entry) (telemetry-entry-count entry)))
+  (/ (telemetry-entry-total entry) (inexact (telemetry-entry-count entry))))
 
 (define (telemetry . all?)
   "(telemetry [all?]) What ran and how long it took: a list of entries,

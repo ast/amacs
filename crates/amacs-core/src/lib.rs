@@ -31,6 +31,7 @@ mod keymap;
 mod kill_ring;
 mod kmacro;
 mod lsp;
+mod marker;
 mod minibuffer;
 mod mouse;
 mod process;
@@ -69,9 +70,12 @@ pub use frame::FrameId;
 pub use image::View as ImageView;
 pub use keymap::{Keymap, Lookup};
 pub use lsp::ServerConfig;
+pub use marker::Marker;
 pub use minibuffer::Accepted;
 pub use process::Place;
-pub use script::{FUNDAMENTAL_MODE, ScriptCall, ScriptFn, ScriptOutcome, ScriptTarget, Value};
+pub use script::{
+    FUNDAMENTAL_MODE, ScriptCall, ScriptFn, ScriptObject, ScriptOutcome, ScriptTarget, Value,
+};
 pub use telemetry::Stat;
 
 /// Compiles the highlight queries of every language in the background,
