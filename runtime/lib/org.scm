@@ -113,7 +113,7 @@ its state and without its tags."
                          (string-trim (apply substring line (caddr begins)))))]
             [else (loop (cdr lines) (+ end 1) open)])))))
 
-(define (org-element-at . pos)
+(define (org-element-at #:optional (pos (point)))
   "What the line of a position (default point) is in a buffer of Org, as a
 list that starts with the kind:
   (block start end name rest)   a block from #+begin_ to #+end_: its name
@@ -124,8 +124,7 @@ list that starts with the kind:
   (item start blanks marker box text)
   (keyword start name value)    a line such as #+title: Notes
   (paragraph start)             any other line"
-  (let* ((pos (if (pair? pos) (car pos) (point)))
-         (start (line-beginning-position pos))
+  (let* ((start (line-beginning-position pos))
          (line (%org-line pos)))
     (cond
      [(%org-block-around pos) => (lambda (block) block)]

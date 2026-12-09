@@ -60,23 +60,22 @@ that has no headings."
                         all)))))
     (cdr %outline-found)))
 
-(define (outline-heading-at . pos)
+(define (outline-heading-at #:optional (pos (point)))
   "The heading that the line of a position (default point) is, or #f."
-  (let ((start (line-beginning-position (if (pair? pos) (car pos) (point)))))
+  (let ((start (line-beginning-position pos)))
     (let loop ((headings (outline-headings)))
       (cond [(or (null? headings) (> (car (car headings)) start)) #f]
             [(= (car (car headings)) start) (car headings)]
             [else (loop (cdr headings))]))))
 
-(define (outline-current-heading . pos)
+(define (outline-current-heading #:optional (pos (point)))
   "The heading that the text at a position (default point) is under: the
 last one that starts at or before the position, or #f if the position is
 before all headings."
-  (let ((pos (if (pair? pos) (car pos) (point))))
-    (let loop ((headings (outline-headings)) (found #f))
-      (if (or (null? headings) (> (car (car headings)) pos))
-          found
-          (loop (cdr headings) (car headings))))))
+  (let loop ((headings (outline-headings)) (found #f))
+    (if (or (null? headings) (> (car (car headings)) pos))
+        found
+        (loop (cdr headings) (car headings)))))
 
 ;; The headings after one, as outline-headings gives them.
 (define (%outline-after heading)

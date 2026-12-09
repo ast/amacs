@@ -54,12 +54,11 @@ first, from the dictionaries of the buffer's languages or of the list of
 languages given."
   (await (%spell-suggest word languages)))
 
-(define (spell-misspellings . range)
+(define (spell-misspellings #:optional (start (point-min)) (end (point-max)))
   "The misspelled words of the current buffer, or of it between two
 positions: a list of (start end) lists, in the order of the text. It is
 the words that spell-mode would mark, whether the mode is on or not."
-  (await (%spell-misspellings (if (null? range) (point-min) (car range))
-                              (if (null? range) (point-max) (cadr range)))))
+  (await (%spell-misspellings start end)))
 
 ;;; Lists of words
 

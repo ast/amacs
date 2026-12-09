@@ -633,13 +633,13 @@ inserts a tab, C-q C-j a line break, C-q C-l a form feed."
 
 ;;; Narrowing
 
-(define (narrow-to-region . range)
+(define (narrow-to-region #:optional start end)
   "Narrows the current buffer to the text between two positions, or with
 none to the region: until widen, the rest of the text is not shown, and
 commands neither see it nor change it. Positions keep counting from the
 start of the whole text. As a command, C-x n n."
-  (if (pair? range)
-      (%narrow-to-region (car range) (cadr range))
+  (if start
+      (%narrow-to-region start end)
       (let ((mark (or (mark) (error "The mark is not set now, so there is no region"))))
         (deactivate-mark!)
         (%narrow-to-region (min mark (point)) (max mark (point))))))
@@ -661,12 +661,12 @@ C-M-e: function_item in Rust, class_definition in Python and
 method_declaration in Go, say. It matches whole kinds, so that a call of a
 function or the name of a type is no definition.")
 
-(define (definition-at . pos)
+(define (definition-at #:optional (pos (point)))
   "The definition that a position (default point) is in, by the syntax
 tree: a list of its start and its end, or #f where there is none. That is
 the innermost node whose kind the option definition-node-pattern matches,
 or else the outermost node: a form at the top level of the file."
-  (let* ((nodes (apply syntax-nodes-at pos))
+  (let* ((nodes (syntax-nodes-at pos))
          (pattern (option 'definition-node-pattern))
          (definitions (filter (lambda (node) (regexp-search pattern (car node))) nodes))
          (node (cond [(pair? definitions) (car definitions)]
@@ -685,14 +685,13 @@ or else the outermost node: a form at the top level of the file."
           (loop (+ pos step))
           pos))))
 
-(define (%simple-definition . pos)
+(define (%simple-definition #:optional (pos (point)))
   ;; The definition at a position or just before it, or an error.
-  (let ((pos (if (pair? pos) (car pos) (point))))
-    (or (definition-at pos)
-        (and (> pos (point-min)) (definition-at (- pos 1)))
-        (error (if (null? (syntax-nodes-at pos))
-                   "No definition here: the buffer has no syntax tree"
-                   "No definition here")))))
+  (or (definition-at pos)
+      (and (> pos (point-min)) (definition-at (- pos 1)))
+      (error (if (null? (syntax-nodes-at pos))
+                 "No definition here: the buffer has no syntax tree"
+                 "No definition here"))))
 
 (define-command (narrow-to-defun)
   "Narrow the buffer to the definition that point is in, by the syntax

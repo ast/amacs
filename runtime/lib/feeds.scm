@@ -556,7 +556,7 @@ until g."
                 (list feed-start (+ feed-start 20) 'feeds-feed)
                 (list tags-start (+ tags-start (string-length tags)) 'feeds-tag)))))
 
-(define (%feeds-draw! . keep)
+(define (%feeds-draw! #:optional keep)
   ;; Fills the current buffer with the entries that the filter lets
   ;; through. Point stays on the entry that it was on, if that is still
   ;; shown. With 'keep, the entries are those shown already, drawn again
@@ -564,7 +564,7 @@ until g."
   ;; stays in the list of unread ones until it is drawn anew with g.
   (let* ((at (%feeds-entry-at-point))
          (column (- (point) (line-beginning-position)))
-         (rows (if (null? keep) (feeds-search %feeds-filter) %feeds-rows))
+         (rows (if keep %feeds-rows (feeds-search %feeds-filter)))
          ;; The title takes what the date, the feed and the longest tags
          ;; leave of the window, from 20 to 70 columns.
          (tags-width (fold (lambda (entry widest)
@@ -589,10 +589,10 @@ until g."
       (goto-char (if index (+ (list-ref offsets index) column) 0)))
     (%feeds-set-mode-line!)))
 
-(define (%feeds-redraw! . keep)
+(define (%feeds-redraw! #:optional keep)
   (when (member %feeds-buffer (buffer-list))
     (with-current-buffer %feeds-buffer
-      (apply %feeds-draw! keep))))
+      (%feeds-draw! keep))))
 
 (define (%feeds-entry-at-point)
   (and (eq? (major-mode) 'feeds-search-mode)

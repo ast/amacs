@@ -8,11 +8,11 @@
           (%set-buffer name)
           (unwind-protect (thunk) (%set-buffer previous))))))
 
-(define (set-buffer-name! name . buffer)
+(define (set-buffer-name! name #:optional buffer)
   "Gives a buffer, the current one or the named one of the optional
 argument, another name, and runs rename-buffer-hook with the old name and
 the new before it returns. It is an error if another buffer has the name."
-  (let ((old (apply %set-buffer-name! name buffer)))
+  (let ((old (if buffer (%set-buffer-name! name buffer) (%set-buffer-name! name))))
     (unless (equal? old name)
       (run-hooks 'rename-buffer-hook old name))))
 
@@ -90,11 +90,11 @@ Runs the body and puts back the narrowing of the current buffer as it
 was: narrowed to the same part, which follows what the body inserts and
 deletes, or not narrowed. The body may widen or narrow as it likes.")
 
-(define (read-key . prompt)
+(define (read-key #:optional (prompt ""))
   "Waits for a key and returns it as a string such as \"a\", \"C-x\" or
 \"RET\". The optional argument is shown in the echo area meanwhile. C-g
 abandons the running command."
-  (await (%read-key (if (null? prompt) "" (car prompt)))))
+  (await (%read-key prompt)))
 
 (define (read-char prompt)
   "Waits for a key that stands for a char and returns the char. Any other

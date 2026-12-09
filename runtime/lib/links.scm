@@ -91,13 +91,12 @@ another, the first that reaches the index is taken."
         (loop (- end 1))
         (substring url 0 end))))
 
-(define (url-at . pos)
+(define (url-at #:optional (pos (point)))
   "The web address that a position (default point) is in, written out in
 the text: a list of where it starts, where it ends, the address and #f, or
 #f if there is none. Addresses start with http://, https://, ftp:// or
 mailto:."
-  (let* ((pos (if (pair? pos) (car pos) (point)))
-         (start (line-beginning-position pos))
+  (let* ((start (line-beginning-position pos))
          (line (buffer-substring start (line-end-position pos)))
          (match (regexp-search-around
                  ;; Brackets that are closed belong to the address, as in
@@ -111,13 +110,12 @@ mailto:."
            (and (<= (- pos start) (+ from (string-length url)))
                 (list (+ start from) (+ start from (string-length url)) url #f))))))
 
-(define (link-at . pos)
+(define (link-at #:optional (pos (point)))
   "The link that a position (default point) is in: a list of where it
 starts, where it ends, its target and its description or #f; or #f if no
 link is there. The major mode says how its links are written; a web
 address written out is a link in every mode."
-  (let ((pos (if (pair? pos) (car pos) (point)))
-        (at-point (%link-procedure 'at-point)))
+  (let ((at-point (%link-procedure 'at-point)))
     (or (and at-point (at-point pos))
         (url-at pos))))
 

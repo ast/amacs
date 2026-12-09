@@ -275,7 +275,7 @@ if the current buffer is not the buffer list."
   (let ((section (section-at-point (ibuffer-state-view state))))
     (and section (section-value section))))
 
-(define (ibuffer-refresh . target)
+(define (ibuffer-refresh #:optional target)
   "Lists the buffers again in the buffer list, keeping the marks and what
 is folded. Point stays on the buffer it was on, or goes to the one named
 by the optional argument."
@@ -292,8 +292,8 @@ by the optional argument."
       (section-view-render! (ibuffer-state-view state) (%ibuffer-sections state groups))
       (let ((lines (%ibuffer-row-lines state)))
         (cond
-          [(and (pair? target)
-                (find (lambda (line) (equal? (cdr line) (car target))) lines))
+          [(and target
+                (find (lambda (line) (equal? (cdr line) target)) lines))
            => (lambda (line) (goto-line (car line)))]
           ;; The first line says how many there are; a buffer is a better
           ;; place to start. A buffer that is gone from under point leaves

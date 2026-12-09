@@ -202,7 +202,7 @@ the buffer is not one of its own."
 ;; Reads the directory of a buffer of the file manager and shows it there.
 ;; A directory on another host is waited for, so the buffer is made the
 ;; current one only once it has been read, and may be gone by then.
-(define (%dired-render buffer state . target)
+(define (%dired-render buffer state #:optional target)
   (let ((rows (%dired-collect state (dired-state-directory state) 0)))
     (when (and (member buffer (buffer-list))
                (eq? state (hash-table-ref %dired-buffers buffer)))
@@ -210,12 +210,12 @@ the buffer is not one of its own."
         (%dired-show state rows target)))))
 
 ;; Writes rows into the current buffer and puts point on the row of a path
-;; (`target` is a list of it, or empty), or else on the row it was on, or
+;; (`target`, or #f), or else on the row it was on, or
 ;; else on the first.
 (define (%dired-show state rows target)
   (let* ((previous (and (pair? (vector->list (dired-state-rows state)))
                         (%dired-row-index state)))
-         (keep (cond [(pair? target) (car target)]
+         (keep (cond [target target]
                      [previous (dired-row-path
                                 (vector-ref (dired-state-rows state) previous))]
                      [else #f]))
@@ -329,11 +329,11 @@ is marked, the file that point is on."
         (list (dired-file-at-point))
         marked)))
 
-(define (dired-refresh . target)
+(define (dired-refresh #:optional target)
   "Reads the directory of the current buffer again. Point stays on the same
 file, or goes to the one named by the optional argument. A directory on
 another host is read while the editor goes on working."
-  (apply %dired-render (buffer-name) (dired-state) target))
+  (%dired-render (buffer-name) (dired-state) target))
 
 ;; Shows the current buffer again from what is known, without reading the
 ;; directory: for what changes the marks only.
@@ -379,7 +379,7 @@ another host is read while the editor goes on working."
    [(file-directory? directory) directory]
    [else (error (string-append directory " is not a directory"))]))
 
-(define (dired-open directory . target)
+(define (dired-open directory #:optional target)
   "Shows a directory in the file manager, in the selected window. The
 optional argument is the full name of a file to put point on."
   (let* ((directory (%dired-find-directory (expand-file-name directory)))
@@ -405,7 +405,7 @@ optional argument is the full name of a file to put point on."
       (set-buffer-read-only! #t)
       (set-buffer-directory! directory)
       (enable-mode! 'hl-line-mode))
-    (apply dired-refresh target)
+    (dired-refresh target)
     (when replacing
       (hash-table-delete! %dired-buffers from)
       (kill-buffer from))))

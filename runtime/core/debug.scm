@@ -60,13 +60,12 @@ its value.")
 
 ;;; The log
 
-(define (messages . count)
+(define (messages #:optional (count 40))
   "The last lines of the message log, as one string: 40 of them, or as many
 as the argument says."
-  (let* ((wanted (if (null? count) 40 (car count)))
-         (text (if (member "*Messages*" (buffer-list)) (buffer-string "*Messages*") ""))
+  (let* ((text (if (member "*Messages*" (buffer-list)) (buffer-string "*Messages*") ""))
          (lines (string-split (string-trim-right text) #\newline))
-         (skip (max 0 (- (length lines) wanted))))
+         (skip (max 0 (- (length lines) count))))
     (string-join (list-tail lines skip) "\n")))
 
 ;;; What there is
