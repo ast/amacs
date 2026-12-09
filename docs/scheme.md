@@ -119,8 +119,12 @@ there for everyone, as names always were.
 module's file, so that `(in-module shapes (define (side s) (cadr s)))`
 redefines the private procedure; a name that it defines anew is private
 too. `eval-last-sexp` and `eval-region` do this by themselves in a buffer
-whose text has a `module` form, and `(buffer-module)` says which module
-that is.
+whose text has a `module` form, once that module is there, as after the
+file was loaded, and `(buffer-module)` says which module that is. A name is
+private from when its definition was evaluated or the file loaded: in a
+buffer that is evaluated piece by piece, a procedure that calls one defined
+further down, which was never evaluated, looks for a name of the top
+level.
 
 ## Looking at the running program
 

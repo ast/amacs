@@ -1219,7 +1219,9 @@ impl Backend for Gpu {
         self.width = width;
         self.height = height;
         self.lost = true;
-        if width == 0 || height == 0 {
+        // A GPU that has failed is not asked for anything more: a surface
+        // that could not be set up is one that it is a panic to draw to.
+        if width == 0 || height == 0 || self.failure().is_some() {
             return;
         }
         let copies = match &mut self.target {
@@ -1247,6 +1249,10 @@ impl Backend for Gpu {
     }
 
     fn paint(&mut self, frame: &Frame, glyphs: &mut dyn GlyphSource) -> Option<Rect> {
+        if self.failure().is_some() {
+            self.lost = true;
+            return None;
+        }
         if self.width == 0 || self.height == 0 {
             return None;
         }

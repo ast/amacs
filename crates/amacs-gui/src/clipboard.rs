@@ -176,6 +176,13 @@ impl App {
         // selection is from now on.
         self.selections.changes[which as usize] += 1;
         self.selections.done[which as usize] = number;
+        // To hold nothing is to let go of what is held: the selection is
+        // then nobody's, if it was ours. What another program has made
+        // the selection meanwhile is not ours to take away.
+        if text.is_none() {
+            self.selections.held[which as usize] = None;
+            return;
+        }
         let types = text.is_some().then(|| {
             TEXT_TYPES
                 .into_iter()

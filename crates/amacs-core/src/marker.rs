@@ -4,7 +4,8 @@
 //! A [`Marker`] is a marker of a buffer's [`amacs_text::MarkerSet`] and a
 //! handle that a script keeps. When the last handle goes, as when the
 //! script's collector frees it, the marker is put on a list, and the
-//! editor takes it out of its buffer the next time a marker is made.
+//! editor takes it out of its buffer when a command is over, or before the
+//! next marker is made.
 
 use std::cell::{Cell, RefCell};
 use std::fmt;

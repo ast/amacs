@@ -701,6 +701,23 @@ impl<'a> Compiler<'a> {
             private: Default::default(),
         });
         let file = form.span.file;
+        // Data that is evaluated is of no text: with the form in it, all
+        // data that is evaluated later would be code of the module.
+        if file == crate::vm::NO_FILE {
+            return Err(error(
+                "a module form belongs to the text of a file or a buffer, not to data that is evaluated",
+                form,
+            ));
+        }
+        // The form of a module evaluated in that module, as from its
+        // buffer: the names that the module keeps to itself are still
+        // its own, but for those that the form now exports.
+        if let Some(before) = self.module.as_ref().filter(|before| before.name == name) {
+            let kept: Vec<Symbol> = before.private.borrow().keys().copied().collect();
+            for short in kept {
+                module.make_private(self.core, short);
+            }
+        }
         // A text is one module: what was read of it before a second form
         // would be of the first, and it would not be said which is which.
         if self.core.file_modules.contains_key(&file) {

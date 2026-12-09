@@ -1224,6 +1224,24 @@ fn a_module_keeps_its_own_names() {
     assert!(run_in(&mut vm, "(in-module nowhere 1)").contains("there is no module"));
     assert!(run_in(&mut vm, "(list (module x))").contains("only allowed at the top level"));
     assert!(run_in(&mut vm, "(module x (exports a))").contains("(export name ...)"));
+
+    // The form of the module evaluated again by itself, as from its
+    // buffer: what the module keeps to itself stays so, and a name that
+    // the form now exports is a plain one from then on.
+    run_in(
+        &mut vm,
+        "(in-module shapes (module shapes (export area describe-shape helper)))",
+    );
+    run_in(&mut vm, "(in-module shapes (define factor 2))");
+    assert_eq!(run_in(&mut vm, "(area (shapes:make-square 1))"), "2");
+    assert!(run_in(&mut vm, "factor").contains("unbound variable: factor"));
+    run_in(&mut vm, "(in-module shapes (define (helper) 'plain))");
+    assert_eq!(run_in(&mut vm, "(helper)"), "plain");
+
+    // Data that is evaluated is of no text, and makes no module of all
+    // data that is evaluated after it.
+    assert!(run_in(&mut vm, "(eval '(module stray))").contains("belongs to the text"));
+    assert_eq!(run_in(&mut vm, "(eval '(define loose 1)) loose"), "1");
 }
 
 #[test]

@@ -145,15 +145,23 @@ impl Output {
     /// suspend, is let go of, and the CPU draws from then on, the whole
     /// picture first: the frame is kept by the renderer, not by the GPU.
     pub fn show(&mut self, shm: &Shm, surface: &WlSurface) -> Result<bool> {
-        let mut damage = self.renderer.paint();
-        if let Drawing::Gpu(gpu) = self.renderer.backend()
-            && let Some(why) = gpu.failure()
-        {
-            eprintln!("amacs-gui: drawing on the CPU from now on: {why}");
-            self.renderer
-                .replace_backend(Drawing::Cpu(Software::default()));
-            self.renderer.set_subpixel(self.subpixel);
-            damage = self.renderer.paint();
+        // Asked before the painting, for what went wrong when the size
+        // was set, and after it, for what went wrong in the painting.
+        let mut damage = None;
+        for painted in [false, true] {
+            if let Drawing::Gpu(gpu) = self.renderer.backend()
+                && let Some(why) = gpu.failure()
+            {
+                eprintln!("amacs-gui: drawing on the CPU from now on: {why}");
+                self.renderer
+                    .replace_backend(Drawing::Cpu(Software::default()));
+                self.renderer.set_subpixel(self.subpixel);
+                damage = self.renderer.paint();
+                break;
+            }
+            if !painted {
+                damage = self.renderer.paint();
+            }
         }
         let Some(damage) = damage else {
             return Ok(false);
