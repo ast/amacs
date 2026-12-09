@@ -64,6 +64,7 @@ const FILES: &[(&str, &str)] = &[
     file!("lib/simple.scm"),
     file!("lib/help.scm"),
     file!("lib/telemetry.scm"),
+    file!("lib/kill-ring.scm"),
     file!("lib/matrix.scm"),
     file!("lib/feeds.scm"),
     file!("core/test.scm"),

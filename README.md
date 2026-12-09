@@ -1617,7 +1617,8 @@ saved on the kill ring, behind the kill, where `M-y` finds it
 (`save-interprogram-paste-before-kill`). Text selected with the pointer is
 the primary selection, and the middle button pastes it where it is
 pressed (`select-enable-primary`). `C-M-w` makes the next kill add to the
-newest entry. A kill of text equal to the newest entry is not saved twice
+newest entry. `C-c y` shows the whole kill ring in a buffer, with what other
+programs copied among it: `RET` inserts an entry, `d` takes it off. A kill of text equal to the newest entry is not saved twice
 (`kill-do-not-save-duplicates`), and `kill-ring-max` and
 `select-enable-clipboard` are options too.
 

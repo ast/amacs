@@ -1417,6 +1417,17 @@ impl Editor {
         self.kill_ring.push(text);
     }
 
+    /// The entries of the kill ring, newest first.
+    pub fn kill_ring_entries(&mut self) -> Vec<String> {
+        self.import_clipboard();
+        self.kill_ring.entries().map(str::to_owned).collect()
+    }
+
+    /// Takes the entry at an index, newest first, off the kill ring.
+    pub fn kill_ring_remove(&mut self, index: usize) {
+        self.kill_ring.remove(index);
+    }
+
     /// The newest kill ring entry.
     pub fn current_kill(&mut self) -> Option<String> {
         self.import_clipboard();

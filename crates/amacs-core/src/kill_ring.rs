@@ -106,6 +106,14 @@ impl KillRing {
         self.entries.iter().map(String::as_str)
     }
 
+    /// Removes the entry at an index, newest first, if there is one.
+    pub fn remove(&mut self, index: usize) {
+        if index < self.entries.len() {
+            self.entries.remove(index);
+            self.yank_index = 0;
+        }
+    }
+
     /// The newest entry, without affecting what `yank-pop` does next.
     pub fn head(&self) -> Option<&str> {
         self.entries.front().map(String::as_str)

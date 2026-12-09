@@ -775,6 +775,13 @@ pub const API: &[ApiFn] = api! {
             ed.kill_new(string(args, 0)?.to_owned());
             Ok(Value::Void)
         };
+    "kill-ring-entries" (0, Some(0)) "The strings on the kill ring, newest first, after taking in what another program put on the clipboard." =>
+        |ed, _| Ok(Value::List(ed.kill_ring_entries().into_iter().map(Value::from).collect()));
+    "kill-ring-remove!" (1, Some(1)) "Take the entry at an index of the kill ring, counted from 0 for the newest, off it." =>
+        |ed, args| {
+            ed.kill_ring_remove(usize::try_from(int(args, 0)?).unwrap_or(usize::MAX));
+            Ok(Value::Void)
+        };
     "keep-from-program!" (1, Some(1)) "An error if the code that runs was asked for by a program and not by the user: Scheme that came over the socket to be evaluated, as from a language model, or what such code left to run. The argument says what is not given, for the message. For code that hands out a secret." =>
         |ed, args| {
             if ed.for_program() {
