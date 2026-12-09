@@ -287,15 +287,14 @@ pub fn append_next_kill(ed: &mut Editor) -> CmdResult {
 }
 
 pub fn yank(ed: &mut Editor) -> CmdResult {
-    ed.import_clipboard();
-    let Some(text) = ed.kill_ring.current().map(str::to_owned) else {
+    let Some(text) = ed.text_to_yank() else {
         return Err(CmdError::msg("Kill ring is empty"));
     };
     let start = ed.point();
     ed.insert(&text)?;
     ed.buffer_mut().set_mark(start);
     let end = ed.point();
-    ed.kill_ring.set_yanked(start..end);
+    ed.kill_ring.set_yanked(start..end, true);
     Ok(())
 }
 
@@ -311,7 +310,7 @@ pub fn yank_pop(ed: &mut Editor) -> CmdResult {
     ed.insert(&text)?;
     ed.buffer_mut().set_mark(previous.start);
     let end = ed.point();
-    ed.kill_ring.set_yanked(previous.start..end);
+    ed.kill_ring.set_yanked(previous.start..end, false);
     Ok(())
 }
 

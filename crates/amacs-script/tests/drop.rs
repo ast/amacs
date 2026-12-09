@@ -2,7 +2,7 @@
 
 mod common;
 
-use amacs_proto::InputEvent;
+use amacs_proto::{DropKind, InputEvent};
 use common::Harness;
 
 fn drop_at(h: &mut Harness, col: u16, row: u16, paths: &[&std::path::Path]) {
@@ -43,7 +43,9 @@ fn files_dropped_on_a_listing_are_copied_into_its_directory() {
     assert!(file.exists(), "dropped files are copied, not moved");
 }
 
+/// A drag of files is over a cell, or with `None` has left the frame.
 fn hover(h: &mut Harness, at: Option<(u16, u16)>) {
+    let at = at.map(|(col, row)| (col, row, DropKind::Files));
     h.session.handle_event(InputEvent::DropHover(at));
     h.redisplay();
 }
@@ -110,4 +112,64 @@ fn dropped_text_is_inserted_where_it_is_dropped() {
     });
     h.redisplay();
     assert_eq!(h.text(), "hello big world\n");
+}
+
+#[test]
+fn a_file_is_visited_in_the_window_that_it_is_dropped_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("dropped.txt");
+    std::fs::write(&file, "from outside\n").unwrap();
+    let mut h = Harness::new(60, 12);
+    h.keys("C-x 2");
+    let upper = h.eval("(selected-window)");
+    // Dropped on the lower window, which is not the selected one.
+    drop_at(&mut h, 5, 9, &[&file]);
+    assert_ne!(h.eval("(selected-window)"), upper);
+    assert_eq!(h.eval("(buffer-name)"), "\"dropped.txt\"");
+    h.keys("C-x o");
+    assert_eq!(h.eval("(buffer-name)"), "\"*scratch*\"");
+}
+
+#[test]
+fn text_dragged_over_a_listing_is_not_said_to_be_copied_there() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = Harness::new(60, 12);
+    h.eval("(set-option! 'dired-icons #f)");
+    h.eval(&format!(
+        "(dired-open {:?})",
+        dir.path().display().to_string()
+    ));
+    h.session
+        .handle_event(InputEvent::DropHover(Some((5, 3, DropKind::Text))));
+    h.redisplay();
+    assert_eq!(h.echo(), "");
+    hover(&mut h, Some((5, 3)));
+    assert!(h.echo().starts_with("Copy to "), "{}", h.echo());
+}
+
+#[test]
+fn nothing_is_dropped_into_a_question() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("dropped.txt");
+    std::fs::write(&file, "from outside\n").unwrap();
+    let mut h = Harness::new(60, 12);
+    h.keys("M-x");
+    hover(&mut h, Some((5, 2)));
+    drop_at(&mut h, 5, 2, &[&file]);
+    h.keys("C-g");
+    assert_eq!(h.eval("(buffer-name)"), "\"*scratch*\"");
+    assert_eq!(h.text(), "");
+}
+
+#[test]
+fn text_dropped_on_a_terminal_goes_to_its_program() {
+    let mut h = Harness::new(60, 12);
+    h.eval(r#"(term-start "*cat*" '("cat"))"#);
+    h.wait_until(|h| h.eval("(terminal-buffer?)") == "#t");
+    h.session.handle_event(InputEvent::DropText {
+        col: 5,
+        row: 2,
+        text: "dropped words".to_owned(),
+    });
+    h.wait_until(|h| h.screen.text().contains("dropped words"));
 }

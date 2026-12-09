@@ -751,14 +751,9 @@ dropped."
     (when at (goto-char (cadr at))))
   (insert (last-drop-text)))
 
-(define-command (drop-hover)
-  "Do nothing while files that another program drags are over a window:
-the window is selected, which is where `drop-files` would visit them."
-  #t)
-
 (for-each
  (lambda (binding) (global-set-key (car binding) (cadr binding)))
- '(("<drop>" drop-files) ("<drop-hover>" drop-hover) ("<drop-text>" drop-text)
+ '(("<drop>" drop-files) ("<drop-text>" drop-text)
    ("C-x i" insert-file)
    ("C-x n n" narrow-to-region) ("C-x n w" widen) ("C-x n d" narrow-to-defun)
    ("C-M-a" beginning-of-defun) ("C-M-e" end-of-defun) ("C-M-h" mark-defun)

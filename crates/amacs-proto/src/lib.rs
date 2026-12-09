@@ -16,8 +16,8 @@ pub use draw::{
 pub use key::{Key, KeyCode, Mods, NamedKey, ParseKeyError, parse_keys};
 pub use screen::{Band, Screen};
 pub use wire::{
-    Answer, Ask, ClientMsg, EvalFailure, FileSpec, FrameRequest, PROTOCOL_VERSION, ServerMsg,
-    SubpixelOrder, pid_path, read_msg, socket_path, write_msg,
+    Answer, Ask, ClientMsg, EvalFailure, FileSpec, FrameRequest, PROTOCOL_VERSION, SELECTION_MAX,
+    ServerMsg, SubpixelOrder, pid_path, read_msg, socket_path, write_msg,
 };
 
 use serde::{Deserialize, Serialize};
@@ -65,9 +65,16 @@ pub enum InputEvent {
         row: u16,
         text: String,
     },
-    /// A drag of files or text from another program is over this cell of the frame,
-    /// or, with `None`, has left it.
-    DropHover(Option<(u16, u16)>),
+    /// A drag from another program is over this cell of the frame and
+    /// carries this, or, with `None`, has left the frame.
+    DropHover(Option<(u16, u16, DropKind)>),
+}
+
+/// What a drag from another program carries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DropKind {
+    Files,
+    Text,
 }
 
 /// Something done with the pointer, at a character cell of the frame.

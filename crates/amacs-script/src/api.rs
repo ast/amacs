@@ -789,9 +789,9 @@ pub const API: &[ApiFn] = api! {
             }
             Ok(Value::Void)
         };
-    "clipboard-set!" (1, Some(1)) "Put a secret, such as a password, on the system clipboard and not on the kill ring, for the user to paste somewhere. Programs that keep what was on the clipboard are asked not to keep it. Returns whether there is a clipboard. (clipboard-clear!) takes it off again." =>
+    "clipboard-set!" (1, Some(1)) "Put a secret, such as a password, on the system clipboard and not on the kill ring, for the user to paste somewhere; C-y yanks it too while the clipboard holds it. Programs that keep what was on the clipboard are asked not to keep it. Returns whether there is a clipboard. (clipboard-clear!) takes it off again." =>
         |ed, args| Ok(ed.set_clipboard_secret(string(args, 0)?).into());
-    "clipboard-clear!" (0, Some(0)) "Take what clipboard-set! put on the clipboard off it, if the clipboard still holds it, and off the kill ring if it was yanked in the editor. Returns whether the clipboard was cleared." =>
+    "clipboard-clear!" (0, Some(0)) "Take what clipboard-set! put on the clipboard off it, if the clipboard still holds it: not if the editor or another program has copied something since. Returns whether the clipboard was cleared." =>
         |ed, _| Ok(ed.clear_clipboard_secret().into());
     "current-kill" (0, Some(0)) "The newest kill ring entry, or #f." =>
         |ed, _| Ok(ed.current_kill().into());

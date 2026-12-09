@@ -6,6 +6,7 @@
 
 pub mod askpass;
 mod buffer;
+mod clipboard;
 mod commands;
 mod complete;
 mod completion;
@@ -50,11 +51,11 @@ mod websocket;
 mod window;
 
 pub use buffer::{Buffer, BufferId, LineNumbers};
+pub use clipboard::Clipboard;
 pub use completion::{Candidate, Completion, Offers, Waker};
 pub use display::string_cells;
 pub use editor::{
-    Clipboard, Command, CommandBody, Editor, EditorEvent, GLOBAL_MAP, MINIBUFFER_MAP, Prefix,
-    doc_summary,
+    Command, CommandBody, Editor, EditorEvent, GLOBAL_MAP, MINIBUFFER_MAP, Prefix, doc_summary,
 };
 pub use env::EnvState;
 pub use error::{CmdError, CmdResult};

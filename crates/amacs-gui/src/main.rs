@@ -4,6 +4,7 @@
 //! character cells to the server and draws what the server sends back.
 
 mod clipboard;
+mod drop;
 mod output;
 mod present;
 
@@ -15,32 +16,28 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use amacs_client::{Connection, parse_position};
-use amacs_gui::dnd;
 use amacs_gui::keys;
+use amacs_gui::mime;
 use amacs_gui::render::Fonts;
 use amacs_proto::{
     ClientMsg, FileSpec, FrameRequest, InputEvent, MouseEvent, ServerMsg, SubpixelOrder, read_msg,
     socket_path, write_msg,
 };
 use anyhow::{Context, Result, anyhow, bail};
+use clipboard::{Reading, Selections, Which};
+use drop::{Drag, Dropped};
 use output::{Output, RendererKind};
 use smithay_client_toolkit::compositor::{CompositorHandler, CompositorState, FrameCallbackData};
 use smithay_client_toolkit::data_device_manager::DataDeviceManagerState;
-use smithay_client_toolkit::data_device_manager::data_device::{DataDevice, DataDeviceHandler};
-use smithay_client_toolkit::data_device_manager::data_offer::{DataOfferHandler, DragOffer};
-use smithay_client_toolkit::data_device_manager::data_source::CopyPasteSource;
+use smithay_client_toolkit::data_device_manager::data_device::DataDevice;
 use smithay_client_toolkit::dispatch2::Dispatch2;
 use smithay_client_toolkit::output::{OutputHandler, OutputState};
 use smithay_client_toolkit::primary_selection::PrimarySelectionManagerState;
 use smithay_client_toolkit::primary_selection::device::PrimarySelectionDevice;
-use smithay_client_toolkit::primary_selection::selection::PrimarySelectionSource;
 use smithay_client_toolkit::reexports::calloop::channel::{self, Channel};
 use smithay_client_toolkit::reexports::calloop::{EventLoop, LoopHandle};
 use smithay_client_toolkit::reexports::calloop_wayland_source::WaylandSource;
 use smithay_client_toolkit::reexports::client::globals::registry_queue_init;
-use smithay_client_toolkit::reexports::client::protocol::{
-    wl_data_device, wl_data_device_manager::DndAction,
-};
 use smithay_client_toolkit::reexports::client::protocol::{
     wl_keyboard, wl_output, wl_pointer, wl_seat, wl_surface,
 };
@@ -220,24 +217,14 @@ struct App {
     /// The serial of the last input event, which a compositor asks for
     /// before it lets a program set the clipboard.
     input_serial: u32,
-    /// What the editor made the clipboard, held until another program
-    /// takes the clipboard over: the source and the text it serves.
-    clipboard_source: Option<(CopyPasteSource, clipboard::ServedText)>,
-    primary_source: Option<(PrimarySelectionSource, clipboard::ServedText)>,
-    /// What was read of a selection that another program made: whether it
-    /// is the primary one, and its text.
-    selections: channel::Sender<(bool, Option<String>)>,
-    /// Where a drag of files from another program is, in surface units.
-    drag_at: (f64, f64),
-    /// The cell that the server was last told a drag is over, if the drag
-    /// offers files.
-    drag_cell: Option<(u16, u16)>,
-    /// What the drag carries and the type to ask for it by, if we take it.
-    drag_kind: Option<(dnd::Kind, &'static str)>,
-    /// The drop that is being read, until it is.
-    dropping: Option<DragOffer>,
-    /// What a thread has read of a drop: where, and the list of addresses.
-    dropped: channel::Sender<(u16, u16, dnd::Kind, String)>,
+    /// What the editor made the clipboard and the primary selection.
+    selections: Selections,
+    /// Where threads say what they read of another program's selection.
+    readings: channel::Sender<Reading>,
+    /// What another program drags over the window.
+    drag: Drag,
+    /// Where threads say what they read of a drop.
+    dropped: channel::Sender<Dropped>,
     /// Scrolling by a touchpad that has not yet come to a whole line, in
     /// pixels of the surface.
     scroll_rest: f64,
@@ -275,7 +262,8 @@ struct App {
 
 impl App {
     /// The cell of the frame that a place of the surface, in surface units,
-    /// is in.
+    /// is in: the pointer and a drag say where they are in those, and cells
+    /// are in pixels of the buffer.
     fn cell_at(&self, x: f64, y: f64) -> (u16, u16) {
         let scale = f64::from(self.scale) / f64::from(SCALE_DENOMINATOR);
         let (cell_w, cell_h) = self.output.cell_size();
@@ -284,26 +272,6 @@ impl App {
             index.min(u32::from(count.saturating_sub(1))) as u16
         };
         (cell(x, cell_w, self.grid.0), cell(y, cell_h, self.grid.1))
-    }
-
-    /// Tells the server what was dropped, once it has been read.
-    fn finish_drop(&mut self, col: u16, row: u16, kind: dnd::Kind, text: String) {
-        if let Some(offer) = self.dropping.take() {
-            offer.finish();
-            offer.destroy();
-        }
-        match kind {
-            dnd::Kind::Files => {
-                let paths = dnd::paths(&text);
-                if !paths.is_empty() {
-                    self.send(InputEvent::Drop { col, row, paths });
-                }
-            }
-            dnd::Kind::Text if !text.is_empty() => {
-                self.send(InputEvent::DropText { col, row, text });
-            }
-            dnd::Kind::Text => {}
-        }
     }
 
     fn send(&mut self, event: InputEvent) {
@@ -432,7 +400,14 @@ impl App {
                 primary,
                 text,
                 secret,
-            }) => self.set_selection(primary, text, secret),
+            }) => {
+                let which = if primary {
+                    Which::Primary
+                } else {
+                    Which::Clipboard
+                };
+                self.set_selection(which, text, secret);
+            }
             FromServer::Message(_) => {}
             FromServer::Closed => {
                 if self.exit.is_none() {
@@ -568,20 +543,20 @@ fn run() -> Result<ExitCode> {
         })
         .map_err(|error| anyhow!("cannot watch the server connection: {error}"))?;
 
-    let (dropped, drops): (_, Channel<(u16, u16, dnd::Kind, String)>) = channel::channel();
+    let (dropped, drops): (_, Channel<Dropped>) = channel::channel();
     loop_handle
         .insert_source(drops, |event, (), app| {
-            if let channel::Event::Msg((col, row, kind, text)) = event {
-                app.finish_drop(col, row, kind, text);
+            if let channel::Event::Msg(dropped) = event {
+                app.finish_drop(dropped);
             }
         })
         .map_err(|error| anyhow!("cannot watch what is dropped: {error}"))?;
 
-    let (selections, reported): (_, Channel<(bool, Option<String>)>) = channel::channel();
+    let (readings, read): (_, Channel<Reading>) = channel::channel();
     loop_handle
-        .insert_source(reported, |event, (), app| {
-            if let channel::Event::Msg((primary, text)) = event {
-                app.send_msg(ClientMsg::Selection { primary, text });
+        .insert_source(read, |event, (), app| {
+            if let channel::Event::Msg(reading) = event {
+                app.finish_reading(reading);
             }
         })
         .map_err(|error| anyhow!("cannot watch the selections: {error}"))?;
@@ -601,13 +576,9 @@ fn run() -> Result<ExitCode> {
         primary_manager: PrimarySelectionManagerState::bind(&globals, &qh).ok(),
         primary_device: None,
         input_serial: 0,
-        clipboard_source: None,
-        primary_source: None,
-        selections,
-        drag_at: (0.0, 0.0),
-        drag_cell: None,
-        drag_kind: None,
-        dropping: None,
+        selections: Selections::new(mime::own_type(&socket)),
+        readings,
+        drag: Drag::default(),
         dropped,
         scroll_rest: 0.0,
         press: None,
@@ -813,146 +784,6 @@ impl SeatHandler for App {
     fn remove_seat(&mut self, _: &WaylandConnection, _: &QueueHandle<Self>, _: wl_seat::WlSeat) {}
 }
 
-impl DataDeviceHandler for App {
-    fn enter(
-        &mut self,
-        _: &WaylandConnection,
-        _: &QueueHandle<Self>,
-        device: &wl_data_device::WlDataDevice,
-        x: f64,
-        y: f64,
-        _: &wl_surface::WlSurface,
-    ) {
-        self.drag_at = (x, y);
-        if self.accept_drag(device) {
-            self.drag_over();
-        }
-    }
-
-    fn leave(
-        &mut self,
-        _: &WaylandConnection,
-        _: &QueueHandle<Self>,
-        _: &wl_data_device::WlDataDevice,
-    ) {
-        // A drop is a leave too, but it ends what the hover showed.
-        if self.drag_cell.take().is_some() {
-            self.send(InputEvent::DropHover(None));
-        }
-    }
-
-    fn motion(
-        &mut self,
-        _: &WaylandConnection,
-        _: &QueueHandle<Self>,
-        _: &wl_data_device::WlDataDevice,
-        x: f64,
-        y: f64,
-    ) {
-        self.drag_at = (x, y);
-        if self.drag_cell.is_some() {
-            self.drag_over();
-        }
-    }
-
-    fn selection(
-        &mut self,
-        _: &WaylandConnection,
-        _: &QueueHandle<Self>,
-        _: &wl_data_device::WlDataDevice,
-    ) {
-        self.read_selection(false);
-    }
-
-    fn drop_performed(
-        &mut self,
-        _: &WaylandConnection,
-        _: &QueueHandle<Self>,
-        _: &wl_data_device::WlDataDevice,
-    ) {
-        let Some(offer) = self
-            .data_device
-            .as_ref()
-            .and_then(|device| device.data().drag_offer())
-        else {
-            return;
-        };
-        // The server ends what the hover showed when the files arrive.
-        self.drag_cell = None;
-        let Some((kind, mime)) = self.drag_kind.take() else {
-            return;
-        };
-        let Ok(mut pipe) = offer.receive(mime.to_owned()) else {
-            self.send(InputEvent::DropHover(None));
-            return;
-        };
-        let (col, row) = self.cell_at(self.drag_at.0, self.drag_at.1);
-        self.dropping = Some(offer);
-        let sender = self.dropped.clone();
-        // The source writes the list when it likes; the event loop does
-        // not wait for it.
-        std::thread::spawn(move || {
-            use std::io::Read;
-            let mut list = String::new();
-            let _ = pipe.read_to_string(&mut list);
-            let _ = sender.send((col, row, kind, list));
-        });
-    }
-}
-
-impl DataOfferHandler for App {
-    fn source_actions(
-        &mut self,
-        _: &WaylandConnection,
-        _: &QueueHandle<Self>,
-        _: &mut DragOffer,
-        _: DndAction,
-    ) {
-    }
-
-    fn selected_action(
-        &mut self,
-        _: &WaylandConnection,
-        _: &QueueHandle<Self>,
-        _: &mut DragOffer,
-        _: DndAction,
-    ) {
-    }
-}
-
-impl App {
-    /// Says that a drag of files is welcome here, and that they would be
-    /// copied. Returns whether it offers files or text.
-    fn accept_drag(&mut self, _: &wl_data_device::WlDataDevice) -> bool {
-        let Some(offer) = self
-            .data_device
-            .as_ref()
-            .and_then(|device| device.data().drag_offer())
-        else {
-            return false;
-        };
-        let chosen = offer.with_mime_types(dnd::choose);
-        offer.accept_mime_type(offer.serial, chosen.map(|(_, mime)| mime.to_owned()));
-        self.drag_kind = chosen;
-        if chosen.is_some() {
-            offer.set_actions(DndAction::Copy, DndAction::Copy);
-            // Over the frame, which shows where the drop would go.
-            self.drag_cell = Some((u16::MAX, u16::MAX));
-        }
-        chosen.is_some()
-    }
-
-    /// Tells the server which cell a drag of files is over, when that is
-    /// another than it was told.
-    fn drag_over(&mut self) {
-        let cell = self.cell_at(self.drag_at.0, self.drag_at.1);
-        if self.drag_cell != Some(cell) {
-            self.drag_cell = Some(cell);
-            self.send(InputEvent::DropHover(Some(cell)));
-        }
-    }
-}
-
 /// How many lines one notch of a mouse wheel scrolls.
 const WHEEL_LINES: i32 = 3;
 /// The number that the editor gives a button of a mouse, from the one
@@ -983,15 +814,7 @@ impl PointerHandler for App {
         events: &[PointerEvent],
     ) {
         for event in events {
-            // The pointer is in surface units; cells are in buffer pixels.
-            let scale = f64::from(self.scale) / f64::from(SCALE_DENOMINATOR);
-            let (cell_w, cell_h) = self.output.cell_size();
-            let cell = |position: f64, size: u32, count: u16| {
-                let index = (position.max(0.0) * scale / f64::from(size.max(1))) as u32;
-                index.min(u32::from(count.saturating_sub(1))) as u16
-            };
-            let col = cell(event.position.0, cell_w, self.grid.0);
-            let row = cell(event.position.1, cell_h, self.grid.1);
+            let (col, row) = self.cell_at(event.position.0, event.position.1);
             match &event.kind {
                 PointerEventKind::Axis { vertical, .. } => {
                     let lines = if vertical.value120 != 0 {
@@ -999,8 +822,11 @@ impl PointerHandler for App {
                     } else if vertical.discrete != 0 {
                         vertical.discrete * WHEEL_LINES
                     } else {
-                        // A touchpad: so many pixels, of which the part
-                        // that is no whole line is kept for the next time.
+                        // A touchpad: so many pixels of the surface, of
+                        // which the part that is no whole line is kept for
+                        // the next time. A cell is in pixels of the buffer.
+                        let scale = f64::from(self.scale) / f64::from(SCALE_DENOMINATOR);
+                        let (_, cell_h) = self.output.cell_size();
                         let line = f64::from(cell_h.max(1)) / scale;
                         self.scroll_rest += vertical.absolute;
                         let lines = (self.scroll_rest / line).trunc();

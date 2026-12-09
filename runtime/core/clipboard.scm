@@ -1,16 +1,16 @@
 ;;; The kill ring and the system clipboard.
 ;;;
-;;; Kills go to the clipboard, and what another program copied is yanked
-;;; with `C-y`. These options say how the two go together, as in Emacs.
+;;; Kills and copies go to the system clipboard, and what another program
+;;; copies goes on the kill ring as soon as it is copied, so that `C-y`
+;;; yanks it and the ring is a history of what was copied, here and
+;;; elsewhere. The window keeps the clipboard: with no window open there
+;;; is none, and kills stay on the ring.
 
 (define-option 'select-enable-clipboard #t
-  "Whether kills and copies go to the system clipboard and `C-y` yanks what another program put there.")
+  "Whether kills and copies go to the system clipboard, and what another program copies goes on the kill ring.")
 
 (define-option 'select-enable-primary #t
-  "Whether text selected with the pointer becomes the primary selection, which the middle button pastes.")
-
-(define-option 'save-interprogram-paste-before-kill #t
-  "Whether text that another program put on the clipboard is saved on the kill ring before a kill replaces it, so that `M-y` can still reach it.")
+  "Whether the region becomes the primary selection, which the middle button pastes: at once when it is made with the pointer, and after a moment when it is made with the keys.")
 
 (define-option 'kill-do-not-save-duplicates #t
   "Whether a kill or copy of text equal to the newest kill ring entry is left out of the ring.")

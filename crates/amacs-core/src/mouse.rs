@@ -5,7 +5,7 @@
 
 use std::ops::Range;
 
-use amacs_proto::{Key, KeyCode, Mods, MouseEvent, NamedKey};
+use amacs_proto::{DropKind, Key, KeyCode, Mods, MouseEvent, NamedKey};
 use amacs_text::Text;
 
 use crate::buffer::BufferId;
@@ -159,13 +159,14 @@ impl Editor {
         }
     }
 
-    /// Files that another program drags are over a cell, or have left the
-    /// frame. The window under them is selected, as the drop would select
-    /// it, and what its buffer binds to `<drop-hover>` shows where they would
-    /// go. The window that was selected before is selected again when they
-    /// are gone.
-    pub(crate) fn handle_drop_hover(&mut self, at: Option<(u16, u16)>) {
-        let Some((col, row)) = at else {
+    /// What another program drags is over a cell, or with `None` has left
+    /// the frame. The window under it is selected, as the drop would
+    /// select it, and what its buffer binds to `<drop-hover>`, or to
+    /// `<drop-text-hover>` for text, shows where the drop would go. The
+    /// window that was selected before is selected again when the drag is
+    /// gone.
+    pub(crate) fn handle_drop_hover(&mut self, at: Option<(u16, u16, DropKind)>) {
+        let Some((col, row, kind)) = at else {
             self.end_drop_hover();
             return;
         };
@@ -179,24 +180,25 @@ impl Editor {
             return;
         };
         let selected = self.selected();
-        if self.drop_restore.is_none() {
-            self.drop_restore = Some(selected);
-        }
+        self.frame_mut().drop_restore.get_or_insert(selected);
         self.frame_mut().selected = id;
-        let key = Key::named(NamedKey::DropHover);
+        let key = Key::named(match kind {
+            DropKind::Files => NamedKey::DropHover,
+            DropKind::Text => NamedKey::DropTextHover,
+        });
         if let Some(command) = self.key_binding(&[key]) {
             self.last_key = Some(key);
             self.execute(&command);
         }
     }
 
-    /// Ends what a drag of files showed: selects the window that was
-    /// selected before, if it is still there, and clears the echo area.
+    /// Ends what a drag showed: selects the window that was selected
+    /// before, if it is still there, and clears the echo area.
     fn end_drop_hover(&mut self) {
-        let Some(window) = self.drop_restore.take() else {
+        let Some(window) = self.frame_mut().drop_restore.take() else {
             return;
         };
-        if self.windows.contains_key(window) && self.frame().layout.leaves().contains(&window) {
+        if self.frame().layout.leaves().contains(&window) {
             self.frame_mut().selected = window;
         }
         self.frame_mut().echo = None;
@@ -206,19 +208,19 @@ impl Editor {
     /// selected, and what its buffer binds to `<drop>` takes the paths
     /// from `last-drop`.
     pub(crate) fn handle_drop(&mut self, col: u16, row: u16, paths: Vec<String>) {
-        if !paths.is_empty() {
-            self.drop_on(col, row, NamedKey::Drop, |ed| ed.last_drop = paths);
-        }
+        self.drop_on(col, row, NamedKey::Drop, |ed| ed.last_drop = paths);
     }
 
     /// Text dropped by another program: the same, for `<drop-text>` and
     /// `last-drop-text`.
     pub(crate) fn handle_drop_text(&mut self, col: u16, row: u16, text: String) {
-        if !text.is_empty() {
-            self.drop_on(col, row, NamedKey::DropText, |ed| ed.last_drop_text = text);
-        }
+        self.drop_on(col, row, NamedKey::DropText, |ed| ed.last_drop_text = text);
     }
 
+    /// A drop at a cell: ends what the drag showed, and runs what the
+    /// buffer of the window there binds to `key`, after `keep` has put
+    /// what was dropped where the command finds it. Where nothing takes
+    /// it, the window that was selected stays selected.
     fn drop_on(&mut self, col: u16, row: u16, key: NamedKey, keep: impl FnOnce(&mut Self)) {
         self.end_drop_hover();
         self.relayout();
@@ -226,6 +228,7 @@ impl Editor {
         self.mouse.cell = (col, row);
         self.mouse.mods = Mods::empty();
         if self.in_minibuffer() || self.key_prompt.is_some() {
+            self.message("Nothing can be dropped while a question is open");
             return;
         }
         let Some((id, _, _)) = self.window_at(col, row) else {
@@ -233,12 +236,19 @@ impl Editor {
         };
         self.frame_mut().echo = None;
         self.cancel_pending();
+        let before = self.selected();
         self.frame_mut().selected = id;
         let key = Key::named(key);
-        if let Some(command) = self.key_binding(&[key]) {
-            keep(self);
-            self.last_key = Some(key);
-            self.execute(&command);
+        match self.key_binding(&[key]) {
+            Some(command) => {
+                keep(self);
+                self.last_key = Some(key);
+                self.execute(&command);
+            }
+            None => {
+                self.frame_mut().selected = before;
+                self.message("Nothing here takes what was dropped");
+            }
         }
     }
 
@@ -379,7 +389,7 @@ pub(crate) fn mouse_drag_region(ed: &mut Editor) -> CmdResult {
 /// middle button does in other programs.
 pub(crate) fn mouse_yank_primary(ed: &mut Editor) -> CmdResult {
     let pos = ed.press()?.pos;
-    let Some(text) = ed.primary_selection().filter(|text| !text.is_empty()) else {
+    let Some(text) = ed.primary_selection().map(str::to_owned) else {
         return Err(CmdError::msg("No selection is available"));
     };
     ed.set_point(pos);

@@ -60,13 +60,15 @@ A keymap can have a default: `(define-key 'term-mode #t 'term-send-key)`
 runs the command for any single key that no active keymap binds, and
 `(last-key)` tells the command which key it was. Keys that the global map
 binds, such as `C-x C-f` and `M-x`, keep working; a mode that wants one of
-them binds it outright. A mode that binds `"<drop>"` gets files dropped on its window by another
-program, as a list of names from `(last-drop)`. Text dropped is for `"<drop-text>"` and `(last-drop-text)`, and by default it
-is inserted where it is dropped. `"<drop-hover>"` is run
-while they are dragged over the window, which is selected meanwhile and
-selected no more when they leave; a mode binds it to show where they would go,
-as a listing does. A mode that binds `"<paste>"` gets pasted text
-through `(last-paste)` instead of having it inserted. `(window-width)` and
+them binds it outright. A mode that binds `"<paste>"` gets pasted text
+through `(last-paste)` instead of having it inserted. A mode that binds
+`"<drop>"` gets the files that another program drops on its window, as a
+list of names from `(last-drop)`; text that is dropped is for
+`"<drop-text>"` and `(last-drop-text)`, and unless a mode binds that, it is
+inserted where it is dropped. While a drag is over a window, the window is
+selected, and no longer when the drag leaves; `"<drop-hover>"` is run then
+for files and `"<drop-text-hover>"` for text, which a mode binds to show
+where the drop would go, as a listing does. `(window-width)` and
 `(window-height)` are the size of the text area of a window.
 
 A command gets its prefix argument from `(prefix-arg)`, also when it is
@@ -732,7 +734,12 @@ visited, and its text is not given to language servers, formatters,
 spelling or `M-|`. `(read-passwd prompt)` asks for one without showing it.
 `(clipboard-set! text)` puts one on the system clipboard and not on the kill
 ring, with the hint to clipboard managers not to keep it, and
-`(clipboard-clear!)` takes it off again if it is still there;
+`(clipboard-clear!)` takes it off again if it is still there. Other text
+goes to the clipboard by way of the kill ring: `(kill-new text)` adds an
+entry, which the clipboard is given when the command is over,
+`(current-kill)` is the newest entry, `(kill-ring-entries)` all of them,
+newest first and with what other programs copied, and `(kill-ring-remove!
+index)` takes one off;
 `(run-after milliseconds thunk)` does that later, and `(cancel-timer!
 timer)` stops what it returned. `(random-bytes n)` gives numbers that are
 fit for passwords, which those of `random` are not. `run-process` takes

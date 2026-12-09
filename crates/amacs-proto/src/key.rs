@@ -58,9 +58,11 @@ pub enum NamedKey {
     /// Text was dropped on the frame by another program: a mode binds it
     /// to take the text, with `last-drop-text`.
     DropText,
-    /// Files or text that another program drags are over the window. It shows
-    /// where they would go: a mode binds it to say so.
+    /// Files that another program drags are over the window. A mode binds
+    /// it to show where they would go.
     DropHover,
+    /// The same for text that another program drags.
+    DropTextHover,
 }
 
 /// Makes the key of a kind that has a given number.
@@ -109,6 +111,7 @@ impl NamedKey {
         (NamedKey::Drop, "<drop>"),
         (NamedKey::DropText, "<drop-text>"),
         (NamedKey::DropHover, "<drop-hover>"),
+        (NamedKey::DropTextHover, "<drop-text-hover>"),
     ];
 }
 

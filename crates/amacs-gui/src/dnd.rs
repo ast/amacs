@@ -1,30 +1,29 @@
-//! What other programs drop on the window: the files that a drag offers as
-//! a `text/uri-list`.
+//! What other programs drop on the window: files, which a drag offers as
+//! a list of their addresses, and text.
 
-/// The type of what a drag of files offers.
-pub const URI_LIST: &str = "text/uri-list";
-/// The types of text that a drag offers, the one we like best first.
-const TEXT_TYPES: [&str; 2] = ["text/plain;charset=utf-8", "text/plain"];
+use amacs_proto::DropKind;
 
-/// What a drag carries.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Kind {
-    Files,
-    Text,
-}
+use crate::mime::{URI_LIST, text_type};
 
 /// What to take of the types that a drag offers, and by which type: files
 /// before text, since a drag of files from a file manager offers its names
 /// as text too.
-pub fn choose(offered: &[String]) -> Option<(Kind, &'static str)> {
-    let has = |wanted: &str| offered.iter().any(|offer| offer == wanted);
-    if has(URI_LIST) {
-        return Some((Kind::Files, URI_LIST));
+pub fn choose(offered: &[String]) -> Option<(DropKind, &'static str)> {
+    if offered.iter().any(|offer| offer == URI_LIST) {
+        return Some((DropKind::Files, URI_LIST));
     }
-    TEXT_TYPES
-        .into_iter()
-        .find(|wanted| has(wanted))
-        .map(|wanted| (Kind::Text, wanted))
+    text_type(offered).map(|wanted| (DropKind::Text, wanted))
+}
+
+/// What a list of addresses is as text, when none of them is a file that
+/// can be visited, as for a link dragged out of a browser: the addresses,
+/// one a line.
+pub fn addresses(list: &str) -> String {
+    list.lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// The paths of the local files in a `text/uri-list`: one address per line,
@@ -43,7 +42,20 @@ pub fn paths(list: &str) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Kind, choose, paths};
+    use amacs_proto::DropKind;
+
+    use super::{addresses, choose, paths};
+
+    #[test]
+    fn a_list_without_files_is_its_addresses_as_text() {
+        let list = "# from a browser\r\nhttps://example.org/a\r\nhttps://example.org/b\r\n";
+        assert_eq!(paths(list), Vec::<String>::new());
+        assert_eq!(
+            addresses(list),
+            "https://example.org/a\nhttps://example.org/b"
+        );
+        assert_eq!(addresses("\r\n# only a note\r\n"), "");
+    }
 
     fn offered(types: &[&str]) -> Vec<String> {
         types.iter().map(|t| (*t).to_owned()).collect()
@@ -53,11 +65,11 @@ mod tests {
     fn files_are_taken_before_text() {
         assert_eq!(
             choose(&offered(&["text/plain", "text/uri-list"])),
-            Some((Kind::Files, "text/uri-list"))
+            Some((DropKind::Files, "text/uri-list"))
         );
         assert_eq!(
             choose(&offered(&["text/plain", "text/plain;charset=utf-8"])),
-            Some((Kind::Text, "text/plain;charset=utf-8"))
+            Some((DropKind::Text, "text/plain;charset=utf-8"))
         );
         assert_eq!(choose(&offered(&["image/png"])), None);
     }

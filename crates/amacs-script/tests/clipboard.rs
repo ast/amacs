@@ -46,6 +46,62 @@ fn the_options_turn_the_primary_selection_and_the_clipboard_off() {
     assert_eq!(clipboard.1.borrow().as_deref(), None);
     h.keys("M-DEL");
     assert_eq!(clipboard.0.borrow().as_deref(), None);
+    // Nor does what another program copies come in.
+    h.session
+        .editor_mut()
+        .clipboard_copied(Some("theirs".to_owned()));
+    assert_eq!(h.eval("(kill-ring-entries)"), "(\"hello\")");
+
+    // On again, what was killed meanwhile is not sent after the fact: the
+    // clipboard is given what is killed from now on.
+    h.eval("(set-option! 'select-enable-clipboard #t)");
+    h.keys("C-f");
+    assert_eq!(clipboard.0.borrow().as_deref(), None);
+    h.keys("M-DEL");
+    assert_eq!(clipboard.0.borrow().as_deref(), Some(" "));
+}
+
+#[test]
+fn what_another_program_selects_is_what_the_middle_button_pastes() {
+    let mut h = Harness::new(40, 8);
+    let clipboard = FakeClipboard::for_editor(&mut h);
+    h.paste("hello world\n");
+    let select_hello = |h: &mut Harness| {
+        h.press("<mouse-1>", 0, 0)
+            .drag_to(5, 0)
+            .release(5, 0, Mods::empty());
+    };
+    select_hello(&mut h);
+    h.session
+        .editor_mut()
+        .primary_selected(Some("theirs".to_owned()));
+    h.press("<mouse-2>", 11, 0);
+    assert_eq!(h.text(), "hello worldtheirs\n");
+
+    // The same text selected here again is ours again: the other
+    // program's selection is not what stays.
+    *clipboard.1.borrow_mut() = None;
+    select_hello(&mut h);
+    assert_eq!(clipboard.1.borrow().as_deref(), Some("hello"));
+}
+
+#[test]
+fn a_secret_buffer_and_a_rectangle_are_not_made_the_primary_selection() {
+    let mut h = Harness::new(40, 8);
+    let clipboard = FakeClipboard::for_editor(&mut h);
+    h.paste("hello world\nsecond line\n");
+    // A rectangle is not the text between point and mark.
+    h.keys("M-< C-x SPC C-n C-f C-f");
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    h.redisplay();
+    assert_eq!(clipboard.1.borrow().as_deref(), None);
+    h.keys("C-g");
+
+    h.eval("(set-local! 'buffer-secret #t)");
+    h.press("<mouse-1>", 0, 0)
+        .drag_to(5, 0)
+        .release(5, 0, Mods::empty());
+    assert_eq!(clipboard.1.borrow().as_deref(), None);
 }
 
 #[test]

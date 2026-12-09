@@ -1,18 +1,27 @@
 //! The clipboard and the primary selection of the editor, held through the
-//! data device of the compositor.
+//! data devices of the compositor.
 //!
-//! What the editor kills is offered as a source that serves it until
-//! another program takes the selection over. What other programs copy is
-//! read as soon as the compositor says so and reported to the server, which
-//! keeps it for yanking. A copy that is marked as a secret, as password
-//! managers mark theirs, is not read.
+//! What the editor kills or selects is offered as a source that serves it
+//! until another program takes the selection over. What other programs
+//! copy or select is read as soon as the compositor says so and said to
+//! the server, which is how the editor has it for yanking. A selection of
+//! the editor's own, from this window or another one of the same server,
+//! carries a type that says so and is not read back.
 
 use std::io::{Read, Write};
 
-use smithay_client_toolkit::data_device_manager::WritePipe;
-use smithay_client_toolkit::data_device_manager::data_source::DataSourceHandler;
+use amacs_gui::mime::{SECRET_HINT, TEXT_TYPES, text_type};
+use amacs_proto::{ClientMsg, SELECTION_MAX};
+use smithay_client_toolkit::data_device_manager::data_offer::SelectionOffer;
+use smithay_client_toolkit::data_device_manager::data_source::{
+    CopyPasteSource, DataSourceHandler,
+};
+use smithay_client_toolkit::data_device_manager::{ReadPipe, WritePipe};
 use smithay_client_toolkit::primary_selection::device::PrimarySelectionDeviceHandler;
-use smithay_client_toolkit::primary_selection::selection::PrimarySelectionSourceHandler;
+use smithay_client_toolkit::primary_selection::offer::PrimarySelectionOffer;
+use smithay_client_toolkit::primary_selection::selection::{
+    PrimarySelectionSource, PrimarySelectionSourceHandler,
+};
 use smithay_client_toolkit::reexports::client::protocol::wl_data_device_manager::DndAction;
 use smithay_client_toolkit::reexports::client::protocol::wl_data_source::WlDataSource;
 use smithay_client_toolkit::reexports::client::{Connection as WaylandConnection, QueueHandle};
@@ -23,169 +32,187 @@ use smithay_client_toolkit::reexports::protocols::wp::primary_selection::zv1::cl
 
 use super::App;
 
-/// What password managers add to a copy that is not to be kept.
-const SECRET_HINT: &str = "x-kde-passwordManagerHint";
-/// The types that text is offered and taken as, the one we like best first.
-const TEXT_TYPES: [&str; 5] = [
-    "text/plain;charset=utf-8",
-    "text/plain",
-    "UTF8_STRING",
-    "STRING",
-    "TEXT",
-];
-/// More than this of a copy is not taken: it is not what a kill ring is for.
-const MAX_TEXT: u64 = 4 << 20;
-
-/// What a source of ours serves.
-pub struct ServedText {
-    text: String,
-    /// Whether it is marked as a secret.
-    secret: bool,
+/// Which of the system's two selections.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Which {
+    Clipboard,
+    Primary,
 }
 
-impl ServedText {
-    /// Writes what the type asks for to a program that pastes, on a thread
-    /// of its own: it reads when it likes.
-    fn serve(&self, mime: &str, mut pipe: WritePipe) {
-        let bytes = if mime == SECRET_HINT {
-            b"secret".to_vec()
-        } else {
-            self.text.clone().into_bytes()
-        };
-        std::thread::spawn(move || {
-            let _ = pipe.write_all(&bytes);
-        });
+/// What the window holds of the selections, and what it is reading of them.
+pub struct Selections {
+    /// The type that marks a selection as the editor's own.
+    own_type: String,
+    /// What the editor made the clipboard, for as long as it is: the
+    /// source, and the text that it serves.
+    clipboard: Option<(CopyPasteSource, String)>,
+    primary: Option<(PrimarySelectionSource, String)>,
+    /// How many times each selection has changed. A reading that ends
+    /// after the selection changed again is of what is no longer there.
+    changes: [u64; 2],
+}
+
+impl Selections {
+    pub fn new(own_type: String) -> Self {
+        Self {
+            own_type,
+            clipboard: None,
+            primary: None,
+            changes: [0; 2],
+        }
     }
 }
 
-fn offered_types(secret: bool) -> Vec<&'static str> {
-    let mut types = TEXT_TYPES.to_vec();
-    if secret {
-        types.push(SECRET_HINT);
-    }
-    types
+/// What a thread read of a selection that another program made.
+pub struct Reading {
+    which: Which,
+    /// The count of changes of the selection when the reading began.
+    change: u64,
+    text: Option<String>,
 }
 
-/// The type to read text by, if the offer has any and is not a secret.
-/// `Err` is a secret, which is not read; `Ok(None)` is no text.
-fn text_type(offered: &[String]) -> Result<Option<&'static str>, ()> {
-    if offered.iter().any(|offer| offer == SECRET_HINT) {
-        return Err(());
+/// What is offered as a selection by another program, whichever selection
+/// it is of.
+pub(super) trait Offered {
+    fn types(&self) -> Vec<String>;
+    fn pipe(&self, mime: &str) -> Option<ReadPipe>;
+}
+
+impl Offered for SelectionOffer {
+    fn types(&self) -> Vec<String> {
+        self.with_mime_types(<[String]>::to_vec)
     }
-    Ok(TEXT_TYPES
-        .into_iter()
-        .find(|wanted| offered.iter().any(|offer| offer == wanted)))
+
+    fn pipe(&self, mime: &str) -> Option<ReadPipe> {
+        self.receive(mime.to_owned()).ok()
+    }
+}
+
+impl Offered for PrimarySelectionOffer {
+    fn types(&self) -> Vec<String> {
+        self.with_mime_types(<[String]>::to_vec)
+    }
+
+    fn pipe(&self, mime: &str) -> Option<ReadPipe> {
+        self.receive(mime.to_owned()).ok()
+    }
+}
+
+/// Writes what a type asks for of a text of ours to the program that
+/// pastes, on a thread of its own: that program reads when it likes.
+fn serve(text: &str, mime: &str, mut pipe: WritePipe) {
+    let bytes = match mime {
+        SECRET_HINT => b"secret".to_vec(),
+        // The type that marks it as ours says so by being there.
+        mime if !TEXT_TYPES.contains(&mime) => Vec::new(),
+        _ => text.as_bytes().to_vec(),
+    };
+    std::thread::spawn(move || {
+        let _ = pipe.write_all(&bytes);
+    });
 }
 
 impl App {
     /// Makes this the clipboard, or the primary selection, as the server
-    /// asks; with no text, makes it hold nothing.
-    pub(super) fn set_selection(&mut self, primary: bool, text: Option<String>, secret: bool) {
+    /// asks; with no text, makes it hold nothing. A secret is marked by one
+    /// more type that it is offered as.
+    pub(super) fn set_selection(&mut self, which: Which, text: Option<String>, secret: bool) {
         let serial = self.input_serial;
-        if primary {
-            let (Some(manager), Some(device)) = (&self.primary_manager, &self.primary_device)
-            else {
-                return;
-            };
-            match text {
-                Some(text) => {
-                    let source = manager.create_selection_source(&self.qh, TEXT_TYPES);
-                    source.set_selection(device, serial);
-                    self.primary_source = Some((source, ServedText { text, secret }));
-                }
-                None => {
-                    device.unset_selection(serial);
-                    self.primary_source = None;
-                }
+        let held = &mut self.selections;
+        let types = TEXT_TYPES
+            .into_iter()
+            .chain([held.own_type.as_str()])
+            .chain(secret.then_some(SECRET_HINT));
+        match which {
+            Which::Clipboard => {
+                let (Some(manager), Some(device)) = (&self.data_device_manager, &self.data_device)
+                else {
+                    return;
+                };
+                held.clipboard = match text {
+                    Some(text) => {
+                        let source = manager.create_copy_paste_source(&self.qh, types);
+                        source.set_selection(device, serial);
+                        Some((source, text))
+                    }
+                    None => {
+                        device.unset_selection(serial);
+                        None
+                    }
+                };
             }
-        } else {
-            let (Some(manager), Some(device)) = (&self.data_device_manager, &self.data_device)
-            else {
-                return;
-            };
-            match text {
-                Some(text) => {
-                    let source = manager.create_copy_paste_source(&self.qh, offered_types(secret));
-                    source.set_selection(device, serial);
-                    self.clipboard_source = Some((source, ServedText { text, secret }));
-                }
-                None => {
-                    device.unset_selection(serial);
-                    self.clipboard_source = None;
-                }
+            Which::Primary => {
+                let (Some(manager), Some(device)) = (&self.primary_manager, &self.primary_device)
+                else {
+                    return;
+                };
+                held.primary = match text {
+                    Some(text) => {
+                        let source = manager.create_selection_source(&self.qh, types);
+                        source.set_selection(device, serial);
+                        Some((source, text))
+                    }
+                    None => {
+                        device.unset_selection(serial);
+                        None
+                    }
+                };
             }
         }
     }
 
-    /// Reads the selection that another program made and reports it.
-    pub(super) fn read_selection(&mut self, primary: bool) {
-        // The compositor may tell us of our own secret, which we know
-        // already: the server keeps it, and nothing is to be reported.
-        let own_secret = if primary {
-            self.primary_source
-                .as_ref()
-                .is_some_and(|(_, served)| served.secret)
-        } else {
-            self.clipboard_source
-                .as_ref()
-                .is_some_and(|(_, served)| served.secret)
-        };
-        let offered_secret = if primary {
-            self.primary_device
-                .as_ref()
-                .and_then(|device| device.data().selection_offer())
-                .is_some_and(|offer| offer.with_mime_types(|types| text_type(types).is_err()))
-        } else {
-            self.data_device
-                .as_ref()
-                .and_then(|device| device.data().selection_offer())
-                .is_some_and(|offer| offer.with_mime_types(|types| text_type(types).is_err()))
-        };
-        if own_secret && offered_secret {
+    /// Takes note that a selection changed, and unless it is the editor's
+    /// own, reads its text and says it to the server: `None` when it holds
+    /// no text that can be taken.
+    pub(super) fn read_selection(&mut self, which: Which, offer: Option<&dyn Offered>) {
+        let held = &mut self.selections;
+        held.changes[which as usize] += 1;
+        let change = held.changes[which as usize];
+        let types = offer.map(Offered::types).unwrap_or_default();
+        if types.contains(&held.own_type) {
             return;
         }
-        let sender = self.selections.clone();
+        let pipe = offer.and_then(|offer| offer.pipe(text_type(&types)?));
+        let sender = self.readings.clone();
         let report = move |text| {
-            let _ = sender.send((primary, text));
-        };
-        let pipe: Option<Box<dyn Read + Send>> = if primary {
-            self.primary_device
-                .as_ref()
-                .and_then(|device| device.data().selection_offer())
-                .and_then(|offer| match offer.with_mime_types(text_type) {
-                    Ok(Some(mime)) => offer
-                        .receive(mime.to_owned())
-                        .ok()
-                        .map(|pipe| Box::new(pipe) as Box<dyn Read + Send>),
-                    _ => None,
-                })
-        } else {
-            self.data_device
-                .as_ref()
-                .and_then(|device| device.data().selection_offer())
-                .and_then(|offer| match offer.with_mime_types(text_type) {
-                    Ok(Some(mime)) => offer
-                        .receive(mime.to_owned())
-                        .ok()
-                        .map(|pipe| Box::new(pipe) as Box<dyn Read + Send>),
-                    _ => None,
-                })
+            let _ = sender.send(Reading {
+                which,
+                change,
+                text,
+            });
         };
         let Some(pipe) = pipe else {
             report(None);
             return;
         };
-        // The program writes when it likes, and not more than we take.
+        // The program writes when it likes, and the event loop does not
+        // wait for it. More than a selection may be is not taken.
         std::thread::spawn(move || {
             let mut bytes = Vec::new();
-            let read = pipe.take(MAX_TEXT + 1).read_to_end(&mut bytes);
+            let read = pipe.take(SELECTION_MAX as u64 + 1).read_to_end(&mut bytes);
             let text = read
                 .ok()
-                .filter(|_| bytes.len() as u64 <= MAX_TEXT)
+                .filter(|_| bytes.len() <= SELECTION_MAX)
                 .and_then(|_| String::from_utf8(bytes).ok())
                 .filter(|text| !text.is_empty());
             report(text);
         });
+    }
+
+    /// Says to the server what was read of a selection, unless the
+    /// selection has changed again since the reading began.
+    pub(super) fn finish_reading(&mut self, reading: Reading) {
+        let Reading {
+            which,
+            change,
+            text,
+        } = reading;
+        if self.selections.changes[which as usize] == change {
+            self.send_msg(ClientMsg::Selection {
+                primary: which == Which::Primary,
+                text,
+            });
+        }
     }
 }
 
@@ -207,20 +234,20 @@ impl DataSourceHandler for App {
         mime: String,
         pipe: WritePipe,
     ) {
-        if let Some((ours, served)) = &self.clipboard_source
+        if let Some((ours, text)) = &self.selections.clipboard
             && ours.inner() == source
         {
-            served.serve(&mime, pipe);
+            serve(text, &mime, pipe);
         }
     }
 
     fn cancelled(&mut self, _: &WaylandConnection, _: &QueueHandle<Self>, source: &WlDataSource) {
-        if self
-            .clipboard_source
+        let held = &mut self.selections.clipboard;
+        if held
             .as_ref()
             .is_some_and(|(ours, _)| ours.inner() == source)
         {
-            self.clipboard_source = None;
+            *held = None;
         }
     }
 
@@ -245,7 +272,11 @@ impl PrimarySelectionDeviceHandler for App {
         _: &QueueHandle<Self>,
         _: &ZwpPrimarySelectionDeviceV1,
     ) {
-        self.read_selection(true);
+        let offer = self
+            .primary_device
+            .as_ref()
+            .and_then(|device| device.data().selection_offer());
+        self.read_selection(Which::Primary, offer.as_ref().map(|offer| offer as _));
     }
 }
 
@@ -258,10 +289,10 @@ impl PrimarySelectionSourceHandler for App {
         mime: String,
         pipe: WritePipe,
     ) {
-        if let Some((ours, served)) = &self.primary_source
+        if let Some((ours, text)) = &self.selections.primary
             && ours.inner() == source
         {
-            served.serve(&mime, pipe);
+            serve(text, &mime, pipe);
         }
     }
 
@@ -271,12 +302,12 @@ impl PrimarySelectionSourceHandler for App {
         _: &QueueHandle<Self>,
         source: &ZwpPrimarySelectionSourceV1,
     ) {
-        if self
-            .primary_source
+        let held = &mut self.selections.primary;
+        if held
             .as_ref()
             .is_some_and(|(ours, _)| ours.inner() == source)
         {
-            self.primary_source = None;
+            *held = None;
         }
     }
 }

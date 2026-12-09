@@ -361,6 +361,14 @@ if there is none. With a prefix argument, start another."
          (terminal-paste (or (last-paste) ""))]
         [else (error "The program of this terminal has ended")]))
 
+(define-command (term-drop-text)
+  "Send the text that another program dropped on the terminal to the
+program in it, as a paste."
+  (cond [(terminal-buffer?)
+         (%term-leave-copy-mode)
+         (terminal-paste (last-drop-text))]
+        [else (error "The program of this terminal has ended")]))
+
 (define-command (term-yank)
   "Send the last kill to the program in the terminal, as a paste."
   (cond [(terminal-buffer?)
@@ -414,6 +422,8 @@ copy mode."
 (define-key 'term-copy-mode "q" 'term-copy-mode)
 (define-key 'term-mode "<paste>" 'term-paste)
 (define-key 'term-char-mode "<paste>" 'term-paste)
+(define-key 'term-mode "<drop-text>" 'term-drop-text)
+(define-key 'term-char-mode "<drop-text>" 'term-drop-text)
 (%term-bind-keys!)
 (global-set-key "C-c v" 'term)
 (global-set-key "C-c V" 'term-other-window)

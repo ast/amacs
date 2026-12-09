@@ -51,8 +51,6 @@ impl Server {
             .env("HOME", dir)
             // A checkout names an init file for the servers started in it.
             .env_remove("AMACS_INIT")
-            // The server must not reach the clipboard of whoever runs the tests.
-            .env_remove("WAYLAND_DISPLAY")
             .stdin(Stdio::null())
             .stderr(Stdio::piped());
         command
@@ -942,35 +940,108 @@ impl Client {
 }
 
 #[test]
-fn a_client_that_owns_the_clipboard_is_told_what_is_killed_and_tells_what_is_copied() {
+fn a_client_that_keeps_the_clipboard_is_told_what_is_killed_and_tells_what_is_copied() {
     let server = Server::start();
     let mut client = Client::attach(&server, 40, 8, &[], false);
+    let set = |text: &str| ServerMsg::SetSelection {
+        primary: false,
+        text: Some(text.to_owned()),
+        secret: false,
+    };
 
-    // Without an owner there is no clipboard, and nothing is sent.
+    // Nobody keeps the clipboard: nothing is sent, and what a client that
+    // does not keep it says of it is not heeded.
     client.type_text("one two");
     assert!(client.keys_and_replies("M-DEL").is_empty());
-
-    client.send(ClientMsg::OwnsClipboard);
-    client.type_text(" three");
-    let replies = client.keys_and_replies("M-DEL");
-    assert!(
-        replies.contains(&ServerMsg::SetSelection {
-            primary: false,
-            text: Some("three".to_owned()),
-            secret: false,
-        }),
-        "{replies:?}"
+    client.send(ClientMsg::Selection {
+        primary: false,
+        text: Some("not heeded".to_owned()),
+    });
+    client.sync();
+    assert_eq!(
+        client.eval("(kill-ring-entries)"),
+        Ok("(\"two\")".to_owned())
     );
 
+    client.send(ClientMsg::OwnsClipboard);
+    client.type_text("three");
+    assert_eq!(client.keys_and_replies("M-DEL"), [set("three")]);
+    // Kills that follow each other are one entry, sent as it grows, and a
+    // command that kills nothing sends nothing.
+    assert_eq!(client.keys_and_replies("M-DEL"), [set("one three")]);
+    assert!(client.keys_and_replies("C-a").is_empty());
+
     // What another program copies is on the kill ring at once, not when
-    // it is yanked.
+    // it is yanked, and is not sent back.
     client.send(ClientMsg::Selection {
         primary: false,
         text: Some("from elsewhere".to_owned()),
     });
-    client.sync();
+    assert!(client.keys_and_replies("C-a").is_empty());
     assert_eq!(
         client.eval("(car (kill-ring-entries))"),
         Ok("\"from elsewhere\"".to_owned())
+    );
+
+    // A secret is said to be one, and is taken off again.
+    client.eval("(clipboard-set! \"hunter2\")").unwrap();
+    assert_eq!(
+        client.keys_and_replies("C-a"),
+        [ServerMsg::SetSelection {
+            primary: false,
+            text: Some("hunter2".to_owned()),
+            secret: true,
+        }]
+    );
+    client.eval("(clipboard-clear!)").unwrap();
+    assert_eq!(
+        client.keys_and_replies("C-a"),
+        [ServerMsg::SetSelection {
+            primary: false,
+            text: None,
+            secret: false,
+        }]
+    );
+}
+
+#[test]
+fn of_two_clients_that_keep_the_clipboard_the_one_that_last_had_input_is_asked() {
+    let server = Server::start();
+    let mut first = Client::attach(&server, 40, 8, &[], false);
+    let mut second = Client::attach(&server, 40, 8, &[], false);
+    first.send(ClientMsg::OwnsClipboard);
+    second.send(ClientMsg::OwnsClipboard);
+    first.sync();
+    second.sync();
+
+    second.type_text("word");
+    let replies = second.keys_and_replies("M-DEL");
+    assert!(
+        matches!(replies.as_slice(), [ServerMsg::SetSelection { .. }]),
+        "{replies:?}"
+    );
+    first.type_text("more");
+    let replies = first.keys_and_replies("M-DEL");
+    assert!(
+        matches!(replies.as_slice(), [ServerMsg::SetSelection { .. }]),
+        "{replies:?}"
+    );
+    // The second was sent nothing of the first one's kill.
+    assert!(second.keys_and_replies("C-a").is_empty());
+
+    // The one that is asked goes away: the other is asked from then on,
+    // also for what is killed in a frame that keeps no clipboard.
+    drop(first);
+    let mut terminal = Client::attach(&server, 40, 8, &[], false);
+    terminal.type_text("typed in a terminal");
+    terminal.keys("M-DEL");
+    let replies = second.keys_and_replies("C-a");
+    assert_eq!(
+        replies,
+        [ServerMsg::SetSelection {
+            primary: false,
+            text: Some("terminal".to_owned()),
+            secret: false,
+        }]
     );
 }

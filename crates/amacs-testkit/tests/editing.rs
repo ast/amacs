@@ -582,125 +582,199 @@ fn a_candidate_can_be_acted_on_instead_of_accepted() {
     assert!(!h.screen.row(14).contains("other"), "{}", h.screen.row(14));
 }
 
-/// A clipboard shared with the test, standing in for the system's.
+/// What the editor asked of the system's clipboard, for the test to look
+/// at. What other programs copy, the test says to the editor itself, as
+/// whoever keeps the clipboard does.
 #[derive(Clone, Default)]
-struct FakeClipboard(std::rc::Rc<std::cell::RefCell<Option<String>>>);
+struct FakeClipboard(std::rc::Rc<std::cell::RefCell<Asked>>);
+
+#[derive(Default)]
+struct Asked {
+    /// What the clipboard holds if nobody else copied since.
+    text: Option<String>,
+    /// Whether that was given as a secret.
+    secret: bool,
+    /// How many times the clipboard was given something.
+    sets: usize,
+    /// Whether nothing keeps the clipboard, as when no window is open.
+    absent: bool,
+}
+
+impl FakeClipboard {
+    fn text(&self) -> Option<String> {
+        self.0.borrow().text.clone()
+    }
+
+    fn sets(&self) -> usize {
+        self.0.borrow().sets
+    }
+}
 
 impl amacs_core::Clipboard for FakeClipboard {
-    fn set(&mut self, text: &str) {
-        *self.0.borrow_mut() = Some(text.to_owned());
+    fn available(&self) -> bool {
+        !self.0.borrow().absent
     }
 
-    fn get(&mut self) -> Option<String> {
-        self.0.borrow().clone()
+    fn set(&mut self, text: &str) {
+        let mut asked = self.0.borrow_mut();
+        asked.text = Some(text.to_owned());
+        asked.secret = false;
+        asked.sets += 1;
     }
+
+    fn set_secret(&mut self, text: &str) {
+        self.set(text);
+        self.0.borrow_mut().secret = true;
+    }
+
+    fn clear(&mut self) {
+        let mut asked = self.0.borrow_mut();
+        asked.text = None;
+        asked.secret = false;
+    }
+}
+
+/// An editor with a clipboard that the test can look at.
+fn with_clipboard() -> (Harness, FakeClipboard) {
+    let clipboard = FakeClipboard::default();
+    let mut h = harness();
+    h.editor.set_clipboard(Box::new(clipboard.clone()));
+    (h, clipboard)
+}
+
+#[test]
+fn kills_go_to_the_clipboard_once_each() {
+    let (mut h, clipboard) = with_clipboard();
+    h.type_text("one two").keys("M-DEL");
+    assert_eq!(clipboard.text().as_deref(), Some("two"));
+    h.keys("M-DEL");
+    assert_eq!(
+        clipboard.text().as_deref(),
+        Some("one two"),
+        "consecutive kills grow the entry"
+    );
+    assert_eq!(clipboard.sets(), 2);
+
+    // Commands that kill nothing give the clipboard nothing, and neither
+    // does yanking.
+    h.keys("C-y C-a C-e C-y");
+    assert_eq!(h.buffer_text(), "one twoone two");
+    assert_eq!(clipboard.sets(), 2);
+
+    // A copy of what is the newest entry already is given again: another
+    // program may have taken the clipboard since.
+    h.keys("C-x h M-w C-x h M-w");
+    assert_eq!(clipboard.sets(), 4);
+    assert_eq!(clipboard.text().as_deref(), Some("one twoone two"));
+}
+
+#[test]
+fn what_another_program_copies_is_on_the_kill_ring_at_once() {
+    let (mut h, clipboard) = with_clipboard();
+    h.type_text("mine").keys("M-DEL");
+    h.editor.clipboard_copied(Some("theirs".to_owned()));
+    assert_eq!(h.editor.kill_ring_entries(), ["theirs", "mine"]);
+    assert_eq!(clipboard.sets(), 1, "it is not given back to the clipboard");
+    h.keys("C-y");
+    assert_eq!(h.buffer_text(), "theirs");
+    h.keys("M-y");
+    assert_eq!(h.buffer_text(), "mine");
+
+    // Said again, as when a window gets the focus back, it is no new copy:
+    // an entry that was taken off the ring stays off.
+    h.editor.kill_ring_remove(0);
+    h.editor.clipboard_copied(Some("theirs".to_owned()));
+    assert_eq!(h.editor.kill_ring_entries(), ["mine"]);
+
+    // After a kill of ours, the same text copied elsewhere is a new copy.
+    h.keys("M-DEL");
+    h.editor.clipboard_copied(Some("theirs".to_owned()));
+    assert_eq!(h.editor.kill_ring_entries(), ["theirs", "mine"]);
+}
+
+#[test]
+fn a_kill_after_a_copy_elsewhere_is_not_joined_to_it() {
+    let (mut h, clipboard) = with_clipboard();
+    h.type_text("one two").keys("M-DEL");
+    // No command runs in the editor between the two kills.
+    h.editor.clipboard_copied(Some("theirs".to_owned()));
+    h.keys("M-DEL");
+    assert_eq!(h.editor.kill_ring_entries(), ["one ", "theirs", "two"]);
+    assert_eq!(clipboard.text().as_deref(), Some("one "));
 }
 
 #[test]
 fn a_secret_goes_to_the_clipboard_and_not_to_the_kill_ring() {
-    let clipboard = FakeClipboard::default();
     let mut h = harness();
     assert!(!h.editor.set_clipboard_secret("x"), "there is no clipboard");
+    let clipboard = FakeClipboard::default();
     h.editor.set_clipboard(Box::new(clipboard.clone()));
 
     h.type_text("word").keys("M-DEL");
     assert!(h.editor.set_clipboard_secret("hunter2"));
-    assert_eq!(clipboard.0.borrow().as_deref(), Some("hunter2"));
+    assert_eq!(clipboard.text().as_deref(), Some("hunter2"));
+    assert!(clipboard.0.borrow().secret, "it is said to be a secret");
     // The end of a command does not put the newest kill back over it.
     h.keys("C-f");
-    assert_eq!(clipboard.0.borrow().as_deref(), Some("hunter2"));
-    // Cleared, the clipboard holds nothing and the kill ring is as it was.
+    assert_eq!(clipboard.text().as_deref(), Some("hunter2"));
+    // Yanked here, it is what a paste anywhere gives, and it is on no ring.
+    h.keys("C-y");
+    assert_eq!(h.buffer_text(), "hunter2");
+    assert_eq!(h.editor.kill_ring_entries(), ["word"]);
+    // Cleared, the clipboard holds nothing and a yank gives the kill.
     assert!(h.editor.clear_clipboard_secret());
-    assert_eq!(clipboard.0.borrow().as_deref(), Some(""));
-    h.keys("C-y");
-    assert_eq!(h.buffer_text(), "word");
-
-    // Yanked in the editor meanwhile, it is on the kill ring until it is
-    // cleared.
-    h.editor.set_clipboard_secret("hunter2");
-    h.keys("C-y");
-    assert_eq!(h.buffer_text(), "wordhunter2");
-    assert!(h.editor.clear_clipboard_secret());
-    h.keys("C-y");
-    assert_eq!(h.buffer_text(), "wordhunter2word");
-
-    // What another program put on the clipboard meanwhile is left there.
-    h.editor.set_clipboard_secret("hunter2");
-    *clipboard.0.borrow_mut() = Some("theirs".to_owned());
-    assert!(!h.editor.clear_clipboard_secret());
-    assert_eq!(clipboard.0.borrow().as_deref(), Some("theirs"));
+    assert_eq!(clipboard.text(), None);
     assert!(
         !h.editor.clear_clipboard_secret(),
         "nothing is left to clear"
     );
+    h.keys("C-y");
+    assert_eq!(h.buffer_text(), "hunter2word");
+
+    // What another program copied meanwhile is left on the clipboard.
+    h.editor.set_clipboard_secret("hunter2");
+    h.editor.clipboard_copied(Some("theirs".to_owned()));
+    clipboard.0.borrow_mut().text = Some("theirs".to_owned());
+    assert!(!h.editor.clear_clipboard_secret());
+    assert_eq!(clipboard.text().as_deref(), Some("theirs"));
+
+    // And so is a kill of the editor's own.
+    h.editor.set_clipboard_secret("hunter2");
+    h.keys("M-DEL");
+    assert!(!h.editor.clear_clipboard_secret());
+    assert_eq!(clipboard.text().as_deref(), Some("hunter2word"));
 }
 
 #[test]
-fn kills_go_to_the_clipboard_and_foreign_text_can_be_yanked() {
-    let clipboard = FakeClipboard::default();
-    let mut h = harness();
-    h.editor.set_clipboard(Box::new(clipboard.clone()));
-
+fn without_anything_that_keeps_the_clipboard_kills_stay_on_the_ring() {
+    let (mut h, clipboard) = with_clipboard();
+    clipboard.0.borrow_mut().absent = true;
     h.type_text("one two").keys("M-DEL");
-    assert_eq!(clipboard.0.borrow().as_deref(), Some("two"));
-    h.keys("M-DEL");
-    assert_eq!(
-        clipboard.0.borrow().as_deref(),
-        Some("one two"),
-        "consecutive kills grow the entry"
-    );
-
-    h.keys("C-y C-y");
-    assert_eq!(
-        h.buffer_text(),
-        "one twoone two",
-        "yanking our own kill does not duplicate it"
-    );
-
-    // Another program copies something.
-    *clipboard.0.borrow_mut() = Some("from elsewhere".to_owned());
-    h.keys("SPC C-y");
-    assert_eq!(h.buffer_text(), "one twoone two from elsewhere");
-    h.keys("M-y");
-    assert_eq!(
-        h.buffer_text(),
-        "one twoone two one two",
-        "our kill is on the ring behind it"
-    );
-    assert_eq!(
-        clipboard.0.borrow().as_deref(),
-        Some("from elsewhere"),
-        "yanking does not copy"
-    );
+    assert_eq!(clipboard.sets(), 0);
+    assert!(!h.editor.set_clipboard_secret("x"));
+    h.keys("C-y");
+    assert_eq!(h.buffer_text(), "one two");
 }
 
 #[test]
-fn a_kill_does_not_lose_what_another_program_copied() {
-    let clipboard = FakeClipboard::default();
-    let mut h = harness();
-    h.editor.set_clipboard(Box::new(clipboard.clone()));
-
-    h.type_text("one two").keys("M-DEL");
-    *clipboard.0.borrow_mut() = Some("theirs".to_owned());
-    h.keys("M-DEL");
-    assert_eq!(clipboard.0.borrow().as_deref(), Some("one two"));
-    // Behind the kill, where `M-y` reaches it.
-    h.keys("C-y M-y");
-    assert_eq!(h.buffer_text(), "theirs");
+fn a_kill_too_long_for_the_clipboard_stays_on_the_ring() {
+    let (mut h, clipboard) = with_clipboard();
+    h.editor
+        .kill_new("x".repeat(amacs_proto::SELECTION_MAX + 1));
+    h.keys("C-f");
+    assert_eq!(clipboard.sets(), 0);
+    assert_eq!(h.editor.kill_ring_entries().len(), 1);
 }
 
 #[test]
 fn killing_the_same_text_twice_keeps_one_entry() {
     let mut h = harness();
     h.type_text("a").keys("M-DEL");
-    h.type_text("a").keys("M-DEL M-DEL");
     h.type_text("b").keys("M-DEL");
-    h.keys("C-y M-y M-y");
-    assert_eq!(
-        h.buffer_text(),
-        "b",
-        "b, a, then b again: a is on the ring once"
-    );
+    // The same text as the newest entry, killed by a command that does not
+    // follow a kill.
+    h.type_text("b").keys("M-DEL");
+    assert_eq!(h.editor.kill_ring_entries(), ["b", "a"]);
 }
 
 #[test]
@@ -710,4 +784,8 @@ fn append_next_kill_adds_to_the_newest_entry() {
     h.type_text("x y").keys("C-M-w M-DEL");
     h.keys("C-y");
     assert_eq!(h.buffer_text(), "one x ytwo");
+
+    // Not followed by a kill, it is forgotten.
+    h.keys("C-M-w M-b M-DEL");
+    assert_eq!(h.editor.kill_ring_entries(), ["x ", "ytwo"]);
 }

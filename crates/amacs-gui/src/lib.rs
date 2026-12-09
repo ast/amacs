@@ -6,4 +6,5 @@
 
 pub mod dnd;
 pub mod keys;
+pub mod mime;
 pub mod render;

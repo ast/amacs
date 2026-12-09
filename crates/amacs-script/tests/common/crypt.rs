@@ -115,7 +115,9 @@ pub fn quoted(path: &Path) -> String {
     format!("{:?}", path.display().to_string())
 }
 
-/// A clipboard that the test can look at, standing in for the system's.
+/// What the editor made the system's clipboard and, second, the primary
+/// selection, for the test to look at. What other programs copy, a test
+/// says to the editor itself, with `clipboard_copied`.
 #[derive(Clone, Default)]
 pub struct FakeClipboard(
     pub std::rc::Rc<std::cell::RefCell<Option<String>>>,
@@ -143,15 +145,11 @@ impl amacs_core::Clipboard for FakeClipboard {
         *self.0.borrow_mut() = Some(text.to_owned());
     }
 
-    fn get(&mut self) -> Option<String> {
-        self.0.borrow().clone()
+    fn clear(&mut self) {
+        *self.0.borrow_mut() = None;
     }
 
     fn set_primary(&mut self, text: &str) {
         *self.1.borrow_mut() = Some(text.to_owned());
-    }
-
-    fn get_primary(&mut self) -> Option<String> {
-        self.1.borrow().clone()
     }
 }

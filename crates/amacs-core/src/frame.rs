@@ -40,6 +40,10 @@ pub(crate) struct Frame {
     /// model has through the MCP server: nobody looks at it, and what is
     /// secret is neither drawn in it nor given to its keys.
     pub program: bool,
+    /// The window that was selected before a drag from another program
+    /// came over another one, which is selected again when the drag is
+    /// gone.
+    pub drop_restore: Option<WindowId>,
 }
 
 impl Editor {
@@ -68,6 +72,7 @@ impl Editor {
             minibuffer_buffer,
             input: InputState::default(),
             program: false,
+            drop_restore: None,
             layout: Layout::Leaf(selected),
             selected,
             minibuffer_window,

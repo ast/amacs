@@ -9,6 +9,7 @@ use amacs_text::{MarkerId, Text};
 use slotmap::SlotMap;
 
 use crate::buffer::{Buffer, BufferId};
+use crate::clipboard::Selections;
 use crate::commands;
 use crate::complete::CompletionState;
 use crate::completion::Waker;
@@ -106,9 +107,6 @@ pub enum KeyMeaning {
 
 /// How often files are checked for changes made by other programs.
 const AUTO_REVERT_INTERVAL: Duration = Duration::from_secs(5);
-/// How long the region has to be left alone before it becomes the primary
-/// selection, so that moving point with the keys does not make one per key.
-const PRIMARY_DELAY: Duration = Duration::from_millis(250);
 
 /// A question waiting for a single key.
 pub(crate) struct KeyPrompt {
@@ -116,36 +114,6 @@ pub(crate) struct KeyPrompt {
     answer: KeyAnswer,
     /// Promise to reject if the question is abandoned, when Scheme waits.
     pub(crate) promise: Option<u64>,
-}
-
-/// The system clipboard, as far as the kill ring is concerned. Kills are
-/// copied to it, and text that another program put there can be yanked.
-pub trait Clipboard {
-    fn set(&mut self, text: &str);
-    /// The clipboard's text, or `None` if it has none or cannot be read.
-    fn get(&mut self) -> Option<String>;
-    /// Puts a secret, such as a password, on the clipboard, with the hint
-    /// to programs that keep what was on it that this is not to be kept,
-    /// if the clipboard can give one.
-    fn set_secret(&mut self, text: &str) {
-        self.set(text);
-    }
-    /// Makes the clipboard hold nothing.
-    fn clear(&mut self) {
-        self.set("");
-    }
-    /// Whether there is anything that holds the clipboard now. Without it,
-    /// kills stay on the kill ring only.
-    fn available(&self) -> bool {
-        true
-    }
-    /// Makes text the primary selection, which the middle button pastes,
-    /// where there is one.
-    fn set_primary(&mut self, _text: &str) {}
-    /// The primary selection, if there is one and it holds text.
-    fn get_primary(&mut self) -> Option<String> {
-        None
-    }
 }
 
 /// Something the editor did that its host has to act on.
@@ -247,9 +215,6 @@ pub struct Editor {
     pub(crate) last_drop: Vec<String>,
     /// The text last dropped on a window.
     pub(crate) last_drop_text: String,
-    /// The window that was selected before a drag of files came over
-    /// another, which is selected again when the drag is gone.
-    pub(crate) drop_restore: Option<WindowId>,
     /// What each window showed and how much of it, at the last layout, to
     /// tell when a size changes.
     window_sizes: HashMap<WindowId, (BufferId, usize, usize)>,
@@ -276,17 +241,8 @@ pub struct Editor {
     pub(crate) parse_in_background: bool,
     /// When to show the keys that can follow the pending prefix.
     key_hint_due: Option<Instant>,
-    clipboard: Option<Box<dyn Clipboard>>,
-    /// The kill ring head when it and the clipboard last agreed.
-    clipboard_synced: Option<String>,
-    /// What the editor last made the primary selection.
-    primary_synced: Option<String>,
-    /// When the active region becomes the primary selection, if it is left
-    /// as it is until then.
-    primary_due: Option<Instant>,
-    /// The secret that the editor put on the clipboard, until it is
-    /// cleared from there.
-    clipboard_secret: Option<String>,
+    /// The clipboard and the primary selection of the system.
+    pub(crate) selections: Selections,
     /// The keys of the files that Scheme reads and writes: media types,
     /// which have a slash, and the ends of names. See
     /// `define-file-handler`.
@@ -354,7 +310,6 @@ impl Editor {
             last_paste: None,
             last_drop: Vec::new(),
             last_drop_text: String::new(),
-            drop_restore: None,
             window_sizes: HashMap::new(),
             this_command: None,
             last_command: None,
@@ -368,11 +323,7 @@ impl Editor {
             waker: Arc::new(|| {}),
             parse_in_background: false,
             key_hint_due: None,
-            clipboard: None,
-            clipboard_synced: None,
-            primary_synced: None,
-            primary_due: None,
-            clipboard_secret: None,
+            selections: Selections::default(),
             file_handler_keys: Vec::new(),
             file_viewer_keys: Vec::new(),
             keep_goal: false,
@@ -536,20 +487,16 @@ impl Editor {
             self.window_mut().goal_col = None;
         }
         // A hook or a timer that runs between two commands does not end
-        // the kill that came before, nor the yank that `M-y` follows.
+        // the kill that came before, nor the yank that `M-y` follows, and
+        // is not itself what the next command follows.
         if is_command {
             self.kill_ring.end_command();
+            self.schedule_primary();
+        } else {
+            self.kill_ring.end_callback();
         }
         self.configure_kill_ring();
         self.export_kill();
-        // A region made with the keys is the primary selection once it has
-        // stood still for a moment, as with `select-active-regions`.
-        if is_command {
-            self.primary_due = (self.clipboard.is_some()
-                && self.buffer().mark_active
-                && self.bool_option("select-enable-primary", true))
-            .then(|| Instant::now() + PRIMARY_DELAY);
-        }
         self.sync_minibuffer(Instant::now());
         // A command run from within another, as with M-x, has already been
         // recorded as the last command.
@@ -1025,17 +972,14 @@ impl Editor {
             self.show_key_hint();
         }
         self.held_notice_poll(now);
-        if self.primary_due.is_some_and(|due| due <= now) {
-            self.primary_due = None;
-            self.export_primary();
-        }
+        self.primary_poll(now);
     }
 
     /// When [`Editor::poll`] next has something to do, if it does.
     pub fn next_deadline(&self) -> Option<Instant> {
         [
             self.key_hint_due,
-            self.primary_due,
+            self.selections.primary_due(),
             self.minibuffer_deadline(),
             self.completion.due,
             self.lsp.idle_due,
@@ -1314,173 +1258,6 @@ impl Editor {
             .ok_or_else(|| CmdError::msg("The mark is not set now, so there is no region"))?;
         let point = self.point();
         Ok(mark.min(point)..mark.max(point))
-    }
-
-    /// Connects the kill ring to the system clipboard.
-    pub fn set_clipboard(&mut self, clipboard: Box<dyn Clipboard>) {
-        self.clipboard = Some(clipboard);
-    }
-
-    fn bool_option(&self, name: &str, default: bool) -> bool {
-        match self.global_option(name) {
-            Some(Value::Bool(value)) => value,
-            _ => default,
-        }
-    }
-
-    /// Gives the kill ring the settings of its options.
-    fn configure_kill_ring(&mut self) {
-        let max = match self.global_option("kill-ring-max") {
-            Some(Value::Int(max)) => usize::try_from(max).unwrap_or(0),
-            _ => 0,
-        };
-        let no_duplicates = self.bool_option("kill-do-not-save-duplicates", true);
-        self.kill_ring.configure(max, no_duplicates);
-    }
-
-    /// Copies the newest kill to the clipboard if it is new since the last
-    /// time the two agreed. Text that another program put there meanwhile
-    /// is first saved on the kill ring, behind the kill, so that the kill
-    /// does not lose it (`save-interprogram-paste-before-kill`).
-    fn export_kill(&mut self) {
-        if !self.bool_option("select-enable-clipboard", true) {
-            return;
-        }
-        let save = self.bool_option("save-interprogram-paste-before-kill", true);
-        let Some(clipboard) = &mut self.clipboard else {
-            return;
-        };
-        let Some(head) = self.kill_ring.head() else {
-            return;
-        };
-        if Some(head) == self.clipboard_synced.as_deref() {
-            return;
-        }
-        if save
-            && let Some(theirs) = clipboard.get()
-            && Some(theirs.as_str()) != self.clipboard_synced.as_deref()
-            && Some(theirs.as_str()) != self.clipboard_secret.as_deref()
-        {
-            self.kill_ring.push_behind(theirs);
-        }
-        let Some(head) = self.kill_ring.head().map(str::to_owned) else {
-            return;
-        };
-        if let Some(clipboard) = &mut self.clipboard {
-            clipboard.set(&head);
-        }
-        self.clipboard_synced = Some(head);
-    }
-
-    /// Makes the region the primary selection, as selecting with the
-    /// pointer does, if it is not that already.
-    pub(crate) fn export_primary(&mut self) {
-        if self.clipboard.is_none() || !self.bool_option("select-enable-primary", true) {
-            return;
-        }
-        let Ok(region) = self.region() else {
-            return;
-        };
-        if region.is_empty() || !self.buffer().mark_active {
-            return;
-        }
-        let text = self.text().slice(region);
-        if self.primary_synced.as_deref() != Some(text.as_str())
-            && let Some(clipboard) = &mut self.clipboard
-        {
-            clipboard.set_primary(&text);
-            self.primary_synced = Some(text);
-        }
-    }
-
-    /// The primary selection, which the middle button pastes.
-    pub(crate) fn primary_selection(&mut self) -> Option<String> {
-        self.clipboard.as_mut()?.get_primary()
-    }
-
-    /// Puts the clipboard's text on the kill ring if another program put it
-    /// there, so that the next yank inserts it.
-    pub(crate) fn import_clipboard(&mut self) {
-        let Some(text) = self
-            .clipboard
-            .as_mut()
-            .and_then(|clipboard| clipboard.get())
-        else {
-            return;
-        };
-        if !self.bool_option("select-enable-clipboard", true) {
-            return;
-        }
-        if !text.is_empty() && self.kill_ring.head() != Some(text.as_str()) {
-            self.kill_ring.push(text.clone());
-        }
-        self.clipboard_synced = Some(text);
-    }
-
-    /// Puts a secret, such as a password, on the clipboard and not on the
-    /// kill ring. Returns whether there is a clipboard to put it on.
-    pub fn set_clipboard_secret(&mut self, text: &str) -> bool {
-        let Some(clipboard) = self
-            .clipboard
-            .as_mut()
-            .filter(|clipboard| clipboard.available())
-        else {
-            return false;
-        };
-        clipboard.set_secret(text);
-        // The two agree, as far as kills are concerned: the secret is not
-        // overwritten by the newest kill at the end of the command.
-        self.clipboard_synced = self.kill_ring.head().map(str::to_owned);
-        self.clipboard_secret = Some(text.to_owned());
-        true
-    }
-
-    /// Takes the secret that [`Editor::set_clipboard_secret`] put on the
-    /// clipboard off it, if it is still what the clipboard holds, and off
-    /// the kill ring, where a yank in the editor has put it. Returns
-    /// whether the clipboard was cleared.
-    pub fn clear_clipboard_secret(&mut self) -> bool {
-        let Some(secret) = self.clipboard_secret.take() else {
-            return false;
-        };
-        self.kill_ring.forget(&secret);
-        let Some(clipboard) = &mut self.clipboard else {
-            return false;
-        };
-        if clipboard.get().as_deref() != Some(secret.as_str()) {
-            return false;
-        }
-        clipboard.clear();
-        self.clipboard_synced = self.kill_ring.head().map(str::to_owned);
-        true
-    }
-
-    /// Puts text on the kill ring as a new entry.
-    pub fn kill_new(&mut self, text: String) {
-        self.kill_ring.push(text);
-    }
-
-    /// Another program copied something: puts it on the kill ring now, as
-    /// a yank would, so that the ring is a history of what was copied.
-    pub fn clipboard_changed(&mut self) {
-        self.import_clipboard();
-    }
-
-    /// The entries of the kill ring, newest first.
-    pub fn kill_ring_entries(&mut self) -> Vec<String> {
-        self.import_clipboard();
-        self.kill_ring.entries().map(str::to_owned).collect()
-    }
-
-    /// Takes the entry at an index, newest first, off the kill ring.
-    pub fn kill_ring_remove(&mut self, index: usize) {
-        self.kill_ring.remove(index);
-    }
-
-    /// The newest kill ring entry.
-    pub fn current_kill(&mut self) -> Option<String> {
-        self.import_clipboard();
-        self.kill_ring.current().map(str::to_owned)
     }
 
     /// What a key sequence does in the current buffer.

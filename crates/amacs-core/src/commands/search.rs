@@ -197,7 +197,6 @@ pub fn yank_pop(ed: &mut Editor) -> CmdResult {
         return super::edit::yank_pop(ed);
     }
     ed.forbid_in_minibuffer()?;
-    ed.import_clipboard();
     let candidates: Vec<Candidate> = ed
         .kill_ring
         .entries()

@@ -15,6 +15,11 @@ use crate::{DrawOp, InputEvent};
 /// Changes whenever a message changes shape. Client and server must agree.
 pub const PROTOCOL_VERSION: u32 = 13;
 
+/// The most bytes of text that the clipboard or the primary selection is
+/// given, taken from, or that a drop of text carries. A kill ring is not
+/// for more, and a message has a largest size.
+pub const SELECTION_MAX: usize = 4 << 20;
+
 /// Larger messages are refused, so that a corrupt length cannot make the
 /// reader allocate without bound.
 const MAX_MESSAGE: usize = 64 * 1024 * 1024;
@@ -59,6 +64,8 @@ pub enum FrameRequest {
     Headless { cols: u16, rows: u16 },
 }
 
+/// As with [`ServerMsg`], a message says which it is by its place in this
+/// list: `Hello` stays the first, and what is new goes at the end.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ClientMsg {
     /// Always the first message.
@@ -85,8 +92,9 @@ pub enum ClientMsg {
     /// say it.
     OwnsClipboard,
     /// Another program made this the clipboard, or the primary selection
-    /// if `primary`: its text, or `None` if it holds none or is cleared, or
-    /// is marked as a secret that is not to be kept.
+    /// if `primary`: its text, or `None` if it holds no text that can be
+    /// taken. Not sent for what the editor itself put there. Heeded only
+    /// from a client that said [`ClientMsg::OwnsClipboard`].
     Selection { primary: bool, text: Option<String> },
 }
 
@@ -122,8 +130,16 @@ impl SubpixelOrder {
     }
 }
 
+/// A message says which it is by its place in this list. `Exit` is the
+/// first and stays the first, so that a client of another version can read
+/// why it is turned away; what is new goes at the end.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ServerMsg {
+    /// The client is done and should exit with this status.
+    Exit {
+        message: Option<String>,
+        status: u8,
+    },
     /// The client has a frame: it must send input and apply draw operations.
     /// The font is what the user configured, for clients that draw text
     /// themselves. The size is in pixels. `gpu` says that the user would
@@ -151,16 +167,11 @@ pub enum ServerMsg {
     /// Make this text the clipboard, or the primary selection if `primary`,
     /// or with `None` hold nothing. A `secret`, such as a password, is
     /// marked so that programs that keep a history of the clipboard leave it
-    /// out.
+    /// out. Sent only to a client that said [`ClientMsg::OwnsClipboard`].
     SetSelection {
         primary: bool,
         text: Option<String>,
         secret: bool,
-    },
-    /// The client is done and should exit with this status.
-    Exit {
-        message: Option<String>,
-        status: u8,
     },
 }
 

@@ -1610,21 +1610,23 @@ a program that computes on the CPU, as llvmpipe is on a machine without a
 GPU. Asked for by the flag or the environment, that one is used anyway.
 
 The Wayland window keeps the system clipboard and the primary selection for
-the server, through the compositor's data device, for terminal frames too: a
-kill is copied, and what another program copies is on the kill ring as soon
-as it is copied, so that `C-c y` is a history of what was copied. A copy that
-is marked as a secret, as password managers mark theirs, is not taken, and a
-password that the editor copies is marked in the same way. Without a window
-there is no system clipboard and kills stay on the kill ring.
+the server, through the compositor's data devices, for terminal frames too.
+A kill or a copy goes to the clipboard, and what another program copies goes
+on the kill ring as soon as it is copied: `C-y` yanks it, and a kill after
+it does not lose it, since `M-y` still finds it. A password that the editor
+copies from the password store is marked as password managers mark theirs,
+so that programs with a history of the clipboard leave it out. Without a
+window there is no system clipboard and kills stay on the kill ring. A kill
+of more than 4 MiB stays there too.
 
-As in Emacs, a kill does not lose what another program had copied: it is
-saved on the kill ring, behind the kill, where `M-y` finds it
-(`save-interprogram-paste-before-kill`). Text selected with the pointer is
-the primary selection, and the middle button pastes it where it is
-pressed (`select-enable-primary`). `C-M-w` makes the next kill add to the
-newest entry. `C-c y` shows the whole kill ring in a buffer, with what other
-programs copied among it: `RET` inserts an entry, `d` takes it off. A kill of text equal to the newest entry is not saved twice
-(`kill-do-not-save-duplicates`), and `kill-ring-max` and
+The region is the primary selection, which the middle button pastes where
+it is pressed: at once when it is made with the pointer, and after a moment
+when it is made with the keys (`select-enable-primary`). `C-M-w` makes the
+next kill add to the newest entry. `C-c y` shows the kill ring in a buffer,
+newest first and with what other programs copied in it, the first lines of
+each entry (`kill-ring-browser-lines`): `RET` inserts the entry where point
+was, `d` takes it off the ring. A kill of text equal to the newest entry is
+not saved twice (`kill-do-not-save-duplicates`), and `kill-ring-max` and
 `select-enable-clipboard` are options too.
 
 A click puts point there and selects the window, and the wheel scrolls the
@@ -1640,8 +1642,10 @@ held, so modes and the init file bind them as they bind other keys:
 Files dragged from another program onto the window are visited, or, over a
 listing, copied into its directory: `<drop>` is the key that a mode binds to
 take them, with `(last-drop)`. Text dragged from another program is inserted
-where it is dropped. While they are over the window, it is the
-selected one, and over a listing the directory they would go to is shown.
+where it is dropped, and in a terminal it goes to the program there; a link
+from a browser is dropped as its address. While a drag is over a window,
+that window is the selected one, and over a listing the directory that
+files would go to is shown.
 
 Not there yet: the mouse in the terminal, dragging out to other
 programs, input methods and compose

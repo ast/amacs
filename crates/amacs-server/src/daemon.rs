@@ -66,9 +66,10 @@ struct Server {
     session: Session,
     conns: HashMap<ConnId, Conn>,
     clipboard: ClipboardLink,
-    /// The client that last had input, which is the one that may set the
-    /// clipboard: a compositor only lets a program that was given input.
-    last_input: Option<ConnId>,
+    /// The client that is asked to set the clipboard: of those that keep
+    /// it, the one that last had input, since a compositor lets a program
+    /// set it only on the strength of input that it was given.
+    clipboard_keeper: Option<ConnId>,
 }
 
 /// The listening socket, removed again on drop if this process created it.
@@ -225,7 +226,7 @@ pub fn run(options: &Options) -> Result<ExitCode> {
         session,
         conns: HashMap::new(),
         clipboard,
-        last_input: None,
+        clipboard_keeper: None,
     };
     let mut last_auto_save = Instant::now();
     let mut last_message = Instant::now();
@@ -349,8 +350,11 @@ impl Server {
         if conn.owns_clipboard {
             self.clipboard.owner_gone();
         }
-        if self.last_input == Some(id) {
-            self.last_input = None;
+        if self.clipboard_keeper == Some(id) {
+            self.clipboard_keeper = self
+                .conns
+                .iter()
+                .find_map(|(id, conn)| conn.owns_clipboard.then_some(*id));
         }
         let _ = conn.out.send(ServerMsg::Exit { message, status });
         let mut editor = self.session.editor_mut();
@@ -461,16 +465,24 @@ impl Server {
                     && !std::mem::replace(&mut conn.owns_clipboard, true)
                 {
                     self.clipboard.owner_connected();
+                    self.clipboard_keeper.get_or_insert(id);
                 }
             }
+            // Only a client that keeps the clipboard knows what is on it.
             ClientMsg::Selection { primary, text } => {
-                self.clipboard.reported(primary, text);
-                if !primary {
-                    self.session.editor_mut().clipboard_changed();
+                if self.conns.get(&id).is_some_and(|conn| conn.owns_clipboard) {
+                    let mut editor = self.session.editor_mut();
+                    if primary {
+                        editor.primary_selected(text);
+                    } else {
+                        editor.clipboard_copied(text);
+                    }
                 }
             }
             ClientMsg::Input(event) => {
-                self.last_input = Some(id);
+                if self.conns.get(&id).is_some_and(|conn| conn.owns_clipboard) {
+                    self.clipboard_keeper = Some(id);
+                }
                 if let Some(frame) = frame {
                     let before = self.current_frame();
                     self.session.handle_frame_event(frame, event);
@@ -592,22 +604,11 @@ impl Server {
                 }
             }
         }
-        // What the editor put on the clipboard goes to the client that
-        // keeps it: the one that last had input, else any.
-        let outbox = self.clipboard.take_outbox();
-        if !outbox.is_empty() {
-            let owner = self
-                .last_input
-                .filter(|id| self.conns.get(id).is_some_and(|conn| conn.owns_clipboard))
-                .or_else(|| {
-                    self.conns
-                        .iter()
-                        .find_map(|(id, conn)| conn.owns_clipboard.then_some(*id))
-                });
-            if let Some(owner) = owner {
-                for message in outbox {
-                    self.send(owner, message);
-                }
+        // What the editor killed or selected goes to the client that
+        // keeps the clipboard.
+        for request in self.clipboard.take_requests().collect::<Vec<_>>() {
+            if let Some(keeper) = self.clipboard_keeper {
+                self.send(keeper, request);
             }
         }
         // Finishing a client can release others' waiters only through the
