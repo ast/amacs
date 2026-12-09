@@ -134,6 +134,11 @@ pub trait Clipboard {
     fn clear(&mut self) {
         self.set("");
     }
+    /// Whether there is anything that holds the clipboard now. Without it,
+    /// kills stay on the kill ring only.
+    fn available(&self) -> bool {
+        true
+    }
     /// Makes text the primary selection, which the middle button pastes,
     /// where there is one.
     fn set_primary(&mut self, _text: &str) {}
@@ -1415,7 +1420,11 @@ impl Editor {
     /// Puts a secret, such as a password, on the clipboard and not on the
     /// kill ring. Returns whether there is a clipboard to put it on.
     pub fn set_clipboard_secret(&mut self, text: &str) -> bool {
-        let Some(clipboard) = &mut self.clipboard else {
+        let Some(clipboard) = self
+            .clipboard
+            .as_mut()
+            .filter(|clipboard| clipboard.available())
+        else {
             return false;
         };
         clipboard.set_secret(text);
@@ -1449,6 +1458,12 @@ impl Editor {
     /// Puts text on the kill ring as a new entry.
     pub fn kill_new(&mut self, text: String) {
         self.kill_ring.push(text);
+    }
+
+    /// Another program copied something: puts it on the kill ring now, as
+    /// a yank would, so that the ring is a history of what was copied.
+    pub fn clipboard_changed(&mut self) {
+        self.import_clipboard();
     }
 
     /// The entries of the kill ring, newest first.

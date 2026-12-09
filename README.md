@@ -204,7 +204,6 @@ them:
 | ---------------------------------------------------- | -------------------------------------------------------------- |
 | `rg` (ripgrep)                                       | Listing and searching the files of a project                   |
 | `git`                                                | The git views and the marks in the gutter                      |
-| `wl-copy`, `wl-paste`                                | The system clipboard                                           |
 | `direnv`                                             | The environment of a project's language servers and formatters |
 | Language servers and formatters                      | See "Language servers"                                         |
 | `claude-agent-acp`                                   | Claude Code as a coding agent                                  |
@@ -1608,9 +1607,13 @@ and for one window, whatever the option says:
 It says on standard error which GPU it draws with, or that it draws on the
 CPU after all and why, as when there is no Vulkan.
 
-The server reaches the system clipboard through `wl-copy` and `wl-paste`, for
-terminal frames too: a kill is copied, and `C-y` yanks what another program
-copied last. This needs `WAYLAND_DISPLAY` in the server's environment.
+The Wayland window keeps the system clipboard and the primary selection for
+the server, through the compositor's data device, for terminal frames too: a
+kill is copied, and what another program copies is on the kill ring as soon
+as it is copied, so that `C-c y` is a history of what was copied. A copy that
+is marked as a secret, as password managers mark theirs, is not taken, and a
+password that the editor copies is marked in the same way. Without a window
+there is no system clipboard and kills stay on the kill ring.
 
 As in Emacs, a kill does not lose what another program had copied: it is
 saved on the kill ring, behind the kill, where `M-y` finds it

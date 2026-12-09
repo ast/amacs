@@ -3,6 +3,7 @@
 //! The window is a thin client. It sends key presses and its size in
 //! character cells to the server and draws what the server sends back.
 
+mod clipboard;
 mod output;
 mod present;
 
@@ -27,8 +28,12 @@ use smithay_client_toolkit::compositor::{CompositorHandler, CompositorState, Fra
 use smithay_client_toolkit::data_device_manager::DataDeviceManagerState;
 use smithay_client_toolkit::data_device_manager::data_device::{DataDevice, DataDeviceHandler};
 use smithay_client_toolkit::data_device_manager::data_offer::{DataOfferHandler, DragOffer};
+use smithay_client_toolkit::data_device_manager::data_source::CopyPasteSource;
 use smithay_client_toolkit::dispatch2::Dispatch2;
 use smithay_client_toolkit::output::{OutputHandler, OutputState};
+use smithay_client_toolkit::primary_selection::PrimarySelectionManagerState;
+use smithay_client_toolkit::primary_selection::device::PrimarySelectionDevice;
+use smithay_client_toolkit::primary_selection::selection::PrimarySelectionSource;
 use smithay_client_toolkit::reexports::calloop::channel::{self, Channel};
 use smithay_client_toolkit::reexports::calloop::{EventLoop, LoopHandle};
 use smithay_client_toolkit::reexports::calloop_wayland_source::WaylandSource;
@@ -210,6 +215,18 @@ struct App {
     /// Absent if the compositor has no data device manager.
     data_device_manager: Option<DataDeviceManagerState>,
     data_device: Option<DataDevice>,
+    primary_manager: Option<PrimarySelectionManagerState>,
+    primary_device: Option<PrimarySelectionDevice>,
+    /// The serial of the last input event, which a compositor asks for
+    /// before it lets a program set the clipboard.
+    input_serial: u32,
+    /// What the editor made the clipboard, held until another program
+    /// takes the clipboard over: the source and the text it serves.
+    clipboard_source: Option<(CopyPasteSource, clipboard::ServedText)>,
+    primary_source: Option<(PrimarySelectionSource, clipboard::ServedText)>,
+    /// What was read of a selection that another program made: whether it
+    /// is the primary one, and its text.
+    selections: channel::Sender<(bool, Option<String>)>,
     /// Where a drag of files from another program is, in surface units.
     drag_at: (f64, f64),
     /// The cell that the server was last told a drag is over, if the drag
@@ -290,7 +307,11 @@ impl App {
     }
 
     fn send(&mut self, event: InputEvent) {
-        if write_msg(&mut self.server, &ClientMsg::Input(event)).is_err() {
+        self.send_msg(ClientMsg::Input(event));
+    }
+
+    fn send_msg(&mut self, message: ClientMsg) {
+        if write_msg(&mut self.server, &message).is_err() {
             self.exit = Some((
                 Some("amacs-gui: lost the connection to the server".to_owned()),
                 1,
@@ -407,6 +428,11 @@ impl App {
             FromServer::Message(ServerMsg::Exit { message, status }) => {
                 self.exit = Some((message, status));
             }
+            FromServer::Message(ServerMsg::SetSelection {
+                primary,
+                text,
+                secret,
+            }) => self.set_selection(primary, text, secret),
             FromServer::Message(_) => {}
             FromServer::Closed => {
                 if self.exit.is_none() {
@@ -550,6 +576,15 @@ fn run() -> Result<ExitCode> {
         })
         .map_err(|error| anyhow!("cannot watch what is dropped: {error}"))?;
 
+    let (selections, reported): (_, Channel<(bool, Option<String>)>) = channel::channel();
+    loop_handle
+        .insert_source(reported, |event, (), app| {
+            if let channel::Event::Msg((primary, text)) = event {
+                app.send_msg(ClientMsg::Selection { primary, text });
+            }
+        })
+        .map_err(|error| anyhow!("cannot watch the selections: {error}"))?;
+
     let mut app = App {
         output,
         registry_state: RegistryState::new(&globals),
@@ -562,6 +597,12 @@ fn run() -> Result<ExitCode> {
         pointer: None,
         data_device_manager: DataDeviceManagerState::bind(&globals, &qh).ok(),
         data_device: None,
+        primary_manager: PrimarySelectionManagerState::bind(&globals, &qh).ok(),
+        primary_device: None,
+        input_serial: 0,
+        clipboard_source: None,
+        primary_source: None,
+        selections,
         drag_at: (0.0, 0.0),
         drag_cell: None,
         drag_kind: None,
@@ -740,6 +781,12 @@ impl SeatHandler for App {
             && let Some(manager) = &self.data_device_manager
         {
             self.data_device = Some(manager.get_data_device(qh, &seat));
+            self.send_msg(ClientMsg::OwnsClipboard);
+        }
+        if self.primary_device.is_none()
+            && let Some(manager) = &self.primary_manager
+        {
+            self.primary_device = Some(manager.get_selection_device(qh, &seat));
         }
     }
 
@@ -813,6 +860,7 @@ impl DataDeviceHandler for App {
         _: &QueueHandle<Self>,
         _: &wl_data_device::WlDataDevice,
     ) {
+        self.read_selection(false);
     }
 
     fn drop_performed(
@@ -963,7 +1011,12 @@ impl PointerHandler for App {
                         self.send(InputEvent::Mouse(MouseEvent::Scroll { col, row, lines }));
                     }
                 }
-                PointerEventKind::Press { button, time, .. } => {
+                PointerEventKind::Press {
+                    button,
+                    time,
+                    serial,
+                } => {
+                    self.input_serial = *serial;
                     let Some(button) = button_number(*button) else {
                         continue;
                     };
@@ -1024,10 +1077,11 @@ impl KeyboardHandler for App {
         _: &QueueHandle<Self>,
         _: &wl_keyboard::WlKeyboard,
         _: &wl_surface::WlSurface,
-        _: u32,
+        serial: u32,
         _: &[u32],
         _: &[Keysym],
     ) {
+        self.input_serial = serial;
     }
 
     fn leave(
@@ -1045,9 +1099,10 @@ impl KeyboardHandler for App {
         _: &WaylandConnection,
         _: &QueueHandle<Self>,
         _: &wl_keyboard::WlKeyboard,
-        _: u32,
+        serial: u32,
         event: KeyEvent,
     ) {
+        self.input_serial = serial;
         self.key(&event);
     }
 

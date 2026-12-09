@@ -169,9 +169,19 @@ the ones that are still not there, the ones that need the core first.
 
 - [ ] Dropping files is in since 2026-12-09 (`<drop>`, the data device
       in `amacs-gui`), tried only with tests: not with a real drag. Left:
-      dragging text or files out to other programs, and a
-      native clipboard on the data device in place of `wl-copy` and
-      `wl-paste`.
+      dragging text or files out to other programs.
+- [ ] The clipboard is the window's, through the data device, since
+      2026-12-09, in place of `wl-copy` and `wl-paste`. Reading what
+      other programs copy works against a real compositor (tried with
+      `wl-copy`); setting it was tried without key presses, so the serial
+      was stale and a second set was not always taken. Try it by hand: a
+      kill, then a paste in another program, several times. Left: with no
+      window there is no system clipboard (also in `amacs` on a terminal
+      and in a batch run); images; large copies (4 MiB is the limit);
+      with several windows the server sets the clipboard through the one
+      that last had input, so a kill by a timer while another window has
+      focus is not taken until the next key: each window could say when
+      it gains or loses focus.
 - [ ] A menu at the pointer for `<mouse-3>`; the file manager uses the
       menu of keys under the echo area.
 - [ ] Mouse in the terminal frontend (only the Wayland client sends it).

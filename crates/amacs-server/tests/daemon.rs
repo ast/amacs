@@ -921,3 +921,56 @@ fn work_survives_the_server_being_killed() {
     );
     assert_eq!(fs::read_dir(&auto_save_dir).unwrap().count(), 0);
 }
+
+impl Client {
+    /// Sends keys and returns what the server sent besides draws until it
+    /// had handled them.
+    fn keys_and_replies(&mut self, keys: &str) -> Vec<ServerMsg> {
+        for key in parse_keys(keys).unwrap() {
+            self.send(ClientMsg::Input(InputEvent::Key(key)));
+        }
+        self.send(ClientMsg::Sync);
+        let mut replies = Vec::new();
+        loop {
+            match self.receive() {
+                Some(ServerMsg::Synced) => return replies,
+                Some(other) => replies.push(other),
+                None => panic!("the server closed the connection"),
+            }
+        }
+    }
+}
+
+#[test]
+fn a_client_that_owns_the_clipboard_is_told_what_is_killed_and_tells_what_is_copied() {
+    let server = Server::start();
+    let mut client = Client::attach(&server, 40, 8, &[], false);
+
+    // Without an owner there is no clipboard, and nothing is sent.
+    client.type_text("one two");
+    assert!(client.keys_and_replies("M-DEL").is_empty());
+
+    client.send(ClientMsg::OwnsClipboard);
+    client.type_text(" three");
+    let replies = client.keys_and_replies("M-DEL");
+    assert!(
+        replies.contains(&ServerMsg::SetSelection {
+            primary: false,
+            text: Some("three".to_owned()),
+            secret: false,
+        }),
+        "{replies:?}"
+    );
+
+    // What another program copies is on the kill ring at once, not when
+    // it is yanked.
+    client.send(ClientMsg::Selection {
+        primary: false,
+        text: Some("from elsewhere".to_owned()),
+    });
+    client.sync();
+    assert_eq!(
+        client.eval("(car (kill-ring-entries))"),
+        Ok("\"from elsewhere\"".to_owned())
+    );
+}

@@ -24,6 +24,7 @@ use amacs_proto::{
 use amacs_script::{InterruptHandle, Session};
 use anyhow::{Context, Result, bail};
 
+use crate::clipboard::ClipboardLink;
 use crate::{AUTO_SAVE_INTERVAL, Options, save_everything, start_session, wait_time, when_idle};
 
 /// The base frame is never shown, so its size only matters to code that
@@ -57,11 +58,17 @@ struct Conn {
     sync_wanted: bool,
     /// Buffers this client is still waiting for, if it waits at all.
     waiting: Option<usize>,
+    /// The client keeps the system clipboard for the editor.
+    owns_clipboard: bool,
 }
 
 struct Server {
     session: Session,
     conns: HashMap<ConnId, Conn>,
+    clipboard: ClipboardLink,
+    /// The client that last had input, which is the one that may set the
+    /// clipboard: a compositor only lets a program that was given input.
+    last_input: Option<ConnId>,
 }
 
 /// The listening socket, removed again on drop if this process created it.
@@ -210,9 +217,15 @@ pub fn run(options: &Options) -> Result<ExitCode> {
         .inspect_err(|why| eprintln!("amacs: programs cannot ask for passwords: {why}"))
         .ok();
     let interrupt = session.interrupt_handle();
+    let clipboard = ClipboardLink::default();
+    session
+        .editor_mut()
+        .set_clipboard(Box::new(clipboard.clipboard()));
     let mut server = Server {
         session,
         conns: HashMap::new(),
+        clipboard,
+        last_input: None,
     };
     let mut last_auto_save = Instant::now();
     let mut last_message = Instant::now();
@@ -312,6 +325,7 @@ impl Server {
                 headless: false,
                 sync_wanted: false,
                 waiting: None,
+                owns_clipboard: false,
             },
         );
     }
@@ -332,6 +346,12 @@ impl Server {
         status: u8,
     ) -> Option<JoinHandle<()>> {
         let conn = self.conns.remove(&id)?;
+        if conn.owns_clipboard {
+            self.clipboard.owner_gone();
+        }
+        if self.last_input == Some(id) {
+            self.last_input = None;
+        }
         let _ = conn.out.send(ServerMsg::Exit { message, status });
         let mut editor = self.session.editor_mut();
         editor.remove_waiters(id);
@@ -436,7 +456,21 @@ impl Server {
                 self.send(id, reply);
             }
             ClientMsg::Edit { files, wait, frame } => self.edit(id, &files, wait, frame),
+            ClientMsg::OwnsClipboard => {
+                if let Some(conn) = self.conns.get_mut(&id)
+                    && !std::mem::replace(&mut conn.owns_clipboard, true)
+                {
+                    self.clipboard.owner_connected();
+                }
+            }
+            ClientMsg::Selection { primary, text } => {
+                self.clipboard.reported(primary, text);
+                if !primary {
+                    self.session.editor_mut().clipboard_changed();
+                }
+            }
             ClientMsg::Input(event) => {
+                self.last_input = Some(id);
                 if let Some(frame) = frame {
                     let before = self.current_frame();
                     self.session.handle_frame_event(frame, event);
@@ -555,6 +589,24 @@ impl Server {
                         let id = *id;
                         self.finish(id, None, 0);
                     }
+                }
+            }
+        }
+        // What the editor put on the clipboard goes to the client that
+        // keeps it: the one that last had input, else any.
+        let outbox = self.clipboard.take_outbox();
+        if !outbox.is_empty() {
+            let owner = self
+                .last_input
+                .filter(|id| self.conns.get(id).is_some_and(|conn| conn.owns_clipboard))
+                .or_else(|| {
+                    self.conns
+                        .iter()
+                        .find_map(|(id, conn)| conn.owns_clipboard.then_some(*id))
+                });
+            if let Some(owner) = owner {
+                for message in outbox {
+                    self.send(owner, message);
                 }
             }
         }

@@ -217,9 +217,6 @@ fn start_session(options: &Options, cols: u16, rows: u16) -> Result<Session> {
     {
         session.editor_mut().set_telemetry_name(name);
     }
-    if let Some(clipboard) = clipboard::WaylandClipboard::detect() {
-        session.editor_mut().set_clipboard(Box::new(clipboard));
-    }
     if let Some(init) = init_file(options) {
         let _ = session.load_file(&init);
     }

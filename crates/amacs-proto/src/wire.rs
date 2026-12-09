@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use crate::{DrawOp, InputEvent};
 
 /// Changes whenever a message changes shape. Client and server must agree.
-pub const PROTOCOL_VERSION: u32 = 12;
+pub const PROTOCOL_VERSION: u32 = 13;
 
 /// Larger messages are refused, so that a corrupt length cannot make the
 /// reader allocate without bound.
@@ -79,6 +79,15 @@ pub enum ClientMsg {
     },
     /// Input for the client's frame.
     Input(InputEvent),
+    /// This client is the one that keeps the system clipboard and the
+    /// primary selection for the editor: it is sent [`ServerMsg::SetSelection`]
+    /// and reports [`ClientMsg::Selection`]. A frontend that cannot does not
+    /// say it.
+    OwnsClipboard,
+    /// Another program made this the clipboard, or the primary selection
+    /// if `primary`: its text, or `None` if it holds none or is cleared, or
+    /// is marked as a secret that is not to be kept.
+    Selection { primary: bool, text: Option<String> },
 }
 
 /// The order of the red, green and blue parts of a screen's pixels, from
@@ -139,6 +148,15 @@ pub enum ServerMsg {
     },
     /// The answer to [`ClientMsg::Sync`].
     Synced,
+    /// Make this text the clipboard, or the primary selection if `primary`,
+    /// or with `None` hold nothing. A `secret`, such as a password, is
+    /// marked so that programs that keep a history of the clipboard leave it
+    /// out.
+    SetSelection {
+        primary: bool,
+        text: Option<String>,
+        secret: bool,
+    },
     /// The client is done and should exit with this status.
     Exit {
         message: Option<String>,
