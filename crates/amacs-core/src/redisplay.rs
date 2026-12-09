@@ -103,8 +103,15 @@ fn fit(s: &str, width: usize) -> &str {
 }
 
 /// Columns that a window gives to line numbers, and those left for text.
-pub(crate) fn text_area(window: &Window, buffer: &Buffer) -> (usize, usize) {
+/// With a `body` width, as in `writing-mode`, the text is a column of at
+/// most that width in the middle of the window, and there are no line
+/// numbers: the columns to the left of the column are the gutter.
+pub(crate) fn text_area(window: &Window, buffer: &Buffer, body: Option<usize>) -> (usize, usize) {
     let width = window.width();
+    if let Some(body) = body {
+        let body = body.max(1).min(width);
+        return ((width - body) / 2, body);
+    }
     if buffer.line_numbers == LineNumbers::Off {
         return (0, width);
     }
@@ -120,8 +127,30 @@ pub(crate) fn text_area(window: &Window, buffer: &Buffer) -> (usize, usize) {
 impl Editor {
     /// Columns for text in a window: its width less the line numbers.
     pub(crate) fn text_width(&self, id: WindowId) -> usize {
+        self.text_area_of(id).1
+    }
+
+    /// The width of the column that `writing-mode` makes of a window's
+    /// text, or `None` where that mode is off.
+    fn writing_body(&self, id: WindowId) -> Option<usize> {
+        let buffer = self.windows[id].buffer;
+        if !self.buffers[buffer]
+            .minor_modes
+            .iter()
+            .any(|m| m == crate::display::WRITING_MODE)
+        {
+            return None;
+        }
+        match self.option_for(buffer, crate::display::WRITING_WIDTH) {
+            Some(crate::script::Value::Int(width)) => usize::try_from(width).ok(),
+            _ => Some(66),
+        }
+    }
+
+    /// [`text_area`] of a window, with what its buffer's modes say.
+    pub(crate) fn text_area_of(&self, id: WindowId) -> (usize, usize) {
         let window = &self.windows[id];
-        text_area(window, &self.buffers[window.buffer]).1
+        text_area(window, &self.buffers[window.buffer], self.writing_body(id))
     }
 
     /// Returns the operations that bring the frontend up to date. Empty if
@@ -319,7 +348,7 @@ impl Editor {
     pub(crate) fn scroll_to_point(&mut self, id: WindowId) {
         let window = &self.windows[id];
         let buffer = &self.buffers[window.buffer];
-        let (rows, width) = (window.text_rows(), text_area(window, buffer).1);
+        let (rows, width) = (window.text_rows(), self.text_width(id));
         if rows == 0 || width == 0 {
             return;
         }
@@ -395,7 +424,8 @@ impl Editor {
             lines.resize(rows, DisplayLine::default());
             return (lines, Some((0, 0)));
         }
-        let (gutter, width) = text_area(window, buffer);
+        let (gutter, width) = self.text_area_of(id);
+        let numbers = gutter > 0 && self.writing_body(id).is_none();
         let (text, tab) = (buffer.text(), self.window_flow(id));
         let point = buffer.marker(window.point);
         let point_line = text.line_of(point);
@@ -451,7 +481,10 @@ impl Editor {
                 continue;
             };
             let mut line = DisplayLine::default();
-            if gutter > 0 {
+            if gutter > 0 && !numbers {
+                line.push(&" ".repeat(gutter), faces::DEFAULT);
+            }
+            if numbers {
                 let (number, face) = line_number(buffer, start, point_line, gutter);
                 // A line's mark takes the place of the space after its
                 // number, on the row that starts the line.

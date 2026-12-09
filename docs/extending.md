@@ -433,6 +433,14 @@ what its markup is in its query, beside its colours: a node captured as
 all that follows it in its parent. `queries/markdown-inline.scm` is the
 example.
 
+`writing-mode` shows the text as a column of `writing-width` columns in the
+middle of the window. The margin is made in `text_area` in
+`crates/amacs-core/src/redisplay.rs`, so that drawing, scrolling and the
+column of point all agree on it; the mode itself, with the options
+`writing-typewriter` and `writing-prose-helpers`, is
+`runtime/lib/writing.scm`. A mode that wants a column of its own sets
+`writing-width` with `set-local!`.
+
 Hidden lines stay hidden as the text changes, and can lie within one
 another: showing the outer ones leaves the inner ones hidden. Motion steps
 over them. A command that leaves point among them, as a jump to a line or

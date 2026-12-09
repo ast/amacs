@@ -378,6 +378,11 @@ impl ScriptState {
                 "How many columns org-indent-mode moves the text under a heading in by, for each level of the heading.",
             ),
             (
+                crate::display::WRITING_WIDTH,
+                Value::Int(66),
+                "How many columns wide the text of writing-mode is.",
+            ),
+            (
                 "lsp-idle-delay",
                 Value::Int(300),
                 "Milliseconds point rests before what is under it is described; negative for never.",

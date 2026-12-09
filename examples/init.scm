@@ -117,6 +117,17 @@
 ;; How many columns a level of headings moves the text under it in by.
 (set-option! 'org-indent-step 2)
 
+;;; Writing
+;;;
+;;; writing-mode shows the text as a column in the middle of the window.
+;;; Turn it on for a buffer with M-x writing-mode, or for all of Markdown.
+
+(set-option! 'writing-width 66)
+;; Point stays in the middle row, so that the text moves up as you write.
+(set-option! 'writing-typewriter #t)
+;; Words in the mode line, curly quotes and dashes, and spelling.
+(set-option! 'writing-prose-helpers #t)
+
 ;; C-c x writes something down without leaving what you do: it asks for one
 ;; of these by its key and puts the entry in its file, under its heading,
 ;; with C-c C-c. The files are in the directory of the org-directory

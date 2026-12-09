@@ -1316,6 +1316,19 @@ of your own, turn it on in a hook:
 (add-hook! 'markdown-mode-hook (lambda () (enable-mode! 'visual-line-mode)))
 ```
 
+`writing-mode` is for writing prose with nothing else on the screen. The
+text is a column in the middle of the window, `writing-width` columns wide
+(66 where nothing says), with the lines broken between words and a margin on
+each side. Line numbers are not shown. Two options add to it, and are off
+until you set them: `writing-typewriter` keeps point in the middle row of
+the window, and `writing-prose-helpers` shows the number of words in the
+mode line, types `"`, `'` and `--` as curly quotes and an em dash, and
+checks spelling. Only how the text is shown changes, not the text.
+
+```scheme
+(add-hook! 'markdown-mode-hook (lambda () (enable-mode! 'writing-mode)))
+```
+
 Narrowing shows a part of a buffer as if it were all of it: moving,
 searching, replacing and editing stay within the part, and the mode line
 says `Narrow`. `C-x n n` narrows to the region, `C-x n d` to the

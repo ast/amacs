@@ -492,6 +492,7 @@ pub fn install(ed: &mut Editor) {
         decorate::HL_TODO_MODE,
         decorate::WHITESPACE_MODE,
         crate::display::VISUAL_LINE_MODE,
+        crate::display::WRITING_MODE,
     ] {
         ed.define_mode(mode, None, "");
     }

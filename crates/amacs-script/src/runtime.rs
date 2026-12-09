@@ -37,6 +37,7 @@ const FILES: &[(&str, &str)] = &[
     file!("lib/image-view.scm"),
     file!("lib/outline.scm"),
     file!("lib/prose.scm"),
+    file!("lib/writing.scm"),
     file!("lib/archive.scm"),
     file!("lib/hash.scm"),
     file!("lib/crypt.scm"),

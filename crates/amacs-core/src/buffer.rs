@@ -242,10 +242,9 @@ impl Buffer {
             },
             indent_step: crate::display::DEFAULT_INDENT_STEP,
             tab_width: self.tab_width,
-            words: self
-                .minor_modes
-                .iter()
-                .any(|mode| mode == crate::display::VISUAL_LINE_MODE),
+            words: self.minor_modes.iter().any(|mode| {
+                mode == crate::display::VISUAL_LINE_MODE || mode == crate::display::WRITING_MODE
+            }),
         }
     }
 

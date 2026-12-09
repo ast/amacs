@@ -751,7 +751,7 @@ impl Editor {
     pub(crate) fn position_at(&self, id: WindowId, row: usize, col: usize) -> usize {
         let window = &self.windows[id];
         let buffer = &self.buffers[window.buffer];
-        let (gutter, width) = crate::redisplay::text_area(window, buffer);
+        let (gutter, width) = self.text_area_of(id);
         let col = col.saturating_sub(gutter);
         let shown = crate::display::shown_rows(
             buffer.text(),
@@ -1680,7 +1680,7 @@ impl Editor {
         let mut changed = false;
         for id in self.frame().layout.leaves() {
             let window = &self.windows[id];
-            let (_, width) = crate::redisplay::text_area(window, &self.buffers[window.buffer]);
+            let (_, width) = self.text_area_of(id);
             let now = (window.buffer, width, window.text_rows());
             if self.window_sizes.insert(id, now) != Some(now) {
                 changed = true;
