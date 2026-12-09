@@ -215,10 +215,12 @@ struct App {
     /// The cell that the server was last told a drag is over, if the drag
     /// offers files.
     drag_cell: Option<(u16, u16)>,
+    /// What the drag carries and the type to ask for it by, if we take it.
+    drag_kind: Option<(dnd::Kind, &'static str)>,
     /// The drop that is being read, until it is.
     dropping: Option<DragOffer>,
     /// What a thread has read of a drop: where, and the list of addresses.
-    dropped: channel::Sender<(u16, u16, String)>,
+    dropped: channel::Sender<(u16, u16, dnd::Kind, String)>,
     /// Scrolling by a touchpad that has not yet come to a whole line, in
     /// pixels of the surface.
     scroll_rest: f64,
@@ -268,14 +270,22 @@ impl App {
     }
 
     /// Tells the server what was dropped, once it has been read.
-    fn finish_drop(&mut self, col: u16, row: u16, list: &str) {
+    fn finish_drop(&mut self, col: u16, row: u16, kind: dnd::Kind, text: String) {
         if let Some(offer) = self.dropping.take() {
             offer.finish();
             offer.destroy();
         }
-        let paths = dnd::paths(list);
-        if !paths.is_empty() {
-            self.send(InputEvent::Drop { col, row, paths });
+        match kind {
+            dnd::Kind::Files => {
+                let paths = dnd::paths(&text);
+                if !paths.is_empty() {
+                    self.send(InputEvent::Drop { col, row, paths });
+                }
+            }
+            dnd::Kind::Text if !text.is_empty() => {
+                self.send(InputEvent::DropText { col, row, text });
+            }
+            dnd::Kind::Text => {}
         }
     }
 
@@ -531,11 +541,11 @@ fn run() -> Result<ExitCode> {
         })
         .map_err(|error| anyhow!("cannot watch the server connection: {error}"))?;
 
-    let (dropped, drops): (_, Channel<(u16, u16, String)>) = channel::channel();
+    let (dropped, drops): (_, Channel<(u16, u16, dnd::Kind, String)>) = channel::channel();
     loop_handle
         .insert_source(drops, |event, (), app| {
-            if let channel::Event::Msg((col, row, list)) = event {
-                app.finish_drop(col, row, &list);
+            if let channel::Event::Msg((col, row, kind, text)) = event {
+                app.finish_drop(col, row, kind, text);
             }
         })
         .map_err(|error| anyhow!("cannot watch what is dropped: {error}"))?;
@@ -554,6 +564,7 @@ fn run() -> Result<ExitCode> {
         data_device: None,
         drag_at: (0.0, 0.0),
         drag_cell: None,
+        drag_kind: None,
         dropping: None,
         dropped,
         scroll_rest: 0.0,
@@ -819,7 +830,10 @@ impl DataDeviceHandler for App {
         };
         // The server ends what the hover showed when the files arrive.
         self.drag_cell = None;
-        let Ok(mut pipe) = offer.receive(dnd::URI_LIST.to_owned()) else {
+        let Some((kind, mime)) = self.drag_kind.take() else {
+            return;
+        };
+        let Ok(mut pipe) = offer.receive(mime.to_owned()) else {
             self.send(InputEvent::DropHover(None));
             return;
         };
@@ -832,7 +846,7 @@ impl DataDeviceHandler for App {
             use std::io::Read;
             let mut list = String::new();
             let _ = pipe.read_to_string(&mut list);
-            let _ = sender.send((col, row, list));
+            let _ = sender.send((col, row, kind, list));
         });
     }
 }
@@ -859,7 +873,7 @@ impl DataOfferHandler for App {
 
 impl App {
     /// Says that a drag of files is welcome here, and that they would be
-    /// copied. Returns whether it offers files.
+    /// copied. Returns whether it offers files or text.
     fn accept_drag(&mut self, _: &wl_data_device::WlDataDevice) -> bool {
         let Some(offer) = self
             .data_device
@@ -868,14 +882,15 @@ impl App {
         else {
             return false;
         };
-        let wanted = offer.with_mime_types(|types| types.iter().any(|t| t == dnd::URI_LIST));
-        offer.accept_mime_type(offer.serial, wanted.then(|| dnd::URI_LIST.to_owned()));
-        if wanted {
+        let chosen = offer.with_mime_types(dnd::choose);
+        offer.accept_mime_type(offer.serial, chosen.map(|(_, mime)| mime.to_owned()));
+        self.drag_kind = chosen;
+        if chosen.is_some() {
             offer.set_actions(DndAction::Copy, DndAction::Copy);
-            // Over the frame, which shows where the files would go.
+            // Over the frame, which shows where the drop would go.
             self.drag_cell = Some((u16::MAX, u16::MAX));
         }
-        wanted
+        chosen.is_some()
     }
 
     /// Tells the server which cell a drag of files is over, when that is

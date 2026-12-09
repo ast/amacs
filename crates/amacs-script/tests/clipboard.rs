@@ -72,3 +72,19 @@ fn a_hook_between_commands_does_not_end_a_yank() {
     h.keys("C-y M-y");
     assert_eq!(h.text(), "a");
 }
+
+#[test]
+fn a_region_made_with_the_keys_becomes_the_primary_selection_when_left_alone() {
+    let mut h = Harness::new(40, 8);
+    let clipboard = FakeClipboard::for_editor(&mut h);
+    h.paste("hello world\n");
+    h.keys("M-< C-SPC M-f");
+    assert_eq!(
+        clipboard.1.borrow().as_deref(),
+        None,
+        "not at once: a key may follow"
+    );
+    let primary = clipboard.1.clone();
+    h.wait_until(|_| primary.borrow().is_some());
+    assert_eq!(clipboard.1.borrow().as_deref(), Some("hello"));
+}

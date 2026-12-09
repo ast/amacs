@@ -59,7 +59,13 @@ pub enum InputEvent {
         row: u16,
         paths: Vec<String>,
     },
-    /// A drag of files from another program is over this cell of the frame,
+    /// Text from another program was dropped at a cell of the frame.
+    DropText {
+        col: u16,
+        row: u16,
+        text: String,
+    },
+    /// A drag of files or text from another program is over this cell of the frame,
     /// or, with `None`, has left it.
     DropHover(Option<(u16, u16)>),
 }

@@ -55,7 +55,10 @@ pub enum NamedKey {
     /// is pressed either: a mode binds it to take the paths, with
     /// `last-drop`.
     Drop,
-    /// Files that another program drags are over the window. It shows
+    /// Text was dropped on the frame by another program: a mode binds it
+    /// to take the text, with `last-drop-text`.
+    DropText,
+    /// Files or text that another program drags are over the window. It shows
     /// where they would go: a mode binds it to say so.
     DropHover,
 }
@@ -104,6 +107,7 @@ impl NamedKey {
         (NamedKey::PageDown, "<next>"),
         (NamedKey::Paste, "<paste>"),
         (NamedKey::Drop, "<drop>"),
+        (NamedKey::DropText, "<drop-text>"),
         (NamedKey::DropHover, "<drop-hover>"),
     ];
 }

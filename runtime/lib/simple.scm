@@ -744,6 +744,13 @@ next if point is at the end of one already."
 window; one that is a directory is listed."
   (for-each find-file (last-drop)))
 
+(define-command (drop-text)
+  "Insert the text that another program dropped on a window, where it was
+dropped."
+  (let ((at (mouse-position)))
+    (when at (goto-char (cadr at))))
+  (insert (last-drop-text)))
+
 (define-command (drop-hover)
   "Do nothing while files that another program drags are over a window:
 the window is selected, which is where `drop-files` would visit them."
@@ -751,7 +758,7 @@ the window is selected, which is where `drop-files` would visit them."
 
 (for-each
  (lambda (binding) (global-set-key (car binding) (cadr binding)))
- '(("<drop>" drop-files) ("<drop-hover>" drop-hover)
+ '(("<drop>" drop-files) ("<drop-hover>" drop-hover) ("<drop-text>" drop-text)
    ("C-x i" insert-file)
    ("C-x n n" narrow-to-region) ("C-x n w" widen) ("C-x n d" narrow-to-defun)
    ("C-M-a" beginning-of-defun) ("C-M-e" end-of-defun) ("C-M-h" mark-defun)

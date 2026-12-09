@@ -3,6 +3,29 @@
 
 /// The type of what a drag of files offers.
 pub const URI_LIST: &str = "text/uri-list";
+/// The types of text that a drag offers, the one we like best first.
+const TEXT_TYPES: [&str; 2] = ["text/plain;charset=utf-8", "text/plain"];
+
+/// What a drag carries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Files,
+    Text,
+}
+
+/// What to take of the types that a drag offers, and by which type: files
+/// before text, since a drag of files from a file manager offers its names
+/// as text too.
+pub fn choose(offered: &[String]) -> Option<(Kind, &'static str)> {
+    let has = |wanted: &str| offered.iter().any(|offer| offer == wanted);
+    if has(URI_LIST) {
+        return Some((Kind::Files, URI_LIST));
+    }
+    TEXT_TYPES
+        .into_iter()
+        .find(|wanted| has(wanted))
+        .map(|wanted| (Kind::Text, wanted))
+}
 
 /// The paths of the local files in a `text/uri-list`: one address per line,
 /// those that start with `#` being comments. Addresses of other kinds than
@@ -20,7 +43,24 @@ pub fn paths(list: &str) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::paths;
+    use super::{Kind, choose, paths};
+
+    fn offered(types: &[&str]) -> Vec<String> {
+        types.iter().map(|t| (*t).to_owned()).collect()
+    }
+
+    #[test]
+    fn files_are_taken_before_text() {
+        assert_eq!(
+            choose(&offered(&["text/plain", "text/uri-list"])),
+            Some((Kind::Files, "text/uri-list"))
+        );
+        assert_eq!(
+            choose(&offered(&["text/plain", "text/plain;charset=utf-8"])),
+            Some((Kind::Text, "text/plain;charset=utf-8"))
+        );
+        assert_eq!(choose(&offered(&["image/png"])), None);
+    }
 
     #[test]
     fn file_addresses_become_paths() {

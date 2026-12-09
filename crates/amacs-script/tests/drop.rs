@@ -98,3 +98,16 @@ fn a_drop_after_a_hover_goes_where_the_hover_showed() {
     h.wait_until(|_| to.join("a.txt").exists());
     assert!(to.join("a.txt").exists());
 }
+
+#[test]
+fn dropped_text_is_inserted_where_it_is_dropped() {
+    let mut h = Harness::new(60, 10);
+    h.paste("hello world\n");
+    h.session.handle_event(InputEvent::DropText {
+        col: 5,
+        row: 0,
+        text: " big".to_owned(),
+    });
+    h.redisplay();
+    assert_eq!(h.text(), "hello big world\n");
+}

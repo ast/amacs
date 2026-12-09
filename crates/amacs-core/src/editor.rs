@@ -106,6 +106,9 @@ pub enum KeyMeaning {
 
 /// How often files are checked for changes made by other programs.
 const AUTO_REVERT_INTERVAL: Duration = Duration::from_secs(5);
+/// How long the region has to be left alone before it becomes the primary
+/// selection, so that moving point with the keys does not make one per key.
+const PRIMARY_DELAY: Duration = Duration::from_millis(250);
 
 /// A question waiting for a single key.
 pub(crate) struct KeyPrompt {
@@ -237,6 +240,8 @@ pub struct Editor {
     last_paste: Option<String>,
     /// The paths last dropped on a window whose keymap binds `<drop>`.
     pub(crate) last_drop: Vec<String>,
+    /// The text last dropped on a window.
+    pub(crate) last_drop_text: String,
     /// The window that was selected before a drag of files came over
     /// another, which is selected again when the drag is gone.
     pub(crate) drop_restore: Option<WindowId>,
@@ -271,6 +276,9 @@ pub struct Editor {
     clipboard_synced: Option<String>,
     /// What the editor last made the primary selection.
     primary_synced: Option<String>,
+    /// When the active region becomes the primary selection, if it is left
+    /// as it is until then.
+    primary_due: Option<Instant>,
     /// The secret that the editor put on the clipboard, until it is
     /// cleared from there.
     clipboard_secret: Option<String>,
@@ -340,6 +348,7 @@ impl Editor {
             macros: crate::kmacro::Macros::default(),
             last_paste: None,
             last_drop: Vec::new(),
+            last_drop_text: String::new(),
             drop_restore: None,
             window_sizes: HashMap::new(),
             this_command: None,
@@ -357,6 +366,7 @@ impl Editor {
             clipboard: None,
             clipboard_synced: None,
             primary_synced: None,
+            primary_due: None,
             clipboard_secret: None,
             file_handler_keys: Vec::new(),
             file_viewer_keys: Vec::new(),
@@ -527,6 +537,14 @@ impl Editor {
         }
         self.configure_kill_ring();
         self.export_kill();
+        // A region made with the keys is the primary selection once it has
+        // stood still for a moment, as with `select-active-regions`.
+        if is_command {
+            self.primary_due = (self.clipboard.is_some()
+                && self.buffer().mark_active
+                && self.bool_option("select-enable-primary", true))
+            .then(|| Instant::now() + PRIMARY_DELAY);
+        }
         self.sync_minibuffer(Instant::now());
         // A command run from within another, as with M-x, has already been
         // recorded as the last command.
@@ -656,6 +674,7 @@ impl Editor {
             InputEvent::Paste(text) => self.handle_paste(&text),
             InputEvent::Mouse(event) => self.handle_mouse(event),
             InputEvent::Drop { col, row, paths } => self.handle_drop(col, row, paths),
+            InputEvent::DropText { col, row, text } => self.handle_drop_text(col, row, text),
             InputEvent::DropHover(at) => self.handle_drop_hover(at),
         }
     }
@@ -840,6 +859,11 @@ impl Editor {
         self.last_key
     }
 
+    /// The text last dropped on a window.
+    pub fn last_drop_text(&self) -> &str {
+        &self.last_drop_text
+    }
+
     /// The paths last dropped on a window.
     pub fn last_drop(&self) -> &[String] {
         &self.last_drop
@@ -996,12 +1020,17 @@ impl Editor {
             self.show_key_hint();
         }
         self.held_notice_poll(now);
+        if self.primary_due.is_some_and(|due| due <= now) {
+            self.primary_due = None;
+            self.export_primary();
+        }
     }
 
     /// When [`Editor::poll`] next has something to do, if it does.
     pub fn next_deadline(&self) -> Option<Instant> {
         [
             self.key_hint_due,
+            self.primary_due,
             self.minibuffer_deadline(),
             self.completion.due,
             self.lsp.idle_due,

@@ -206,12 +206,26 @@ impl Editor {
     /// selected, and what its buffer binds to `<drop>` takes the paths
     /// from `last-drop`.
     pub(crate) fn handle_drop(&mut self, col: u16, row: u16, paths: Vec<String>) {
+        if !paths.is_empty() {
+            self.drop_on(col, row, NamedKey::Drop, |ed| ed.last_drop = paths);
+        }
+    }
+
+    /// Text dropped by another program: the same, for `<drop-text>` and
+    /// `last-drop-text`.
+    pub(crate) fn handle_drop_text(&mut self, col: u16, row: u16, text: String) {
+        if !text.is_empty() {
+            self.drop_on(col, row, NamedKey::DropText, |ed| ed.last_drop_text = text);
+        }
+    }
+
+    fn drop_on(&mut self, col: u16, row: u16, key: NamedKey, keep: impl FnOnce(&mut Self)) {
         self.end_drop_hover();
         self.relayout();
         self.mouse.press = None;
         self.mouse.cell = (col, row);
         self.mouse.mods = Mods::empty();
-        if paths.is_empty() || self.in_minibuffer() || self.key_prompt.is_some() {
+        if self.in_minibuffer() || self.key_prompt.is_some() {
             return;
         }
         let Some((id, _, _)) = self.window_at(col, row) else {
@@ -220,9 +234,9 @@ impl Editor {
         self.frame_mut().echo = None;
         self.cancel_pending();
         self.frame_mut().selected = id;
-        let key = Key::named(NamedKey::Drop);
+        let key = Key::named(key);
         if let Some(command) = self.key_binding(&[key]) {
-            self.last_drop = paths;
+            keep(self);
             self.last_key = Some(key);
             self.execute(&command);
         }

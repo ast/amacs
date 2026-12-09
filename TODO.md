@@ -169,11 +169,9 @@ the ones that are still not there, the ones that need the core first.
 
 - [ ] Dropping files is in since 2026-12-09 (`<drop>`, the data device
       in `amacs-gui`), tried only with tests: not with a real drag. Left:
-      dragging text or files out to other programs, dropping text, and a
+      dragging text or files out to other programs, and a
       native clipboard on the data device in place of `wl-copy` and
       `wl-paste`.
-- [ ] The primary selection is set by the pointer only, not by a region
-      made with the keys (Emacs does that after a pause, with a timer).
 - [ ] A menu at the pointer for `<mouse-3>`; the file manager uses the
       menu of keys under the echo area.
 - [ ] Mouse in the terminal frontend (only the Wayland client sends it).
