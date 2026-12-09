@@ -514,3 +514,39 @@ fn a_cursor_of_the_theme_has_its_colour_and_the_letter_shows_on_it() {
     assert!(!h.cell(0, 0).contains(&red));
     assert!(h.ink(0, 0) > 0.05);
 }
+
+#[test]
+fn another_backend_draws_the_same_picture_from_what_the_renderer_keeps() {
+    // What a window does when its GPU fails: it draws with the CPU from
+    // then on, without asking the server for the frame again.
+    let mut h = Harness::new("another-backend", 40, 8);
+    h.editor.handle_event(InputEvent::Paste(
+        "fn main() {\n    let x = 1;\n}\n".to_owned(),
+    ));
+    h.paint();
+    for key in parse_keys("C-x 2 M-< C-SPC C-n").unwrap() {
+        h.editor.handle_event(InputEvent::Key(key));
+        h.paint();
+    }
+    let before = h.renderer.pixels().to_vec();
+    assert!(before.iter().any(|pixel| *pixel != rgb(DEFAULT_BG)));
+
+    h.renderer
+        .replace_backend(amacs_gui::render::Software::default());
+    let (width, height) = h.renderer.size();
+    assert_eq!(
+        h.renderer.paint(),
+        Some(Rect {
+            x: 0,
+            y: 0,
+            w: width,
+            h: height
+        }),
+        "all of it is drawn, with no draw operations in between"
+    );
+    assert!(h.renderer.pixels() == before.as_slice());
+    // And it goes on from there as a renderer does.
+    h.editor.handle_event(InputEvent::Key(Key::char('y')));
+    let damage = h.paint().expect("a key draws something");
+    assert!(damage.h < height);
+}

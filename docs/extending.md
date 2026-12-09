@@ -146,7 +146,9 @@ exactly at a marker goes after it, or before it for one made with
 in the current buffer does too. `(set-marker! m pos)` moves one, to
 another buffer if a third argument names it, and `(marker-buffer m)`
 says which it is in; both of these give `#f` when the buffer is killed.
-A marker that nothing holds any longer is let go of by the editor.
+A marker that the editor kept and gives back, as the value of an option
+that it was put in, is the same marker and is `equal?` to it, though not
+`eq?`. A marker that nothing holds any longer is let go of by the editor.
 
 ```scheme
 (define last-place (point-marker))

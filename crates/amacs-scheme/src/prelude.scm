@@ -306,16 +306,6 @@ or for default if there is none."
               entries)
     table))
 
-;;; Numbers
-
-(define (floor/ n d)
-  "Two values: n divided by d, rounded down, and what is left."
-  (values (floor-quotient n d) (floor-remainder n d)))
-
-(define (truncate/ n d)
-  "Two values: n divided by d, rounded towards zero, and what is left."
-  (values (truncate-quotient n d) (truncate-remainder n d)))
-
 ;;; Promises
 
 (define-record-type promise

@@ -701,6 +701,14 @@ impl<'a> Compiler<'a> {
             private: Default::default(),
         });
         let file = form.span.file;
+        // A text is one module: what was read of it before a second form
+        // would be of the first, and it would not be said which is which.
+        if self.core.file_modules.contains_key(&file) {
+            return Err(error(
+                "this text is a module already: it has a module form further up",
+                form,
+            ));
+        }
         for defined in defined_names(self.core, file, form.span.end as usize) {
             module.make_private(self.core, defined);
         }

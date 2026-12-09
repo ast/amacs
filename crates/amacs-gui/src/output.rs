@@ -1,7 +1,7 @@
 //! The two ways the window gets its picture: drawn on the CPU and copied
 //! into memory shared with the compositor, or drawn by the GPU.
 
-use amacs_gui::render::{Fonts, Gpu, Renderer, Software};
+use amacs_gui::render::{Backend, Fonts, Frame, GlyphSource, Gpu, Rect, Renderer, Software};
 use amacs_proto::{DrawOp, SubpixelOrder};
 use anyhow::Result;
 use smithay_client_toolkit::reexports::client::Connection;
@@ -27,13 +27,42 @@ impl RendererKind {
     }
 }
 
-pub enum Output {
-    Cpu {
-        renderer: Box<Renderer<Software>>,
-        /// Made when the first picture is to be shown.
-        presenter: Option<ShmPresenter>,
-    },
-    Gpu(Box<Renderer<Gpu>>),
+/// What draws: one of the two, behind what a renderer asks of either.
+enum Drawing {
+    Cpu(Software),
+    Gpu(Box<Gpu>),
+}
+
+impl Backend for Drawing {
+    fn resize(&mut self, width: u32, height: u32) {
+        match self {
+            Self::Cpu(software) => software.resize(width, height),
+            Self::Gpu(gpu) => gpu.resize(width, height),
+        }
+    }
+
+    fn forget_glyphs(&mut self) {
+        match self {
+            Self::Cpu(software) => software.forget_glyphs(),
+            Self::Gpu(gpu) => gpu.forget_glyphs(),
+        }
+    }
+
+    fn paint(&mut self, frame: &Frame, glyphs: &mut dyn GlyphSource) -> Option<Rect> {
+        match self {
+            Self::Cpu(software) => software.paint(frame, glyphs),
+            Self::Gpu(gpu) => gpu.paint(frame, glyphs),
+        }
+    }
+}
+
+pub struct Output {
+    renderer: Renderer<Drawing>,
+    /// What shows the CPU's picture, made when the first one is to be shown.
+    presenter: Option<ShmPresenter>,
+    /// The order of subpixels that was asked for, which a GPU that cannot
+    /// blend per subpixel does not get.
+    subpixel: SubpixelOrder,
 }
 
 impl Output {
@@ -49,6 +78,8 @@ impl Output {
         connection: &Connection,
         surface: &WlSurface,
     ) -> Self {
+        let subpixel = fonts.subpixel();
+        let mut drawing = Drawing::Cpu(Software::default());
         if kind == RendererKind::Gpu {
             match Gpu::for_window(connection, surface) {
                 Ok(gpu) if gpu.is_software() && !asked => {
@@ -64,81 +95,77 @@ impl Output {
                     if !gpu.draws_subpixels() {
                         fonts.set_subpixel(SubpixelOrder::None);
                     }
-                    return Self::Gpu(Box::new(Renderer::with_backend(fonts, gpu)));
+                    drawing = Drawing::Gpu(Box::new(gpu));
                 }
                 Err(error) => {
                     eprintln!("amacs-gui: drawing on the CPU: {error:#}");
                 }
             }
         }
-        Self::Cpu {
-            renderer: Box::new(Renderer::with_backend(fonts, Software::default())),
+        Self {
+            renderer: Renderer::with_backend(fonts, drawing),
             presenter: None,
+            subpixel,
         }
     }
 
     pub fn apply(&mut self, ops: &[DrawOp]) -> bool {
-        match self {
-            Self::Cpu { renderer, .. } => renderer.apply(ops),
-            Self::Gpu(renderer) => renderer.apply(ops),
-        }
+        self.renderer.apply(ops)
     }
 
     pub fn cell_size(&self) -> (u32, u32) {
-        match self {
-            Self::Cpu { renderer, .. } => renderer.cell_size(),
-            Self::Gpu(renderer) => renderer.cell_size(),
-        }
+        self.renderer.cell_size()
     }
 
     pub fn grid_size(&self, width: u32, height: u32) -> (u16, u16) {
-        match self {
-            Self::Cpu { renderer, .. } => renderer.grid_size(width, height),
-            Self::Gpu(renderer) => renderer.grid_size(width, height),
-        }
+        self.renderer.grid_size(width, height)
     }
 
     pub fn resize(&mut self, width: u32, height: u32) {
-        match self {
-            Self::Cpu { renderer, .. } => renderer.resize(width, height),
-            Self::Gpu(renderer) => renderer.resize(width, height),
-        }
+        self.renderer.resize(width, height);
     }
 
     pub fn set_font_size(&mut self, font_px: f32) {
-        match self {
-            Self::Cpu { renderer, .. } => renderer.set_font_size(font_px),
-            Self::Gpu(renderer) => renderer.set_font_size(font_px),
-        }
+        self.renderer.set_font_size(font_px);
     }
 
     /// Whether showing a picture also commits the surface, with whatever
     /// was asked of it before: a frame callback has then to be asked for
-    /// before the picture is drawn, not after.
+    /// before the picture is drawn, not after. So it is with the GPU, and
+    /// it is no longer so once the GPU has failed and the CPU draws.
     pub fn commits(&self) -> bool {
-        matches!(self, Self::Gpu(_))
+        matches!(self.renderer.backend(), Drawing::Gpu(_))
     }
 
     /// Brings the surface's picture up to date. Returns whether there was
     /// anything new to show. For the CPU the surface is then ready to be
     /// committed; the GPU has committed it.
+    ///
+    /// A GPU that has failed, as when it is out of memory or gone after a
+    /// suspend, is let go of, and the CPU draws from then on, the whole
+    /// picture first: the frame is kept by the renderer, not by the GPU.
     pub fn show(&mut self, shm: &Shm, surface: &WlSurface) -> Result<bool> {
-        match self {
-            Self::Cpu {
-                renderer,
-                presenter,
-            } => {
-                let Some(damage) = renderer.paint() else {
-                    return Ok(false);
-                };
-                let size = renderer.size();
-                let presenter = match presenter {
-                    Some(presenter) => presenter,
-                    None => presenter.insert(ShmPresenter::new(shm, size)?),
-                };
-                Ok(presenter.present(surface, size, renderer.pixels(), damage))
-            }
-            Self::Gpu(renderer) => Ok(renderer.paint().is_some()),
+        let mut damage = self.renderer.paint();
+        if let Drawing::Gpu(gpu) = self.renderer.backend()
+            && let Some(why) = gpu.failure()
+        {
+            eprintln!("amacs-gui: drawing on the CPU from now on: {why}");
+            self.renderer
+                .replace_backend(Drawing::Cpu(Software::default()));
+            self.renderer.set_subpixel(self.subpixel);
+            damage = self.renderer.paint();
         }
+        let Some(damage) = damage else {
+            return Ok(false);
+        };
+        let Drawing::Cpu(software) = self.renderer.backend() else {
+            return Ok(true);
+        };
+        let size = self.renderer.size();
+        let presenter = match &mut self.presenter {
+            Some(presenter) => presenter,
+            None => self.presenter.insert(ShmPresenter::new(shm, size)?),
+        };
+        Ok(presenter.present(surface, size, software.pixels(), damage))
     }
 }

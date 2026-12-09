@@ -35,7 +35,7 @@ them in this order.")
 (define (%org-states)
   (apply append (option 'org-todo-keywords)))
 
-(define (org-parse-heading line #:optional (states (%org-states)))
+(define (org-parse-heading line #:optional states)
   "The parts of a line that is a heading of Org, or #f for another line: a
 list of the level, the word for its state or #f, the title, and the tags
 as a list of strings. The words that are states are those of the
@@ -52,7 +52,9 @@ org-todo-keywords option, or the list given."
                 (rest (string-trim (if tagged (substring rest 0 (car (car tagged))) rest)))
                 (blank (string-search rest " "))
                 (word (if blank (substring rest 0 blank) rest))
-                (state (and (member word states) word)))
+                ;; The words of the option are asked for a line that is a
+                ;; heading only: most lines that come here are none.
+                (state (and (member word (or states (%org-states))) word)))
            (list level
                  state
                  (if state

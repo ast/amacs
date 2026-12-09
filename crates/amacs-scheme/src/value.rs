@@ -77,6 +77,14 @@ pub trait Foreign: Any {
     fn type_name(&self) -> &'static str;
 
     fn as_any(&self) -> &dyn Any;
+
+    /// Whether another value of the program is the same thing as this
+    /// one, though it is an object of its own to the interpreter, as when
+    /// the program handed the same thing over twice. Such two are `eqv?`
+    /// and `equal?`; they are not `eq?`, and are two keys of a hash table.
+    fn same(&self, _other: &dyn Foreign) -> bool {
+        false
+    }
 }
 
 /// A procedure written in Rust. It gets the interpreter's state and its

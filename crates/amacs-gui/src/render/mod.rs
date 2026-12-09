@@ -148,13 +148,26 @@ impl<B: Backend> Renderer<B> {
         &self.backend
     }
 
+    /// Draws with another backend from now on. It has no picture yet:
+    /// the next paint draws everything, from what is known of the frame.
+    pub fn replace_backend(&mut self, backend: B) {
+        self.backend = backend;
+        self.backend.resize(self.width, self.height);
+        self.scene.set_stale();
+    }
+
     /// Draws text for a screen whose pixels have their parts in this order,
     /// or in shades of grey for `None`.
     pub fn with_subpixel(mut self, order: SubpixelOrder) -> Self {
+        self.set_subpixel(order);
+        self
+    }
+
+    /// Draws text for the subpixels of a screen in this order from now on.
+    pub fn set_subpixel(&mut self, order: SubpixelOrder) {
         self.fonts.set_subpixel(order);
         self.backend.forget_glyphs();
         self.scene.set_stale();
-        self
     }
 
     /// Changes the font size in pixels, as when the output's scale changes.

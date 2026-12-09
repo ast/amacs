@@ -408,8 +408,12 @@ impl App {
         if !shown {
             return;
         }
-        if !commits {
-            surface.frame(&self.qh, FrameCallbackData(surface.clone()));
+        // Asked again: a GPU that failed while it drew has left the
+        // picture to the CPU, which does not commit.
+        if !self.output.commits() {
+            if !commits {
+                surface.frame(&self.qh, FrameCallbackData(surface.clone()));
+            }
             self.window.commit();
         }
         self.frame_pending = true;

@@ -21,6 +21,7 @@
 //! in shades of grey.
 
 use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 
 use amacs_gpu_surface::WindowSurface;
 use amacs_proto::{Color, ImageId};
@@ -485,6 +486,10 @@ pub struct Gpu {
     /// What is on the canvas is not what was last painted, as after a
     /// resize.
     lost: bool,
+    /// What went wrong with the GPU since it was set up, if anything did:
+    /// it is out of memory, or gone, as after some suspends. The picture
+    /// is not to be trusted from then on.
+    failure: Arc<Mutex<Option<String>>>,
 }
 
 fn instance() -> wgpu::Instance {
@@ -588,6 +593,27 @@ impl Gpu {
             ..wgpu::DeviceDescriptor::default()
         }))
         .context("the GPU cannot be used")?;
+        // An error of the GPU after this would end the program where it is
+        // not taken. It is kept, for whoever draws to ask about and draw
+        // some other way: the first one, which is the one that says why.
+        let failure = Arc::new(Mutex::new(None));
+        let note = |failure: &Mutex<Option<String>>, why: String| {
+            failure
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .get_or_insert(why);
+        };
+        let noted = failure.clone();
+        device.on_uncaptured_error(Arc::new(move |error: wgpu::Error| {
+            note(&noted, error.to_string());
+        }));
+        let noted = failure.clone();
+        device.set_device_lost_callback(move |reason, message| {
+            // Let go of on purpose, when the window closes, is no failure.
+            if !matches!(reason, wgpu::DeviceLostReason::Destroyed) {
+                note(&noted, format!("the GPU is gone: {message}"));
+            }
+        });
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("quads"),
             source: wgpu::ShaderSource::Wgsl(shader_source(dual_source).into()),
@@ -784,6 +810,7 @@ impl Gpu {
             canvas: None,
             kept: Kept::default(),
             lost: true,
+            failure,
         })
     }
 
@@ -805,6 +832,16 @@ impl Gpu {
     /// The name of the GPU and how it is driven, for a person.
     pub fn adapter(&self) -> &str {
         &self.adapter
+    }
+
+    /// What went wrong with the GPU since it was set up, if anything did.
+    /// What it has drawn since is not to be trusted, and it is not to be
+    /// drawn with any more.
+    pub fn failure(&self) -> Option<String> {
+        self.failure
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
     }
 
     /// Whether what draws is the CPU after all, behind the interface of a

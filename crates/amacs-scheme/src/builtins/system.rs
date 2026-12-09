@@ -130,6 +130,23 @@ struct Signature {
     source: Option<String>,
 }
 
+/// The most arguments that a procedure takes whose parameters are written
+/// with `#:optional`, `#:key` or `#:rest`: one for each that is required or
+/// optional and two for each keyword, or `None` with a rest. To the
+/// machine such a procedure takes any number, and sorts them itself.
+fn written_max(core: &Core, parameters: &[Symbol]) -> Option<usize> {
+    let (mut most, mut each) = (0, 1);
+    for parameter in parameters {
+        match core.symbols.name(*parameter) {
+            "#:optional" => each = 1,
+            "#:key" => each = 2,
+            "#:rest" => return None,
+            _ => most += each,
+        }
+    }
+    Some(most)
+}
+
 fn signature(core: &Core, who: &str, value: Value) -> Result<Signature, Error> {
     match core.object(value) {
         Some(Object::Closure(closure)) => {
@@ -139,7 +156,11 @@ fn signature(core: &Core, who: &str, value: Value) -> Result<Signature, Error> {
                 name: proto.name,
                 doc: proto.doc.as_ref().map(ToString::to_string),
                 min: usize::from(proto.required),
-                max: (!proto.rest).then_some(usize::from(proto.required)),
+                max: if proto.written {
+                    written_max(core, &proto.parameters)
+                } else {
+                    (!proto.rest).then_some(usize::from(proto.required))
+                },
                 parameters: Some(proto.parameters.clone()),
                 defaults: proto.defaults.clone(),
                 // Parameters as written show their own rest, if any.

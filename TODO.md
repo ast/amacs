@@ -196,7 +196,8 @@ the ones that are still not there, the ones that need the core first.
       - The middle button, and a region made with the keys as the primary
         selection, were tried with tests only, not in a window.
       - A kill made with no window open is not given to a window that
-        opens later.
+        opens later, on purpose: what the clipboard holds by then may be
+        newer, and nothing says which is.
       - A program that offers a selection and never writes it leaves a
         thread waiting for it for as long as the window is open.
       - With no window there is no system clipboard, also in `amacs` on a
@@ -314,11 +315,13 @@ Intel integrated GPU (`timing_of_both_backends_at_4k`): a keystroke costs
 - [ ] The flake check has no Vulkan, so the tests of the GPU backend pass
       there without running. Mesa's lavapipe in the sandbox would run
       them.
-- [ ] Once a window draws with the GPU, it has no way back to the CPU.
-      An error of the GPU after the start (its memory is full, the device
-      is lost, as after some suspends) ends the window's program, since
-      wgpu's errors are not caught; the server keeps the buffers. A
-      window larger than the GPU's largest texture is drawn up to there.
+- [ ] A window whose GPU fails after the start (its memory is full, or it
+      is gone, as after some suspends) draws with the CPU from then on,
+      since 2026-12-09. That the renderer draws the same picture with
+      another backend is tested; a GPU that fails was not there to try it
+      with, nor is it known that every failure comes as an error that is
+      taken and not as a panic inside the driver's library. A window
+      larger than the GPU's largest texture is drawn up to there.
 - [ ] The cursor in the window is its cell inverted; the theme's cursor
       colour, which the terminal now uses, is ignored there.
 - [ ] Proportional fonts.

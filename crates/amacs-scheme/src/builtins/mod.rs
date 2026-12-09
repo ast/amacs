@@ -134,19 +134,26 @@ pub(crate) fn eqv(a: Value, b: Value) -> bool {
     }
 }
 
-/// `eqv?` as programs see it: also two exact numbers of the same value
-/// that are objects of their own, as big integers and fractions are.
+/// `eqv?` as programs see it: also two numbers of the same value that are
+/// objects of their own, as big integers, fractions and complex numbers
+/// are, and two values of the host that it says are one thing.
 pub(crate) fn eqv_in(core: &Core, a: Value, b: Value) -> bool {
-    eqv(a, b)
-        || matches!(
-            (core.object(a), core.object(b)),
-            (Some(Object::Exact(x)), Some(Object::Exact(y))) if x == y
-        )
-        || matches!(
-            (core.object(a), core.object(b)),
-            (Some(Object::Complex(a, b)), Some(Object::Complex(c, d)))
-                if a.to_bits() == c.to_bits() && b.to_bits() == d.to_bits()
-        )
+    if eqv(a, b) {
+        return true;
+    }
+    // Only objects are left to tell apart, and most pairs of values that
+    // are asked about are not two of them.
+    let (Value::Obj(_), Value::Obj(_)) = (a, b) else {
+        return false;
+    };
+    match (core.object(a), core.object(b)) {
+        (Some(Object::Exact(x)), Some(Object::Exact(y))) => x == y,
+        (Some(Object::Complex(a, b)), Some(Object::Complex(c, d))) => {
+            a.to_bits() == c.to_bits() && b.to_bits() == d.to_bits()
+        }
+        (Some(Object::Foreign(x)), Some(Object::Foreign(y))) => x.same(y.as_ref()),
+        _ => false,
+    }
 }
 
 /// `equal?`: the same structure with the same contents.

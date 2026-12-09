@@ -29,6 +29,15 @@ impl Foreign for ForeignMarker {
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
+
+    /// A marker that the editor kept and gave back is a new object to
+    /// Scheme each time, and the same marker.
+    fn same(&self, other: &dyn Foreign) -> bool {
+        other
+            .as_any()
+            .downcast_ref::<ForeignMarker>()
+            .is_some_and(|other| other.0 == self.0)
+    }
 }
 
 /// A Scheme value as the editor sees it.

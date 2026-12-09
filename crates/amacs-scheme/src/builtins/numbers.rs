@@ -81,20 +81,11 @@ impl Num {
     }
 }
 
-/// A fraction as the nearest float, also where its parts are too large
-/// for one.
+/// A fraction as the nearest float: an infinity or zero where it is
+/// beyond what a float holds. Its parts may each be beyond that while it
+/// is not, which the conversion takes care of.
 fn ratio_float(value: &BigRational) -> f64 {
-    if let Some(float) = value.to_f64()
-        && float.is_finite()
-    {
-        return float;
-    }
-    // Both parts too large: scale them down together.
-    let (numer, denom) = (value.numer(), value.denom());
-    let shift = numer.bits().max(denom.bits()).saturating_sub(1000);
-    let numer = (numer >> shift).to_f64().unwrap_or(f64::NAN);
-    let denom = (denom >> shift).to_f64().unwrap_or(f64::NAN);
-    numer / denom
+    value.to_f64().unwrap_or(f64::NAN)
 }
 
 /// An exact number as the smallest kind of value that holds it.
@@ -675,6 +666,59 @@ fn divide_integers(a: &Num, b: &Num, floor: bool) -> Option<(BigInt, BigInt)> {
     })
 }
 
+/// One whole number divided by another: the quotient, rounded down if
+/// `floor` and else towards zero, and what is left over.
+fn whole_division(
+    core: &mut Core,
+    name: &str,
+    args: &[Value],
+    floor: bool,
+) -> Result<(Value, Value), Error> {
+    let (a, b) = (num(core, name, args[0])?, num(core, name, args[1])?);
+    // Whole numbers only: an exact one is asked as it is, and not as the
+    // float nearest to it, which is whole for any large one.
+    for (number, arg) in [(&a, args[0]), (&b, args[1])] {
+        let whole = match number {
+            Num::Float(value) => value.fract() == 0.0,
+            exact => exact.integer().is_some(),
+        };
+        if !whole {
+            return Err(wrong(core, name, "integers", arg));
+        }
+    }
+    if b.signum() == Ordering::Equal {
+        return Err(Error::new(format!("{name}: division by zero")));
+    }
+    if let (Num::Int(x), Num::Int(y)) = (&a, &b)
+        && let (Some(quotient), Some(rest)) = (x.checked_div(*y), x.checked_rem(*y))
+    {
+        let (quotient, rest) = if floor && rest != 0 && (rest < 0) != (*y < 0) {
+            (quotient - 1, rest + y)
+        } else {
+            (quotient, rest)
+        };
+        return Ok((Value::Int(quotient), Value::Int(rest)));
+    }
+    if let Some((quotient, rest)) = divide_integers(&a, &b, floor) {
+        return Ok((integer_value(core, quotient), integer_value(core, rest)));
+    }
+    // A float among them. What is left over is worked out by itself and
+    // not from the quotient, which is rounded.
+    let (x, y) = (a.float(), b.float());
+    let rest = x % y;
+    let rest = if floor && rest != 0.0 && (rest < 0.0) != (y < 0.0) {
+        rest + y
+    } else {
+        rest
+    };
+    let quotient = if floor {
+        (x / y).floor()
+    } else {
+        (x / y).trunc()
+    };
+    Ok((Value::Float(quotient), Value::Float(rest)))
+}
+
 #[allow(clippy::too_many_lines)]
 pub(super) fn install(core: &mut Core) {
     for (name, unit, op, fold, doc) in [
@@ -771,6 +815,9 @@ pub(super) fn install(core: &mut Core) {
         ),
     ];
     for (name, test, doc) in comparisons {
+        // Whether numbers are the same can be asked of complex ones, which
+        // have no order.
+        let sameness = test(Ordering::Equal) && !test(Ordering::Less) && !test(Ordering::Greater);
         core.define_native(name, 1, None, doc, move |core, args| {
             // Integers of 64 bits, the usual case, are compared as they are.
             if args.iter().all(|arg| matches!(arg, Value::Int(_))) {
@@ -780,7 +827,7 @@ pub(super) fn install(core: &mut Core) {
                 });
                 return Ok(Value::Bool(holds));
             }
-            if name == "=" && any_complex(core, args) {
+            if sameness && any_complex(core, args) {
                 let first = complex_arg(core, name, args[0])?;
                 for arg in &args[1..] {
                     let next = complex_arg(core, name, *arg)?;
@@ -848,49 +895,26 @@ pub(super) fn install(core: &mut Core) {
         ),
     ] {
         core.define_native(name, 2, Some(2), doc, move |core, args| {
-            let (a, b) = (num(core, name, args[0])?, num(core, name, args[1])?);
-            // Whole numbers only: an exact one is asked as it is, and not
-            // as the float nearest to it, which is whole for any large one.
-            for (number, arg) in [(&a, args[0]), (&b, args[1])] {
-                let whole = match number {
-                    Num::Float(value) => value.fract() == 0.0,
-                    exact => exact.integer().is_some(),
-                };
-                if !whole {
-                    return Err(wrong(core, name, "integers", arg));
-                }
-            }
-            if b.signum() == Ordering::Equal {
-                return Err(Error::new(format!("{name}: division by zero")));
-            }
-            if let (Num::Int(x), Num::Int(y)) = (&a, &b)
-                && let (Some(quotient), Some(rest)) = (x.checked_div(*y), x.checked_rem(*y))
-            {
-                let (quotient, rest) = if floor && rest != 0 && (rest < 0) != (*y < 0) {
-                    (quotient - 1, rest + y)
-                } else {
-                    (quotient, rest)
-                };
-                return Ok(Value::Int(if remainder { rest } else { quotient }));
-            }
-            if let Some((quotient, rest)) = divide_integers(&a, &b, floor) {
-                return Ok(integer_value(core, if remainder { rest } else { quotient }));
-            }
-            // A float among them. What is left over is worked out by
-            // itself and not from the quotient, which is rounded.
-            let (x, y) = (a.float(), b.float());
-            Ok(Value::Float(if remainder {
-                let rest = x % y;
-                if floor && rest != 0.0 && (rest < 0.0) != (y < 0.0) {
-                    rest + y
-                } else {
-                    rest
-                }
-            } else if floor {
-                (x / y).floor()
-            } else {
-                (x / y).trunc()
-            }))
+            let (quotient, rest) = whole_division(core, name, args, floor)?;
+            Ok(if remainder { rest } else { quotient })
+        });
+    }
+    // Both at once, from one division.
+    for (name, floor, doc) in [
+        (
+            "floor/",
+            true,
+            "(floor/ n d) Two values: n divided by d, rounded down, and what is left.",
+        ),
+        (
+            "truncate/",
+            false,
+            "(truncate/ n d) Two values: n divided by d, rounded towards zero, and what is left.",
+        ),
+    ] {
+        core.define_native(name, 2, Some(2), doc, move |core, args| {
+            let (quotient, rest) = whole_division(core, name, args, floor)?;
+            Ok(core.alloc(Object::Values(vec![quotient, rest])))
         });
     }
 
@@ -958,14 +982,18 @@ pub(super) fn install(core: &mut Core) {
         ),
     ];
     for (name, test, doc) in predicates {
-        let strict = matches!(name, "exact?" | "inexact?" | "nan?");
+        // What each says of a complex number, which is none of the kinds
+        // of real number that they ask about, and whether what is no
+        // number at all is an error to ask it of.
+        let (strict, of_complex): (bool, fn(C) -> bool) = match name {
+            "inexact?" => (true, |_| true),
+            "nan?" => (true, |z| z.0.is_nan() || z.1.is_nan()),
+            "exact?" => (true, |_| false),
+            _ => (false, |_| false),
+        };
         core.define_native(name, 1, Some(1), doc, move |core, args| {
-            if let Some(C(re, im)) = complex_of(core, args[0]) {
-                return Ok(Value::Bool(match name {
-                    "inexact?" => true,
-                    "nan?" => re.is_nan() || im.is_nan(),
-                    _ => false,
-                }));
+            if let Some(z) = complex_of(core, args[0]) {
+                return Ok(Value::Bool(of_complex(z)));
             }
             match num(core, name, args[0]) {
                 Ok(number) => Ok(Value::Bool(test(&number))),
@@ -1103,16 +1131,25 @@ pub(super) fn install(core: &mut Core) {
             })
         });
     }
-    for (name, doc) in [
-        ("gcd", "(gcd integer ...) The greatest common divisor."),
-        ("lcm", "(lcm integer ...) The least common multiple."),
-    ] {
+    // Each with what it is of no numbers, and how it takes one more in.
+    type Join = fn(&BigInt, &BigInt) -> BigInt;
+    let divisors: [(&str, i64, Join, &str); 2] = [
+        (
+            "gcd",
+            0,
+            |a, b| a.gcd(b),
+            "(gcd integer ...) The greatest common divisor.",
+        ),
+        (
+            "lcm",
+            1,
+            |a, b| a.lcm(b),
+            "(lcm integer ...) The least common multiple.",
+        ),
+    ];
+    for (name, of_none, fold, doc) in divisors {
         core.define_native(name, 0, None, doc, move |core, args| {
-            let mut result = if name == "gcd" {
-                BigInt::zero()
-            } else {
-                BigInt::one()
-            };
+            let mut result = BigInt::from(of_none);
             let mut inexact = false;
             for arg in args {
                 let number = num(core, name, *arg)?;
@@ -1124,11 +1161,7 @@ pub(super) fn install(core: &mut Core) {
                     other => other.integer(),
                 }
                 .ok_or_else(|| wrong(core, name, "an integer", *arg))?;
-                result = if name == "gcd" {
-                    result.gcd(&integer)
-                } else {
-                    result.lcm(&integer)
-                };
+                result = fold(&result, &integer);
             }
             Ok(if inexact {
                 Value::Float(result.to_f64().unwrap_or(f64::INFINITY))

@@ -445,3 +445,52 @@ fn markers_move_with_the_text_around_them() {
     );
     assert_eq!(h.eval("(integer? (marker-position after))"), "#t");
 }
+
+#[test]
+fn a_marker_that_the_editor_gives_back_is_the_marker_that_it_was_given() {
+    let mut h = Harness::new(70, 8);
+    h.eval("(define-option 'kept-place #f \"A place that code keeps.\")");
+    h.paste("some text");
+    h.eval("(define m (point-marker)) (define other (point-marker))");
+    h.eval("(set-local! 'kept-place m)");
+    // A new object to Scheme each time, and the same marker: it is where
+    // the first one is, also after that one is moved.
+    assert_eq!(
+        h.eval("(list (eq? (option 'kept-place) m) (eqv? (option 'kept-place) m) (equal? (option 'kept-place) m))"),
+        "(#f #t #t)"
+    );
+    assert_eq!(h.eval("(equal? (option 'kept-place) other)"), "#f");
+    assert_eq!(
+        h.eval("(equal? (list 1 (option 'kept-place)) (list 1 m))"),
+        "#t"
+    );
+    assert_eq!(
+        h.eval("(and (member (option 'kept-place) (list other m)) #t)"),
+        "#t"
+    );
+    h.eval("(set-marker! m 2)");
+    assert_eq!(h.eval("(marker-position (option 'kept-place))"), "2");
+}
+
+#[test]
+fn numbers_that_the_editor_cannot_use_are_said_and_not_cut_short() {
+    let mut h = Harness::new(70, 8);
+    h.paste("some text");
+    // A position is an integer of 64 bits: a larger one, a fraction and a
+    // complex number are errors, not a place that they are near to.
+    for (source, part) in [
+        ("(goto-char (expt 10 30))", "must be an integer"),
+        ("(goto-char 1/2)", "must be an integer"),
+        ("(goto-char +i)", "cannot use"),
+        ("(buffer-substring 0 (expt 2 70))", "must be an integer"),
+    ] {
+        let error = h.session.eval(source).expect_err(source);
+        assert!(error.report.contains(part), "{source}: {}", error.report);
+    }
+    assert_eq!(h.eval("(point)"), "9", "point is where it was");
+    // What fits is taken, whatever way it was worked out.
+    h.eval("(goto-char (- (expt 10 30) (- (expt 10 30) 4)))");
+    assert_eq!(h.eval("(point)"), "4");
+    h.eval("(goto-char (/ 6 3))");
+    assert_eq!(h.eval("(point)"), "2");
+}

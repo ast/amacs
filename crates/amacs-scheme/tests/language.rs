@@ -1116,7 +1116,17 @@ fn optional_and_keyword_parameters() {
         run(&format!("{define} (procedure-documentation box)")),
         "\"A box.\""
     );
-    assert_eq!(run(&format!("{define} (procedure-arity box)")), "(1 . #f)");
+    // One required, two optional, and two keywords with a value each.
+    assert_eq!(run(&format!("{define} (procedure-arity box)")), "(1 . 7)");
+    check(&[
+        ("(procedure-arity (lambda (a #:optional b) b))", "(1 . 2)"),
+        (
+            "(procedure-arity (lambda (#:key x #:rest more) x))",
+            "(0 . #f)",
+        ),
+        ("(procedure-arity (lambda (a . more) a))", "(1 . #f)"),
+        ("(procedure-arity (lambda (a b) a))", "(2 . 2)"),
+    ]);
 
     // Optional ones alone, a rest after keywords, and lambda.
     assert_eq!(
@@ -1208,6 +1218,9 @@ fn a_module_keeps_its_own_names() {
     assert_eq!(run_in(&mut vm, "shapes:counter"), "2");
 
     // Mistakes are said.
+    assert!(
+        run_in(&mut vm, "(module one) (define a 1) (module two)").contains("is a module already")
+    );
     assert!(run_in(&mut vm, "(in-module nowhere 1)").contains("there is no module"));
     assert!(run_in(&mut vm, "(list (module x))").contains("only allowed at the top level"));
     assert!(run_in(&mut vm, "(module x (exports a))").contains("(export name ...)"));

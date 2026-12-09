@@ -415,19 +415,26 @@ pub(crate) fn install(core: &mut Core) {
             Ok(Value::Void)
         },
     );
-    for name in ["write", "write-shared", "write-simple"] {
-        core.define_native(
-            name,
-            1,
-            Some(2),
+    for (name, doc) in [
+        (
+            "write",
             "(write x [port]) Writes x so that it can be read back: strings with quotes.",
-            move |core, args| {
-                let shown = core.write(args[0]);
-                let target = output_arg(core, args, 1)?;
-                put(core, name, target, &shown)?;
-                Ok(Value::Void)
-            },
-        );
+        ),
+        (
+            "write-shared",
+            "(write-shared x [port]) Writes x as write does. Data that holds itself is not written with labels, which this Scheme does not have.",
+        ),
+        (
+            "write-simple",
+            "(write-simple x [port]) Writes x as write does.",
+        ),
+    ] {
+        core.define_native(name, 1, Some(2), doc, move |core, args| {
+            let shown = core.write(args[0]);
+            let target = output_arg(core, args, 1)?;
+            put(core, name, target, &shown)?;
+            Ok(Value::Void)
+        });
     }
     core.define_native(
         "newline",
