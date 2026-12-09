@@ -1611,7 +1611,9 @@ a program that computes on the CPU, as llvmpipe is on a machine without a
 GPU. Asked for by the flag or the environment, that one is used anyway.
 
 The Wayland window keeps the system clipboard and the primary selection for
-the server, through the compositor's data devices, for terminal frames too.
+the server, for terminal frames too: through the compositor's data control
+where it has one, which works whether or not the window has the keyboard,
+and else through its data devices, which work while the window has it.
 A kill or a copy goes to the clipboard, and what another program copies goes
 on the kill ring as soon as it is copied: `C-y` yanks it, and a kill after
 it does not lose it, since `M-y` still finds it. A password that the editor

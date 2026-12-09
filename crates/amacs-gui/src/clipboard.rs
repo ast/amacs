@@ -1,5 +1,7 @@
 //! The clipboard and the primary selection of the editor, held through the
-//! data devices of the compositor.
+//! compositor's data control where it has one ([`crate::data_control`]),
+//! and else through its data devices, which serve only the window that has
+//! the keyboard.
 //!
 //! What the editor kills or selects is offered as a source that serves it
 //! until another program takes the selection over. What other programs
@@ -12,11 +14,11 @@ use std::io::{Read, Write};
 
 use amacs_gui::mime::{SECRET_HINT, TEXT_TYPES, text_type};
 use amacs_proto::{ClientMsg, SELECTION_MAX};
+use smithay_client_toolkit::data_device_manager::WritePipe;
 use smithay_client_toolkit::data_device_manager::data_offer::SelectionOffer;
 use smithay_client_toolkit::data_device_manager::data_source::{
     CopyPasteSource, DataSourceHandler,
 };
-use smithay_client_toolkit::data_device_manager::{ReadPipe, WritePipe};
 use smithay_client_toolkit::primary_selection::device::PrimarySelectionDeviceHandler;
 use smithay_client_toolkit::primary_selection::offer::PrimarySelectionOffer;
 use smithay_client_toolkit::primary_selection::selection::{
@@ -30,7 +32,10 @@ use smithay_client_toolkit::reexports::protocols::wp::primary_selection::zv1::cl
     zwp_primary_selection_source_v1::ZwpPrimarySelectionSourceV1,
 };
 
+use smithay_client_toolkit::reexports::protocols::ext::data_control::v1::client::ext_data_control_source_v1::ExtDataControlSourceV1;
+
 use super::App;
+use crate::data_control::{ControlSource, DataControl};
 
 /// Which of the system's two selections.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,10 +48,9 @@ pub enum Which {
 pub struct Selections {
     /// The type that marks a selection as the editor's own.
     own_type: String,
-    /// What the editor made the clipboard, for as long as it is: the
-    /// source, and the text that it serves.
-    clipboard: Option<(CopyPasteSource, String)>,
-    primary: Option<(PrimarySelectionSource, String)>,
+    /// What the editor made the clipboard and the primary selection, for
+    /// as long as they are that: the source, and the text that it serves.
+    held: [Option<(Source, String)>; 2],
     /// How many times each selection has changed. A reading that ends
     /// after the selection changed again is of what is no longer there.
     changes: [u64; 2],
@@ -56,11 +60,40 @@ impl Selections {
     pub fn new(own_type: String) -> Self {
         Self {
             own_type,
-            clipboard: None,
-            primary: None,
+            held: [None, None],
             changes: [0; 2],
         }
     }
+
+    /// The text that a source of the data control serves, if it is one of
+    /// ours that still holds a selection.
+    pub fn text_of_control(&self, source: &ExtDataControlSourceV1) -> Option<&str> {
+        self.held
+            .iter()
+            .flatten()
+            .find_map(|(held, text)| match held {
+                Source::Control(ours) if ours.is(source) => Some(text.as_str()),
+                _ => None,
+            })
+    }
+
+    /// Lets go of a source of the data control that holds no selection any
+    /// more.
+    pub fn forget_control(&mut self, source: &ExtDataControlSourceV1) {
+        for held in &mut self.held {
+            if matches!(held, Some((Source::Control(ours), _)) if ours.is(source)) {
+                *held = None;
+            }
+        }
+    }
+}
+
+/// What a selection of ours is offered through. Each lets go of what it
+/// offers when it is dropped.
+enum Source {
+    Control(ControlSource),
+    Clipboard(CopyPasteSource),
+    Primary(PrimarySelectionSource),
 }
 
 /// What a thread read of a selection that another program made.
@@ -74,8 +107,10 @@ pub struct Reading {
 /// What is offered as a selection by another program, whichever selection
 /// it is of.
 pub(super) trait Offered {
+    /// The types that it is offered as.
     fn types(&self) -> Vec<String>;
-    fn pipe(&self, mime: &str) -> Option<ReadPipe>;
+    /// Asks for it as one of them, and gives where it can be read from.
+    fn pipe(&self, mime: &str) -> Option<Box<dyn Read + Send>>;
 }
 
 impl Offered for SelectionOffer {
@@ -83,8 +118,9 @@ impl Offered for SelectionOffer {
         self.with_mime_types(<[String]>::to_vec)
     }
 
-    fn pipe(&self, mime: &str) -> Option<ReadPipe> {
-        self.receive(mime.to_owned()).ok()
+    fn pipe(&self, mime: &str) -> Option<Box<dyn Read + Send>> {
+        let pipe = self.receive(mime.to_owned()).ok()?;
+        Some(Box::new(pipe))
     }
 }
 
@@ -93,14 +129,15 @@ impl Offered for PrimarySelectionOffer {
         self.with_mime_types(<[String]>::to_vec)
     }
 
-    fn pipe(&self, mime: &str) -> Option<ReadPipe> {
-        self.receive(mime.to_owned()).ok()
+    fn pipe(&self, mime: &str) -> Option<Box<dyn Read + Send>> {
+        let pipe = self.receive(mime.to_owned()).ok()?;
+        Some(Box::new(pipe))
     }
 }
 
 /// Writes what a type asks for of a text of ours to the program that
 /// pastes, on a thread of its own: that program reads when it likes.
-fn serve(text: &str, mime: &str, mut pipe: WritePipe) {
+pub(super) fn serve(text: &str, mime: &str, mut pipe: impl Write + Send + 'static) {
     let bytes = match mime {
         SECRET_HINT => b"secret".to_vec(),
         // The type that marks it as ours says so by being there.
@@ -117,48 +154,62 @@ impl App {
     /// asks; with no text, makes it hold nothing. A secret is marked by one
     /// more type that it is offered as.
     pub(super) fn set_selection(&mut self, which: Which, text: Option<String>, secret: bool) {
+        let types = text.is_some().then(|| {
+            TEXT_TYPES
+                .into_iter()
+                .chain([self.selections.own_type.as_str()])
+                .chain(secret.then_some(SECRET_HINT))
+        });
+        let source = match &self.data_control {
+            Some(control) if control.is_ready() => {
+                control.set(which, types, &self.qh).map(Source::Control)
+            }
+            _ => self.set_through_device(which, types),
+        };
+        self.selections.held[which as usize] = source.zip(text);
+    }
+
+    /// The same through the data devices, which take it only on the
+    /// strength of input that the window was given: the serial of the last.
+    fn set_through_device<'a>(
+        &self,
+        which: Which,
+        types: Option<impl Iterator<Item = &'a str>>,
+    ) -> Option<Source> {
         let serial = self.input_serial;
-        let held = &mut self.selections;
-        let types = TEXT_TYPES
-            .into_iter()
-            .chain([held.own_type.as_str()])
-            .chain(secret.then_some(SECRET_HINT));
         match which {
             Which::Clipboard => {
-                let (Some(manager), Some(device)) = (&self.data_device_manager, &self.data_device)
-                else {
-                    return;
+                let manager = self.data_device_manager.as_ref()?;
+                let device = self.data_device.as_ref()?;
+                let Some(types) = types else {
+                    device.unset_selection(serial);
+                    return None;
                 };
-                held.clipboard = match text {
-                    Some(text) => {
-                        let source = manager.create_copy_paste_source(&self.qh, types);
-                        source.set_selection(device, serial);
-                        Some((source, text))
-                    }
-                    None => {
-                        device.unset_selection(serial);
-                        None
-                    }
-                };
+                let source = manager.create_copy_paste_source(&self.qh, types);
+                source.set_selection(device, serial);
+                Some(Source::Clipboard(source))
             }
             Which::Primary => {
-                let (Some(manager), Some(device)) = (&self.primary_manager, &self.primary_device)
-                else {
-                    return;
+                let manager = self.primary_manager.as_ref()?;
+                let device = self.primary_device.as_ref()?;
+                let Some(types) = types else {
+                    device.unset_selection(serial);
+                    return None;
                 };
-                held.primary = match text {
-                    Some(text) => {
-                        let source = manager.create_selection_source(&self.qh, types);
-                        source.set_selection(device, serial);
-                        Some((source, text))
-                    }
-                    None => {
-                        device.unset_selection(serial);
-                        None
-                    }
-                };
+                let source = manager.create_selection_source(&self.qh, types);
+                source.set_selection(device, serial);
+                Some(Source::Primary(source))
             }
         }
+    }
+
+    /// Whether the data control says what the selections are, so that what
+    /// the data devices say of them, to the window with the keyboard, is
+    /// said twice and not heeded.
+    pub(super) fn control_watches(&self) -> bool {
+        self.data_control
+            .as_ref()
+            .is_some_and(DataControl::is_ready)
     }
 
     /// Takes note that a selection changed, and unless it is the editor's
@@ -234,7 +285,8 @@ impl DataSourceHandler for App {
         mime: String,
         pipe: WritePipe,
     ) {
-        if let Some((ours, text)) = &self.selections.clipboard
+        if let Some((Source::Clipboard(ours), text)) =
+            &self.selections.held[Which::Clipboard as usize]
             && ours.inner() == source
         {
             serve(text, &mime, pipe);
@@ -242,11 +294,8 @@ impl DataSourceHandler for App {
     }
 
     fn cancelled(&mut self, _: &WaylandConnection, _: &QueueHandle<Self>, source: &WlDataSource) {
-        let held = &mut self.selections.clipboard;
-        if held
-            .as_ref()
-            .is_some_and(|(ours, _)| ours.inner() == source)
-        {
+        let held = &mut self.selections.held[Which::Clipboard as usize];
+        if matches!(held, Some((Source::Clipboard(ours), _)) if ours.inner() == source) {
             *held = None;
         }
     }
@@ -272,6 +321,9 @@ impl PrimarySelectionDeviceHandler for App {
         _: &QueueHandle<Self>,
         _: &ZwpPrimarySelectionDeviceV1,
     ) {
+        if self.control_watches() {
+            return;
+        }
         let offer = self
             .primary_device
             .as_ref()
@@ -289,7 +341,7 @@ impl PrimarySelectionSourceHandler for App {
         mime: String,
         pipe: WritePipe,
     ) {
-        if let Some((ours, text)) = &self.selections.primary
+        if let Some((Source::Primary(ours), text)) = &self.selections.held[Which::Primary as usize]
             && ours.inner() == source
         {
             serve(text, &mime, pipe);
@@ -302,11 +354,8 @@ impl PrimarySelectionSourceHandler for App {
         _: &QueueHandle<Self>,
         source: &ZwpPrimarySelectionSourceV1,
     ) {
-        let held = &mut self.selections.primary;
-        if held
-            .as_ref()
-            .is_some_and(|(ours, _)| ours.inner() == source)
-        {
+        let held = &mut self.selections.held[Which::Primary as usize];
+        if matches!(held, Some((Source::Primary(ours), _)) if ours.inner() == source) {
             *held = None;
         }
     }

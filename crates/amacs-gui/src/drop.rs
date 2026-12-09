@@ -143,6 +143,9 @@ impl DataDeviceHandler for App {
     }
 
     fn selection(&mut self, _: &WaylandConnection, _: &QueueHandle<Self>, _: &WlDataDevice) {
+        if self.control_watches() {
+            return;
+        }
         let offer = self
             .data_device
             .as_ref()

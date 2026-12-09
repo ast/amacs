@@ -4,6 +4,7 @@
 //! character cells to the server and draws what the server sends back.
 
 mod clipboard;
+mod data_control;
 mod drop;
 mod output;
 mod present;
@@ -25,6 +26,7 @@ use amacs_proto::{
 };
 use anyhow::{Context, Result, anyhow, bail};
 use clipboard::{Reading, Selections, Which};
+use data_control::DataControl;
 use drop::{Drag, Dropped};
 use output::{Output, RendererKind};
 use smithay_client_toolkit::compositor::{CompositorHandler, CompositorState, FrameCallbackData};
@@ -209,9 +211,14 @@ struct App {
     viewport: Option<WpViewport>,
     keyboard: Option<wl_keyboard::WlKeyboard>,
     pointer: Option<wl_pointer::WlPointer>,
-    /// Absent if the compositor has no data device manager.
+    /// What keeps and watches the selections where the compositor has it.
+    data_control: Option<DataControl>,
+    /// What takes drags and drops, and keeps the clipboard where there is
+    /// no data control. Absent if the compositor has no data device
+    /// manager.
     data_device_manager: Option<DataDeviceManagerState>,
     data_device: Option<DataDevice>,
+    /// The same for the primary selection.
     primary_manager: Option<PrimarySelectionManagerState>,
     primary_device: Option<PrimarySelectionDevice>,
     /// The serial of the last input event, which a compositor asks for
@@ -261,6 +268,30 @@ struct App {
 }
 
 impl App {
+    /// Takes what a seat has for the selections and for drags, if it was
+    /// not taken of a seat before. A seat has it whether or not it has a
+    /// keyboard or a pointer. With it the window can keep the selections,
+    /// which the server is told once.
+    fn take_seat(&mut self, qh: &QueueHandle<Self>, seat: &wl_seat::WlSeat) {
+        let kept = self.control_watches() || self.data_device.is_some();
+        if let Some(control) = &mut self.data_control {
+            control.seat(seat, qh);
+        }
+        if self.data_device.is_none()
+            && let Some(manager) = &self.data_device_manager
+        {
+            self.data_device = Some(manager.get_data_device(qh, seat));
+        }
+        if self.primary_device.is_none()
+            && let Some(manager) = &self.primary_manager
+        {
+            self.primary_device = Some(manager.get_selection_device(qh, seat));
+        }
+        if !kept && (self.control_watches() || self.data_device.is_some()) {
+            self.send_msg(ClientMsg::OwnsClipboard);
+        }
+    }
+
     /// The cell of the frame that a place of the surface, in surface units,
     /// is in: the pointer and a drag say where they are in those, and cells
     /// are in pixels of the buffer.
@@ -571,6 +602,7 @@ fn run() -> Result<ExitCode> {
         viewport,
         keyboard: None,
         pointer: None,
+        data_control: DataControl::bind(&globals, &qh),
         data_device_manager: DataDeviceManagerState::bind(&globals, &qh).ok(),
         data_device: None,
         primary_manager: PrimarySelectionManagerState::bind(&globals, &qh).ok(),
@@ -597,6 +629,12 @@ fn run() -> Result<ExitCode> {
         initial_size: initial,
         qh: qh.clone(),
     };
+
+    // The seats that were there before the window: those that come later
+    // are said by the registry.
+    for seat in app.seat_state.seats().collect::<Vec<_>>() {
+        app.take_seat(&qh, &seat);
+    }
 
     while app.exit.is_none() {
         event_loop
@@ -725,7 +763,9 @@ impl SeatHandler for App {
         &mut self.seat_state
     }
 
-    fn new_seat(&mut self, _: &WaylandConnection, _: &QueueHandle<Self>, _: wl_seat::WlSeat) {}
+    fn new_seat(&mut self, _: &WaylandConnection, qh: &QueueHandle<Self>, seat: wl_seat::WlSeat) {
+        self.take_seat(qh, &seat);
+    }
 
     fn new_capability(
         &mut self,
@@ -749,17 +789,7 @@ impl SeatHandler for App {
         if capability == Capability::Pointer && self.pointer.is_none() {
             self.pointer = self.seat_state.get_pointer(qh, &seat).ok();
         }
-        if self.data_device.is_none()
-            && let Some(manager) = &self.data_device_manager
-        {
-            self.data_device = Some(manager.get_data_device(qh, &seat));
-            self.send_msg(ClientMsg::OwnsClipboard);
-        }
-        if self.primary_device.is_none()
-            && let Some(manager) = &self.primary_manager
-        {
-            self.primary_device = Some(manager.get_selection_device(qh, &seat));
-        }
+        self.take_seat(qh, &seat);
     }
 
     fn remove_capability(
