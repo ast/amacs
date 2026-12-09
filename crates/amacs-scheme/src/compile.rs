@@ -2288,7 +2288,9 @@ impl Core {
             Datum::Bytevector(bytes) => {
                 Value::Obj(self.heap.alloc(Object::Bytevector(bytes.clone())))
             }
-            Datum::Exact(value) => Value::Obj(self.heap.alloc(Object::Exact(value.clone()))),
+            Datum::Exact(value) => {
+                Value::Obj(self.heap.alloc(Object::Exact(Box::new(value.clone()))))
+            }
             Datum::Complex(re, im) => Value::Obj(self.heap.alloc(Object::Complex(*re, *im))),
         }
     }
@@ -2324,7 +2326,7 @@ impl Core {
             Value::Obj(handle) => match self.heap.get(handle) {
                 Object::Str(text) => Datum::Str(text.as_str().into()),
                 Object::Bytevector(bytes) => Datum::Bytevector(bytes.clone()),
-                Object::Exact(value) => Datum::Exact(value.clone()),
+                Object::Exact(value) => Datum::Exact((**value).clone()),
                 Object::Complex(re, im) => Datum::Complex(*re, *im),
                 Object::Vector(items) => Datum::Vector(
                     items

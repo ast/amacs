@@ -1,6 +1,6 @@
 //! Vectors, hash tables, records and parameters.
 
-use super::{index, key, list, range, symbol, wrong};
+use super::{index, key, list, range, room, symbol, wrong};
 use crate::error::Error;
 use crate::value::{Object, Table, Value};
 use crate::vm::Core;
@@ -82,7 +82,7 @@ pub(super) fn install(core: &mut Core) {
         Some(2),
         "(make-vector n [fill]) A vector of n items.",
         |core, args| {
-            let count = index(core, "make-vector", args[0])?;
+            let count = room(core, "make-vector", args[0], size_of::<Value>())?;
             let fill = args.get(1).copied().unwrap_or(Value::Int(0));
             Ok(core.alloc(Object::Vector(vec![fill; count])))
         },

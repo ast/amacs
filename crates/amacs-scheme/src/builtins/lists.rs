@@ -1,9 +1,13 @@
 //! Pairs and lists, and the tests for sameness.
 
-use super::{Outcome, equal, eqv, eqv_in, index, list, pair, wrong};
+use super::numbers::stepped;
+use super::{Outcome, equal, eqv, eqv_in, index, list, pair, room, wrong};
 use crate::error::Error;
 use crate::value::{Object, Value};
 use crate::vm::Core;
+
+/// What a pair takes: its two values, and what the heap keeps with them.
+const PAIR_BYTES: usize = 2 * size_of::<Value>() + 8;
 
 /// Follows a path of `a`s and `d`s into a structure of pairs, as in `cadr`.
 fn path(core: &Core, who: &str, steps: &str, mut value: Value) -> Outcome {
@@ -204,7 +208,7 @@ pub(super) fn install(core: &mut Core) {
         Some(2),
         "(make-list n [fill]) A list of n items, each fill.",
         |core, args| {
-            let count = index(core, "make-list", args[0])?;
+            let count = room(core, "make-list", args[0], PAIR_BYTES)?;
             let fill = args.get(1).copied().unwrap_or(Value::Void);
             Ok(core.list(&vec![fill; count]))
         },
@@ -355,25 +359,12 @@ pub(super) fn install(core: &mut Core) {
         Some(3),
         "(iota count [start step]) A list of count numbers, from start (0) in steps of step (1).",
         |core, args| {
-            let count = index(core, "iota", args[0])?;
+            let count = room(core, "iota", args[0], PAIR_BYTES)?;
             let start = args.get(1).copied().unwrap_or(Value::Int(0));
             let step = args.get(2).copied().unwrap_or(Value::Int(1));
-            let items: Vec<Value> = match (start, step) {
-                (Value::Int(start), Value::Int(step)) => (0..count as i64)
-                    .map(|index| Value::Int(start + index * step))
-                    .collect(),
-                (Value::Int(_) | Value::Float(_), Value::Int(_) | Value::Float(_)) => {
-                    let float = |value| match value {
-                        Value::Int(value) => value as f64,
-                        Value::Float(value) => value,
-                        _ => 0.0,
-                    };
-                    (0..count)
-                        .map(|index| Value::Float(float(start) + index as f64 * float(step)))
-                        .collect()
-                }
-                _ => return Err(wrong(core, "iota", "numbers", start)),
-            };
+            let items = (0..count as i64)
+                .map(|index| stepped(core, "iota", start, step, index))
+                .collect::<Result<Vec<Value>, Error>>()?;
             Ok(core.list(&items))
         },
     );

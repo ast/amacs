@@ -1,6 +1,6 @@
 //! Chars, strings and symbols. Positions in strings count chars.
 
-use super::{character, index, int, list, range, symbol, text, wrong};
+use super::{character, index, int, list, range, room, symbol, text, wrong};
 use crate::error::Error;
 use crate::value::{Object, Value};
 use crate::vm::Core;
@@ -261,7 +261,7 @@ pub(super) fn install(core: &mut Core) {
         Some(2),
         "(make-string n [char]) A string of n chars.",
         |core, args| {
-            let count = index(core, "make-string", args[0])?;
+            let count = room(core, "make-string", args[0], char::MAX.len_utf8())?;
             let fill = args
                 .get(1)
                 .map_or(Ok(' '), |arg| character(core, "make-string", *arg))?;

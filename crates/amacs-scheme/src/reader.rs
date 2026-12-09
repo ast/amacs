@@ -8,6 +8,7 @@ use crate::error::Error;
 use crate::source::Span;
 use crate::symbol::Interner;
 use crate::syntax::{Datum, Ident, Syntax};
+use crate::value::EXACT_BITS;
 
 struct Reader<'a> {
     text: &'a str,
@@ -74,10 +75,11 @@ pub fn parse_number(text: &str, radix: u32) -> Option<Datum> {
         }
         text = &text[2..];
     }
-    if let Some(datum) = parse_complex(text, radix, exactness) {
-        return Some(datum);
-    }
-    let real = parse_real(text, radix, exactness == Some(true))?;
+    // A real number first: in a radix above 18 the letter i is a digit,
+    // and what ends in it is not for that a complex number.
+    let Some(real) = parse_real(text, radix, exactness == Some(true)) else {
+        return parse_complex(text, radix, exactness);
+    };
     Some(match (real, exactness) {
         (Real::Float(value), Some(true)) => Datum::Exact(BigRational::from_float(value)?),
         (Real::Exact(value), Some(false)) => Datum::Float(value.to_f64()?),
@@ -165,8 +167,12 @@ fn parse_real(text: &str, radix: u32, exact_decimals: bool) -> Option<Real> {
     if digits.is_empty() {
         return None;
     }
+    // No more digits than an exact number may have bits: reading them
+    // takes time that grows with the square of their count.
+    let bits_per_digit = u64::from(32 - (radix - 1).leading_zeros());
+    let too_long = |digits: usize| (digits as u64).saturating_mul(bits_per_digit) > EXACT_BITS;
     let integer = |part: &str| {
-        if part.is_empty() || !part.chars().all(|c| c.is_digit(radix)) {
+        if part.is_empty() || too_long(part.len()) || !part.chars().all(|c| c.is_digit(radix)) {
             return None;
         }
         BigInt::parse_bytes(part.as_bytes(), radix)
@@ -182,11 +188,17 @@ fn parse_real(text: &str, radix: u32, exact_decimals: bool) -> Option<Real> {
     if let Some(value) = integer(digits) {
         return Some(Real::Exact(sign(BigRational::from_integer(value))));
     }
-    if radix != 10 {
+    // An integer of more digits than are read is no number at all: not a
+    // float in its place, which would be an infinity.
+    if radix != 10 || digits.chars().all(|c| c.is_ascii_digit()) {
         return None;
     }
     // A decimal: digits, a point, more digits, and an exponent after any
-    // of the markers e, s, f, d and l.
+    // of the markers e, s, f, d and l. It starts with a digit or the
+    // point, which most names that are asked here do not.
+    if !digits.starts_with(|c: char| c.is_ascii_digit() || c == '.') {
+        return None;
+    }
     let lower = digits.to_ascii_lowercase();
     let (mantissa, exponent) = match lower.find(['e', 's', 'f', 'd', 'l']) {
         Some(at) => (&lower[..at], Some(&lower[at + 1..])),
@@ -203,14 +215,27 @@ fn parse_real(text: &str, radix: u32, exact_decimals: bool) -> Option<Real> {
             if unsigned.is_empty() || !is_digits(unsigned) {
                 return None;
             }
-            exponent.parse().ok()?
+            // More than fits is as good as the most that fits: the number
+            // is an infinity or zero either way.
+            exponent.parse().unwrap_or(if exponent.starts_with('-') {
+                i64::MIN
+            } else {
+                i64::MAX
+            })
         }
         None => 0,
     };
     if exact_decimals {
+        if too_long(whole.len() + fraction.len()) {
+            return None;
+        }
         let digits = BigInt::parse_bytes(format!("{whole}{fraction}").as_bytes(), 10)?;
-        let scale = exponent - fraction.len() as i64;
-        let power = BigRational::from_integer(BigInt::from(10).pow(scale.unsigned_abs() as u32));
+        let scale = exponent.saturating_sub(fraction.len() as i64);
+        // A power of ten has more than three bits to the digit.
+        let tens = u32::try_from(scale.unsigned_abs())
+            .ok()
+            .filter(|tens| u64::from(*tens) <= EXACT_BITS / 3)?;
+        let power = BigRational::from_integer(BigInt::from(10).pow(tens));
         let value = BigRational::from_integer(digits);
         let value = if scale >= 0 {
             value * power

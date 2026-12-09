@@ -260,6 +260,12 @@ pub struct ErrorObject {
     pub kind: crate::error::ErrorKind,
 }
 
+/// How many bits the numerator or the denominator of an exact number has
+/// at most. An operation whose result would have more is an error: a
+/// loop that squares a number would else take all memory, and all time
+/// before that, in steps that are not interrupted.
+pub const EXACT_BITS: u64 = 1 << 20;
+
 pub enum Object {
     Pair(Value, Value),
     Str(String),
@@ -267,8 +273,9 @@ pub enum Object {
     Bytevector(Vec<u8>),
     /// An exact number that is not an integer of 64 bits: a big integer,
     /// whose denominator is 1, or a fraction. Never one that would fit in
-    /// [`Value::Int`].
-    Exact(num_rational::BigRational),
+    /// [`Value::Int`]. In a box, so that every other object is not as
+    /// large as the two big integers of a fraction.
+    Exact(Box<num_rational::BigRational>),
     /// A complex number whose imaginary part is not zero: the real part
     /// and the imaginary part, both floats.
     Complex(f64, f64),

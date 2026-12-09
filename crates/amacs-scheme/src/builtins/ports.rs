@@ -33,28 +33,48 @@ fn new_port(core: &mut Core, kind: PortKind) -> Value {
 }
 
 /// The port that an optional argument names, or else the value of the
-/// parameter of that name, such as `current-output-port`.
-fn port_arg(core: &mut Core, args: &[Value], at: usize, current: &str) -> Value {
+/// parameter of a name, such as `current-output-port`. `None` if nothing
+/// has that name yet, as while the procedures that are written in Scheme
+/// are being defined; a name that was given another meaning is an error.
+fn port_arg(
+    core: &mut Core,
+    args: &[Value],
+    at: usize,
+    current: &str,
+) -> Result<Option<Value>, Error> {
     if let Some(port) = args.get(at) {
-        return *port;
+        return Ok(Some(*port));
     }
     let name = core.symbols.intern(current);
-    match core
-        .lookup(name)
-        .and_then(|parameter| core.object(parameter))
-    {
-        Some(Object::Parameter { value, .. }) => *value,
-        _ => Value::Void,
+    let Some(parameter) = core.lookup(name) else {
+        return Ok(None);
+    };
+    match core.object(parameter) {
+        Some(Object::Parameter { value, .. }) => Ok(Some(*value)),
+        _ => Err(Error::new(format!(
+            "{current} is not the parameter that holds a port any more"
+        ))),
     }
 }
 
-/// Writes text to an output port, or to the console where there is no
-/// port at all, as before ports were there.
-fn put(core: &mut Core, who: &str, target: Value, text: &str) -> Result<(), Error> {
-    if target == Value::Void {
+/// The port to write to: an argument, or the current output port.
+fn output_arg(core: &mut Core, args: &[Value], at: usize) -> Result<Option<Value>, Error> {
+    port_arg(core, args, at, "current-output-port")
+}
+
+/// The port to read from: an argument, or the current input port.
+fn input_arg(core: &mut Core, args: &[Value], at: usize) -> Result<Value, Error> {
+    port_arg(core, args, at, "current-input-port")?
+        .ok_or_else(|| Error::new("there is no port to read from"))
+}
+
+/// Writes text to an output port, or with no port to the console, which
+/// is where output goes before there are ports.
+fn put(core: &mut Core, who: &str, target: Option<Value>, text: &str) -> Result<(), Error> {
+    let Some(target) = target else {
         core.output.push_str(text);
         return Ok(());
-    }
+    };
     let port = port_mut(core, who, target)?;
     if !port.open {
         return Err(Error::new(format!("{who}: the port is closed")));
@@ -67,7 +87,9 @@ fn put(core: &mut Core, who: &str, target: Value, text: &str) -> Result<(), Erro
     Ok(())
 }
 
-fn put_bytes(core: &mut Core, who: &str, target: Value, data: &[u8]) -> Result<(), Error> {
+fn put_bytes(core: &mut Core, who: &str, target: Option<Value>, data: &[u8]) -> Result<(), Error> {
+    let target =
+        target.ok_or_else(|| Error::new(format!("{who}: there is no port to write bytes to")))?;
     let port = port_mut(core, who, target)?;
     if !port.open {
         return Err(Error::new(format!("{who}: the port is closed")));
@@ -112,11 +134,18 @@ fn advance(core: &mut Core, source: Value, to: usize) {
     }
 }
 
+/// The bytes of a file, which is read whole. Only of a file that is one:
+/// a device or a pipe has no end to read to, or none that comes.
 fn read_file(core: &Core, who: &str, value: Value) -> Result<Vec<u8>, Error> {
     let path = text(core, who, value)?;
-    std::fs::read(path).map_err(|error| {
-        Error::new(format!("{who}: cannot read {path}: {error}")).of_kind(ErrorKind::File)
-    })
+    let failed = |why: String| {
+        Error::new(format!("{who}: cannot read {path}: {why}")).of_kind(ErrorKind::File)
+    };
+    let metadata = std::fs::metadata(path).map_err(|error| failed(error.to_string()))?;
+    if !metadata.is_file() {
+        return Err(failed("it is not a file".to_owned()));
+    }
+    std::fs::read(path).map_err(|error| failed(error.to_string()))
 }
 
 /// A procedure that asks something of a port: its name, documentation and
@@ -208,7 +237,17 @@ pub(crate) fn install(core: &mut Core) {
         "(open-input-file name) A port that reads the text of a file, which is read whole now.",
         |core, args| {
             let data = read_file(core, "open-input-file", args[0])?;
-            let text: Rc<str> = String::from_utf8_lossy(&data).into();
+            // What is not text is not made to look like text: bytes are
+            // read with open-binary-input-file.
+            let text: Rc<str> = String::from_utf8(data)
+                .map_err(|_| {
+                    Error::new(format!(
+                        "open-input-file: {} is not text in UTF-8",
+                        core.display(args[0])
+                    ))
+                    .of_kind(ErrorKind::File)
+                })?
+                .into();
             Ok(new_port(core, PortKind::TextIn { text, pos: 0 }))
         },
     );
@@ -253,22 +292,54 @@ pub(crate) fn install(core: &mut Core) {
         "A port that writes to the output the host takes, as display does.",
         |core, _| Ok(new_port(core, PortKind::Console)),
     );
-    for (name, doc) in [
+    // Which ports each of them closes: `None` is any.
+    for (name, input, doc) in [
         (
             "close-port",
+            None,
             "(close-port port) Closes a port: it can be used no more.",
         ),
         (
             "close-input-port",
+            Some(true),
             "(close-input-port port) Closes an input port.",
         ),
         (
             "close-output-port",
+            Some(false),
             "(close-output-port port) Closes an output port.",
         ),
     ] {
         core.define_native(name, 1, Some(1), doc, move |core, args| {
-            port_mut(core, name, args[0])?.open = false;
+            let port = port_mut(core, name, args[0])?;
+            let is_input = matches!(
+                port.kind,
+                PortKind::TextIn { .. } | PortKind::BytesIn { .. }
+            );
+            if input.is_some_and(|input| input != is_input) {
+                let wanted = if is_input {
+                    "an output port"
+                } else {
+                    "an input port"
+                };
+                return Err(wrong(core, name, wanted, args[0]));
+            }
+            match &mut port.kind {
+                // The console is everybody's: it is the output of the
+                // session, which a closed port would end for all.
+                PortKind::Console => return Ok(Value::Void),
+                // What was left to read is of no use to anyone.
+                PortKind::TextIn { text, pos } => {
+                    *text = Rc::from("");
+                    *pos = 0;
+                }
+                PortKind::BytesIn { bytes, pos } => {
+                    *bytes = Rc::from([]);
+                    *pos = 0;
+                }
+                PortKind::TextOut(_) | PortKind::BytesOut(_) => {}
+            }
+            port.open = false;
             Ok(Value::Void)
         });
     }
@@ -335,7 +406,7 @@ pub(crate) fn install(core: &mut Core) {
         "(display x [port]) Writes x for people to read: strings without quotes.",
         |core, args| {
             let shown = core.display(args[0]);
-            let target = port_arg(core, args, 1, "current-output-port");
+            let target = output_arg(core, args, 1)?;
             put(core, "display", target, &shown)?;
             Ok(Value::Void)
         },
@@ -348,7 +419,7 @@ pub(crate) fn install(core: &mut Core) {
             "(write x [port]) Writes x so that it can be read back: strings with quotes.",
             move |core, args| {
                 let shown = core.write(args[0]);
-                let target = port_arg(core, args, 1, "current-output-port");
+                let target = output_arg(core, args, 1)?;
                 put(core, name, target, &shown)?;
                 Ok(Value::Void)
             },
@@ -360,7 +431,7 @@ pub(crate) fn install(core: &mut Core) {
         Some(1),
         "(newline [port]) Ends the line of output.",
         |core, args| {
-            let target = port_arg(core, args, 0, "current-output-port");
+            let target = output_arg(core, args, 0)?;
             put(core, "newline", target, "\n")?;
             Ok(Value::Void)
         },
@@ -375,7 +446,7 @@ pub(crate) fn install(core: &mut Core) {
             let count = string.chars().count();
             let (start, end) = range(core, "write-string", args.get(2..).unwrap_or(&[]), count)?;
             let part: String = string.chars().skip(start).take(end - start).collect();
-            let target = port_arg(core, args, 1, "current-output-port");
+            let target = output_arg(core, args, 1)?;
             put(core, "write-string", target, &part)?;
             Ok(Value::Void)
         },
@@ -387,7 +458,7 @@ pub(crate) fn install(core: &mut Core) {
         "(write-char char [port]) Writes the char.",
         |core, args| {
             let c = character(core, "write-char", args[0])?;
-            let target = port_arg(core, args, 1, "current-output-port");
+            let target = output_arg(core, args, 1)?;
             put(core, "write-char", target, c.encode_utf8(&mut [0; 4]))?;
             Ok(Value::Void)
         },
@@ -399,7 +470,7 @@ pub(crate) fn install(core: &mut Core) {
         "(write-u8 byte [port]) Writes the byte to a binary port.",
         |core, args| {
             let value = byte(core, "write-u8", args[0])?;
-            let target = port_arg(core, args, 1, "current-output-port");
+            let target = output_arg(core, args, 1)?;
             put_bytes(core, "write-u8", target, &[value])?;
             Ok(Value::Void)
         },
@@ -414,7 +485,7 @@ pub(crate) fn install(core: &mut Core) {
             let (start, end) =
                 range(core, "write-bytevector", args.get(2..).unwrap_or(&[]), source.len())?;
             let part = source[start..end].to_vec();
-            let target = port_arg(core, args, 1, "current-output-port");
+            let target = output_arg(core, args, 1)?;
             put_bytes(core, "write-bytevector", target, &part)?;
             Ok(Value::Void)
         },
@@ -434,7 +505,7 @@ pub(crate) fn install(core: &mut Core) {
         Some(1),
         "(read-char [port]) The next char, or the end-of-file object.",
         |core, args| {
-            let source = port_arg(core, args, 0, "current-input-port");
+            let source = input_arg(core, args, 0)?;
             let (text, pos) = text_in(core, "read-char", source)?;
             match text[pos..].chars().next() {
                 Some(c) => {
@@ -451,7 +522,7 @@ pub(crate) fn install(core: &mut Core) {
         Some(1),
         "(peek-char [port]) The next char, which is still to be read, or the end-of-file object.",
         |core, args| {
-            let source = port_arg(core, args, 0, "current-input-port");
+            let source = input_arg(core, args, 0)?;
             let (text, pos) = text_in(core, "peek-char", source)?;
             Ok(text[pos..].chars().next().map_or(Value::Eof, Value::Char))
         },
@@ -462,7 +533,7 @@ pub(crate) fn install(core: &mut Core) {
         Some(1),
         "(char-ready? [port]) Whether a char can be read without waiting, which it always can.",
         |core, args| {
-            let source = port_arg(core, args, 0, "current-input-port");
+            let source = input_arg(core, args, 0)?;
             text_in(core, "char-ready?", source)?;
             Ok(Value::Bool(true))
         },
@@ -473,14 +544,18 @@ pub(crate) fn install(core: &mut Core) {
         Some(1),
         "(read-line [port]) The chars up to the end of the line, which is read but left out, or the end-of-file object.",
         |core, args| {
-            let source = port_arg(core, args, 0, "current-input-port");
+            let source = input_arg(core, args, 0)?;
             let (text, pos) = text_in(core, "read-line", source)?;
             let rest = &text[pos..];
             if rest.is_empty() {
                 return Ok(Value::Eof);
             }
+            // A line ends in a newline, or in a return and a newline.
             let (line, used) = match rest.find('\n') {
-                Some(end) => (rest[..end].trim_end_matches('\r'), end + 1),
+                Some(end) => {
+                    let line = &rest[..end];
+                    (line.strip_suffix('\r').unwrap_or(line), end + 1)
+                }
                 None => (rest, rest.len()),
             };
             let line = line.to_owned();
@@ -495,7 +570,7 @@ pub(crate) fn install(core: &mut Core) {
         "(read-string k [port]) The next k chars, or fewer at the end, or the end-of-file object.",
         |core, args| {
             let count = index(core, "read-string", args[0])?;
-            let source = port_arg(core, args, 1, "current-input-port");
+            let source = input_arg(core, args, 1)?;
             let (text, pos) = text_in(core, "read-string", source)?;
             let rest = &text[pos..];
             if rest.is_empty() && count > 0 {
@@ -516,7 +591,7 @@ pub(crate) fn install(core: &mut Core) {
         Some(1),
         "(read [port]) The next datum written in the text, as quote would give it, or the end-of-file object.",
         |core, args| {
-            let source = port_arg(core, args, 0, "current-input-port");
+            let source = input_arg(core, args, 0)?;
             let (text, pos) = text_in(core, "read", source)?;
             match read_next(&text, NO_FILE, pos, &mut core.symbols) {
                 Ok(Some((syntax, after))) => {
@@ -527,8 +602,23 @@ pub(crate) fn install(core: &mut Core) {
                     advance(core, source, text.len());
                     Ok(Value::Eof)
                 }
-                Err(error) => Err(Error::new(format!("read: {}", error.message))
-                    .of_kind(ErrorKind::Read)),
+                // What could not be read is passed over, so that reading
+                // on does not meet it again, and the error says where in
+                // the port's text it is.
+                Err(error) => {
+                    let (start, end) = error.span.map_or((pos, text.len()), |span| {
+                        (span.start as usize, (span.end as usize).max(pos + 1))
+                    });
+                    let before = &text[..start.min(text.len())];
+                    let line = before.matches('\n').count() + 1;
+                    let column = before.rsplit('\n').next().map_or(0, |last| last.chars().count());
+                    advance(core, source, end.min(text.len()));
+                    Err(Error::new(format!(
+                        "read: {}, at line {line}, column {column} of the port",
+                        error.message
+                    ))
+                    .of_kind(ErrorKind::Read))
+                }
             }
         },
     );
@@ -540,7 +630,7 @@ pub(crate) fn install(core: &mut Core) {
         Some(1),
         "(read-u8 [port]) The next byte, or the end-of-file object.",
         |core, args| {
-            let source = port_arg(core, args, 0, "current-input-port");
+            let source = input_arg(core, args, 0)?;
             let (data, pos) = bytes_in(core, "read-u8", source)?;
             match data.get(pos) {
                 Some(value) => {
@@ -557,7 +647,7 @@ pub(crate) fn install(core: &mut Core) {
         Some(1),
         "(peek-u8 [port]) The next byte, which is still to be read, or the end-of-file object.",
         |core, args| {
-            let source = port_arg(core, args, 0, "current-input-port");
+            let source = input_arg(core, args, 0)?;
             let (data, pos) = bytes_in(core, "peek-u8", source)?;
             Ok(data
                 .get(pos)
@@ -570,7 +660,7 @@ pub(crate) fn install(core: &mut Core) {
         Some(1),
         "(u8-ready? [port]) Whether a byte can be read without waiting, which it always can.",
         |core, args| {
-            let source = port_arg(core, args, 0, "current-input-port");
+            let source = input_arg(core, args, 0)?;
             bytes_in(core, "u8-ready?", source)?;
             Ok(Value::Bool(true))
         },
@@ -582,7 +672,7 @@ pub(crate) fn install(core: &mut Core) {
         "(read-bytevector k [port]) The next k bytes, or fewer at the end, or the end-of-file object.",
         |core, args| {
             let count = index(core, "read-bytevector", args[0])?;
-            let source = port_arg(core, args, 1, "current-input-port");
+            let source = input_arg(core, args, 1)?;
             let (data, pos) = bytes_in(core, "read-bytevector", source)?;
             let rest = &data[pos.min(data.len())..];
             if rest.is_empty() && count > 0 {
@@ -601,7 +691,7 @@ pub(crate) fn install(core: &mut Core) {
         |core, args| {
             let len = bytes(core, "read-bytevector!", args[0])?.len();
             let (start, end) = range(core, "read-bytevector!", args.get(2..).unwrap_or(&[]), len)?;
-            let source = port_arg(core, args, 1, "current-input-port");
+            let source = input_arg(core, args, 1)?;
             let (data, pos) = bytes_in(core, "read-bytevector!", source)?;
             let rest = &data[pos.min(data.len())..];
             if rest.is_empty() && end > start {

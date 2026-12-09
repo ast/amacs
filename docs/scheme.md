@@ -24,16 +24,26 @@ The dialect is R7RS-small with these differences:
 
 - Numbers are exact integers of any size, exact fractions, floats, and
   complex numbers. `(/ 1 3)` is `1/3`, and `(inexact 1/3)` or a float among
-  the arguments gives a float. An exact number that the editor is given, as
-  an argument to one of its procedures, is the nearest float if it is not an
-  integer of 64 bits. A complex number is a pair of floats, written
+  the arguments gives a float. An exact number has a million bits at most,
+  top or bottom: a result that would have more is an error, as is a count
+  for `make-vector` and its like that is more than can be made at once, so
+  that a mistake does not take all memory. An exact number that the editor
+  is given, as an argument to one of its procedures, is the nearest float
+  if it is not an integer of 64 bits. Floats are written in base ten only.
+  A complex number is a pair of floats, written
   `1.5-2.0i`, `+i` or, by magnitude and angle, `2@0.5`; there are no exact
   ones, so `1+2i` reads as `1.0+2.0i`, and a result whose imaginary part is
   zero is a real number again: `(* +i +i)` is `-1.0`. `+ - * / = expt exp
   log sqrt sin cos tan asin acos atan square` take them, and so do
   `real-part`, `imag-part`, `magnitude`, `angle`, `conjugate`,
-  `make-rectangular` and `make-polar`. `(sqrt -4)` is `+2.0i`, and `(log -1)`
+  `make-rectangular` and `make-polar`; of the others only `zero?` does,
+  and `atan` only with one argument. `(sqrt -4)` is `+2.0i`, and `(log -1)`
   is `+3.141592653589793i`. The editor does not take complex numbers.
+- A port that reads a file reads it whole when it is opened, and only a
+  file that is one, not a device or a pipe. A textual port is of text in
+  UTF-8: a file that is not that is an error, and is read with
+  `open-binary-input-file`. Closing the port that `current-output-port`
+  holds at first, the output of the session, closes nothing.
 - `call/cc` gives an escape procedure: it works while the call that made it
   is in progress. Coroutines (`make-coroutine`, `coroutine-resume`, `yield`)
   cover what full continuations are otherwise used for.
@@ -72,7 +82,7 @@ parameters as written, each default with its expression, as in `(box text
 #:optional (pad 1))`; `procedure-parameters` gives their names, with
 `#:optional` and `#:key` among them.
 
-Of the 1234 tests and test forms in chibi-scheme's R7RS suite that can be
+Of the 1236 tests and test forms in chibi-scheme's R7RS suite that can be
 told apart, 1200 pass. Most of the rest are about exact complex numbers,
 strings changed in place, re-entrant continuations, and data with labels
 (`#0=`), none of which this Scheme has. `tests/r7rs.rs` holds the numbers, and

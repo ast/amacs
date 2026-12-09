@@ -46,8 +46,28 @@ pub(crate) fn int(core: &Core, who: &str, value: Value) -> Result<i64, Error> {
     match value {
         Value::Int(value) => Ok(value),
         Value::Float(value) if value.fract() == 0.0 && value.abs() < 9.0e15 => Ok(value as i64),
+        // An integer, but one that is too large to be used here.
+        _ if matches!(core.object(value), Some(Object::Exact(exact)) if exact.is_integer()) => {
+            Err(wrong(core, who, "an integer of 64 bits at most", value))
+        }
         _ => Err(wrong(core, who, "an integer", value)),
     }
+}
+
+/// How many bytes one call may ask for at most, for what it makes of a
+/// count that it is given: a number that is a mistake, as a count often
+/// is, would else end the program when the memory is not there.
+const ROOM: usize = 1 << 30;
+
+/// An argument that says how many items to make, each of so many bytes.
+pub(crate) fn room(core: &Core, who: &str, value: Value, each: usize) -> Result<usize, Error> {
+    let count = index(core, who, value)?;
+    if count.saturating_mul(each) > ROOM {
+        return Err(Error::new(format!(
+            "{who}: {count} are more than can be made at once"
+        )));
+    }
+    Ok(count)
 }
 
 /// An argument that is a position or a count.

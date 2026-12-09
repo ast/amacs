@@ -1,6 +1,6 @@
 //! Bytevectors: sequences of bytes, as files and programs hold data.
 
-use super::{index, range, text, wrong};
+use super::{index, range, room, text, wrong};
 use crate::error::Error;
 use crate::value::{Object, Value};
 use crate::vm::Core;
@@ -65,7 +65,7 @@ pub(crate) fn install(core: &mut Core) {
         Some(2),
         "(make-bytevector k [byte]) A bytevector of k bytes, each the byte given or 0.",
         |core, args| {
-            let len = index(core, "make-bytevector", args[0])?;
+            let len = room(core, "make-bytevector", args[0], 1)?;
             let fill = args
                 .get(1)
                 .map_or(Ok(0), |arg| byte(core, "make-bytevector", *arg))?;

@@ -22,7 +22,7 @@ use crate::error::Error;
 use crate::printer::{complex_string, float_string};
 use crate::reader::parse_number;
 use crate::syntax::Datum;
-use crate::value::{Object, Value};
+use crate::value::{EXACT_BITS, Object, Value};
 use crate::vm::Core;
 
 #[derive(Clone)]
@@ -104,13 +104,13 @@ pub(crate) fn exact_value(core: &mut Core, value: BigRational) -> Value {
     {
         return Value::Int(small);
     }
-    core.alloc(Object::Exact(value))
+    core.alloc(Object::Exact(Box::new(value)))
 }
 
 fn integer_value(core: &mut Core, value: BigInt) -> Value {
     match value.to_i64() {
         Some(small) => Value::Int(small),
-        None => core.alloc(Object::Exact(BigRational::from_integer(value))),
+        None => core.alloc(Object::Exact(Box::new(BigRational::from_integer(value)))),
     }
 }
 
@@ -119,7 +119,7 @@ pub(crate) fn num(core: &Core, who: &str, value: Value) -> Result<Num, Error> {
         Value::Int(value) => Ok(Num::Int(value)),
         Value::Float(value) => Ok(Num::Float(value)),
         _ => match core.object(value) {
-            Some(Object::Exact(exact)) => Ok(Num::Exact(exact.clone())),
+            Some(Object::Exact(exact)) => Ok(Num::Exact((**exact).clone())),
             Some(Object::Complex(..)) => Err(wrong(core, who, "a real number", value)),
             _ => Err(wrong(core, who, "a number", value)),
         },
@@ -238,6 +238,17 @@ impl C {
         C(self.0.cos() * self.1.cosh(), -self.0.sin() * self.1.sinh())
     }
 
+    /// The tangent, by way of the hyperbolic tangent of the number times
+    /// i, which comes to 1 for a large imaginary part where the sine and
+    /// the cosine both go beyond what a float holds.
+    fn tan(self) -> C {
+        // tanh(a + bi) = (tanh a + i tan b) / (1 + i tanh a tan b), and
+        // tan z = -i tanh(iz), where iz = -im + i re.
+        let (t, tangent) = ((-self.1).tanh(), self.0.tan());
+        let C(re, im) = C(t, tangent).div(C(1.0, t * tangent));
+        C(im, -re)
+    }
+
     fn i_times(self) -> C {
         C(-self.1, self.0)
     }
@@ -306,33 +317,35 @@ fn complex_arg(core: &Core, who: &str, value: Value) -> Result<C, Error> {
 /// Adds, subtracts, multiplies or divides numbers, one of which at least
 /// is complex. A real operand scales instead of being taken for a complex
 /// number, so that infinities and zeros do not turn into not-a-numbers.
-fn complex_fold(core: &mut Core, who: &str, args: &[Value], op: u8) -> Result<Value, Error> {
+fn complex_fold(core: &mut Core, op: Fold, args: &[Value]) -> Result<Value, Error> {
+    let who = op.name();
     let apply = |a: (C, bool), b: (C, bool)| -> (C, bool) {
         match op {
-            b'+' => (a.0.add(b.0), a.1 && b.1),
-            b'-' => (a.0.sub(b.0), a.1 && b.1),
-            b'*' => match (a.1, b.1) {
+            Fold::Add => (a.0.add(b.0), a.1 && b.1),
+            Fold::Sub => (a.0.sub(b.0), a.1 && b.1),
+            Fold::Mul => match (a.1, b.1) {
                 (true, true) => (C(a.0.0 * b.0.0, 0.0), true),
                 (true, false) => (b.0.scale(a.0.0), false),
                 (false, true) => (a.0.scale(b.0.0), false),
                 _ => (a.0.mul(b.0), false),
             },
-            _ => match (a.1, b.1) {
+            Fold::Div => match (a.1, b.1) {
                 (_, true) => (C(a.0.0 / b.0.0, a.0.1 / b.0.0), a.1),
                 _ => (a.0.div(b.0), false),
             },
         }
     };
+    // By an exact zero nothing is divided, complex or not.
+    let divisors = if args.len() == 1 { args } else { &args[1..] };
+    if op == Fold::Div && divisors.contains(&Value::Int(0)) {
+        return Err(Error::new("/: division by zero"));
+    }
     let first = parts(core, who, args[0])?;
-    let mut total = if args.len() == 1 && (op == b'-' || op == b'/') {
-        let unit = if op == b'-' {
-            (C(0.0, 0.0), true)
-        } else {
-            (C(1.0, 0.0), true)
-        };
-        apply(unit, first)
-    } else {
-        first
+    let mut total = match (args.len(), op) {
+        // Of one number, the negation and the inverse.
+        (1, Fold::Sub) => apply((C(0.0, 0.0), true), first),
+        (1, Fold::Div) => apply((C(1.0, 0.0), true), first),
+        _ => first,
     };
     for arg in &args[1..] {
         total = apply(total, parts(core, who, *arg)?);
@@ -347,7 +360,56 @@ enum Op {
     Mul,
 }
 
-fn arithmetic(op: Op, a: &Num, b: &Num) -> Num {
+/// What numbers of which one at least is complex are folded with.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Fold {
+    Add,
+    Sub,
+    Mul,
+    Div,
+}
+
+impl Fold {
+    fn name(self) -> &'static str {
+        match self {
+            Fold::Add => "+",
+            Fold::Sub => "-",
+            Fold::Mul => "*",
+            Fold::Div => "/",
+        }
+    }
+}
+
+impl Op {
+    fn name(self) -> &'static str {
+        match self {
+            Op::Add => "+",
+            Op::Sub => "-",
+            Op::Mul => "*",
+        }
+    }
+}
+
+/// An exact result, unless it is larger than exact numbers may be.
+fn sized(who: &str, value: BigRational) -> Result<Num, Error> {
+    if value.numer().bits().max(value.denom().bits()) > EXACT_BITS {
+        return Err(Error::new(format!(
+            "{who}: the result is too large for an exact number, which has {EXACT_BITS} bits at most"
+        )));
+    }
+    Ok(Num::Exact(value))
+}
+
+/// Both numbers as fractions, if both are exact. Asked before either is
+/// made one, so that arithmetic with a float makes no big number of the
+/// other operand only to throw it away.
+fn both_exact(a: &Num, b: &Num) -> Option<(BigRational, BigRational)> {
+    (a.is_exact() && b.is_exact())
+        .then(|| a.ratio().zip(b.ratio()))
+        .flatten()
+}
+
+fn arithmetic(op: Op, a: &Num, b: &Num) -> Result<Num, Error> {
     if let (Num::Int(x), Num::Int(y)) = (a, b) {
         let small = match op {
             Op::Add => x.checked_add(*y),
@@ -355,24 +417,62 @@ fn arithmetic(op: Op, a: &Num, b: &Num) -> Num {
             Op::Mul => x.checked_mul(*y),
         };
         if let Some(result) = small {
-            return Num::Int(result);
+            return Ok(Num::Int(result));
         }
     }
-    match (a.ratio(), b.ratio()) {
-        (Some(x), Some(y)) => Num::Exact(match op {
-            Op::Add => x + y,
-            Op::Sub => x - y,
-            Op::Mul => x * y,
-        }),
-        _ => {
-            let (x, y) = (a.float(), b.float());
-            Num::Float(match op {
+    match both_exact(a, b) {
+        // Integers by themselves: as fractions over one, each result
+        // would be brought to lowest terms, which for a large integer
+        // over one takes far longer than the arithmetic.
+        Some((x, y)) if x.is_integer() && y.is_integer() => {
+            let (x, y) = (x.numer(), y.numer());
+            sized(
+                op.name(),
+                BigRational::from_integer(match op {
+                    Op::Add => x + y,
+                    Op::Sub => x - y,
+                    Op::Mul => x * y,
+                }),
+            )
+        }
+        Some((x, y)) => sized(
+            op.name(),
+            match op {
                 Op::Add => x + y,
                 Op::Sub => x - y,
                 Op::Mul => x * y,
-            })
+            },
+        ),
+        None => {
+            let (x, y) = (a.float(), b.float());
+            Ok(Num::Float(match op {
+                Op::Add => x + y,
+                Op::Sub => x - y,
+                Op::Mul => x * y,
+            }))
         }
     }
+}
+
+/// A start and so many steps from it, for a list of numbers at even
+/// steps: of 64 bits while that holds them, and of any kind of real number.
+pub(crate) fn stepped(
+    core: &mut Core,
+    who: &str,
+    start: Value,
+    step: Value,
+    index: i64,
+) -> Result<Value, Error> {
+    if let (Value::Int(start), Value::Int(step)) = (start, step)
+        && let Some(value) = index
+            .checked_mul(step)
+            .and_then(|way| way.checked_add(start))
+    {
+        return Ok(Value::Int(value));
+    }
+    let (start, step) = (num(core, who, start)?, num(core, who, step)?);
+    let way = arithmetic(Op::Mul, &Num::Int(index), &step)?;
+    Ok(arithmetic(Op::Add, &start, &way)?.value(core))
 }
 
 /// Folds integers of 64 bits with an operation, as long as they all are
@@ -400,10 +500,46 @@ fn divide(a: &Num, b: &Num) -> Result<Num, Error> {
         }
         _ => {}
     }
-    match (a.ratio(), b.ratio()) {
-        (Some(_), Some(y)) if y.is_zero() => Err(Error::new("/: division by zero")),
-        (Some(x), Some(y)) => Ok(Num::Exact(x / y)),
-        _ => Ok(Num::Float(a.float() / b.float())),
+    match both_exact(a, b) {
+        Some((_, y)) if y.is_zero() => Err(Error::new("/: division by zero")),
+        // An integer that another divides evenly, without the way through
+        // a fraction, for the reason that `arithmetic` gives.
+        Some((x, y)) if x.is_integer() && y.is_integer() => {
+            let (quotient, rest) = x.numer().div_rem(y.numer());
+            if rest.is_zero() {
+                Ok(Num::Exact(BigRational::from_integer(quotient)))
+            } else {
+                sized("/", x / y)
+            }
+        }
+        Some((x, y)) => sized("/", x / y),
+        None => Ok(Num::Float(a.float() / b.float())),
+    }
+}
+
+/// How an integer of 64 bits compares with a float that is a number and
+/// finite, exactly: the float is not rounded to the integer, nor the
+/// integer to a float.
+fn compare_int_float(x: i64, y: f64) -> Ordering {
+    // 2 to the power of 63: every float from here on is above every integer.
+    const LIMIT: f64 = 9_223_372_036_854_775_808.0;
+    if y >= LIMIT {
+        Ordering::Less
+    } else if y < -LIMIT {
+        Ordering::Greater
+    } else {
+        let whole = y.trunc();
+        // In the range of the integers, so the cast is exact.
+        x.cmp(&(whole as i64)).then_with(|| {
+            let fraction = y - whole;
+            if fraction > 0.0 {
+                Ordering::Less
+            } else if fraction < 0.0 {
+                Ordering::Greater
+            } else {
+                Ordering::Equal
+            }
+        })
     }
 }
 
@@ -423,6 +559,8 @@ fn compare(a: &Num, b: &Num) -> Option<Ordering> {
                 } else {
                     Ordering::Greater
                 })
+            } else if let Num::Int(x) = exact {
+                Some(compare_int_float(*x, *y))
             } else {
                 Some(exact.ratio()?.cmp(&BigRational::from_float(*y)?))
             }
@@ -434,6 +572,7 @@ fn compare(a: &Num, b: &Num) -> Option<Ordering> {
 /// A number in a radix, as text.
 pub(crate) fn number_string(core: &Core, value: Value, radix: u32) -> Option<String> {
     match value {
+        Value::Int(value) if radix == 10 => Some(value.to_string()),
         Value::Int(value) => Some(BigInt::from(value).to_str_radix(radix)),
         Value::Float(value) => Some(float_string(value)),
         _ => match core.object(value) {
@@ -496,6 +635,25 @@ fn integer_sqrt(value: &BigInt) -> (BigInt, BigInt) {
     (root, rest)
 }
 
+/// The natural logarithm of a positive integer of any size: of its top 64
+/// bits, and of the power of two that the rest is.
+fn ln_integer(value: &BigInt) -> f64 {
+    let rest = value.bits().saturating_sub(64);
+    let top = (value >> rest).to_f64().unwrap_or(f64::NAN);
+    top.ln() + rest as f64 * std::f64::consts::LN_2
+}
+
+/// The square root, as a float, of a positive fraction that is itself too
+/// large or too small to be a float: of its whole part after it is scaled
+/// by a power of four to have bits enough, scaled back by the power of two.
+fn sqrt_ratio(value: &BigRational) -> f64 {
+    let (numer, denom) = (value.numer(), value.denom());
+    // So that the whole part of the scaled fraction has some 128 bits.
+    let half = (128 + denom.bits()).saturating_sub(numer.bits()) / 2 + 1;
+    let (root, _) = integer_sqrt(&((numer << (2 * half)) / denom));
+    ratio_float(&BigRational::new(root, BigInt::one() << half))
+}
+
 /// An exact square root of an exact number, where there is one.
 fn exact_sqrt(value: &BigRational) -> Option<BigRational> {
     if value.is_negative() {
@@ -519,20 +677,20 @@ fn divide_integers(a: &Num, b: &Num, floor: bool) -> Option<(BigInt, BigInt)> {
 
 #[allow(clippy::too_many_lines)]
 pub(super) fn install(core: &mut Core) {
-    for (name, unit, op, doc) in [
-        ("+", 0, Op::Add, "(+ number ...) The sum."),
-        ("*", 1, Op::Mul, "(* number ...) The product."),
+    for (name, unit, op, fold, doc) in [
+        ("+", 0, Op::Add, Fold::Add, "(+ number ...) The sum."),
+        ("*", 1, Op::Mul, Fold::Mul, "(* number ...) The product."),
     ] {
         core.define_native(name, 0, None, doc, move |core, args| {
             if let Some(total) = small_fold(args, unit, op) {
                 return Ok(Value::Int(total));
             }
             if any_complex(core, args) {
-                return complex_fold(core, name, args, name.as_bytes()[0]);
+                return complex_fold(core, fold, args);
             }
             let mut total = Num::Int(unit);
             for arg in args {
-                total = arithmetic(op, &total, &num(core, name, *arg)?);
+                total = arithmetic(op, &total, &num(core, name, *arg)?)?;
             }
             Ok(total.value(core))
         });
@@ -550,15 +708,15 @@ pub(super) fn install(core: &mut Core) {
                 return Ok(Value::Int(total));
             }
             if any_complex(core, args) {
-                return complex_fold(core, "-", args, b'-');
+                return complex_fold(core, Fold::Sub, args);
             }
             let first = num(core, "-", args[0])?;
             if args.len() == 1 {
-                return Ok(arithmetic(Op::Sub, &Num::Int(0), &first).value(core));
+                return Ok(arithmetic(Op::Sub, &Num::Int(0), &first)?.value(core));
             }
             let mut total = first;
             for arg in &args[1..] {
-                total = arithmetic(Op::Sub, &total, &num(core, "-", *arg)?);
+                total = arithmetic(Op::Sub, &total, &num(core, "-", *arg)?)?;
             }
             Ok(total.value(core))
         },
@@ -570,7 +728,7 @@ pub(super) fn install(core: &mut Core) {
         "(/ number ...) The first divided by the others. Exact numbers that do not divide evenly give a fraction, such as 1/3; with a float among them the result is a float.",
         |core, args| {
             if any_complex(core, args) {
-                return complex_fold(core, "/", args, b'/');
+                return complex_fold(core, Fold::Div, args);
             }
             let first = num(core, "/", args[0])?;
             if args.len() == 1 {
@@ -691,6 +849,17 @@ pub(super) fn install(core: &mut Core) {
     ] {
         core.define_native(name, 2, Some(2), doc, move |core, args| {
             let (a, b) = (num(core, name, args[0])?, num(core, name, args[1])?);
+            // Whole numbers only: an exact one is asked as it is, and not
+            // as the float nearest to it, which is whole for any large one.
+            for (number, arg) in [(&a, args[0]), (&b, args[1])] {
+                let whole = match number {
+                    Num::Float(value) => value.fract() == 0.0,
+                    exact => exact.integer().is_some(),
+                };
+                if !whole {
+                    return Err(wrong(core, name, "integers", arg));
+                }
+            }
             if b.signum() == Ordering::Equal {
                 return Err(Error::new(format!("{name}: division by zero")));
             }
@@ -707,28 +876,20 @@ pub(super) fn install(core: &mut Core) {
             if let Some((quotient, rest)) = divide_integers(&a, &b, floor) {
                 return Ok(integer_value(core, if remainder { rest } else { quotient }));
             }
-            if a.float().fract() != 0.0 || b.float().fract() != 0.0 {
-                return Err(wrong(
-                    core,
-                    name,
-                    "integers",
-                    if a.float().fract() != 0.0 {
-                        args[0]
-                    } else {
-                        args[1]
-                    },
-                ));
-            }
+            // A float among them. What is left over is worked out by
+            // itself and not from the quotient, which is rounded.
             let (x, y) = (a.float(), b.float());
-            let quotient = if floor {
+            Ok(Value::Float(if remainder {
+                let rest = x % y;
+                if floor && rest != 0.0 && (rest < 0.0) != (y < 0.0) {
+                    rest + y
+                } else {
+                    rest
+                }
+            } else if floor {
                 (x / y).floor()
             } else {
                 (x / y).trunc()
-            };
-            Ok(Value::Float(if remainder {
-                x - y * quotient
-            } else {
-                quotient
             }))
         });
     }
@@ -836,6 +997,11 @@ pub(super) fn install(core: &mut Core) {
     ];
     for (name, test, doc) in signs {
         core.define_native(name, 1, Some(1), doc, move |core, args| {
+            // A complex number here has an imaginary part that is not
+            // zero: it is not zero, and has no sign to ask for.
+            if test(Ordering::Equal) && is_complex(core, args[0]) {
+                return Ok(Value::Bool(false));
+            }
             let number = num(core, name, args[0])?;
             if matches!(number, Num::Float(f) if f.is_nan()) {
                 return Ok(Value::Bool(false));
@@ -900,7 +1066,7 @@ pub(super) fn install(core: &mut Core) {
             Ok(match number {
                 Num::Float(value) => Value::Float(value.abs()),
                 exact if exact.signum() == Ordering::Less => {
-                    arithmetic(Op::Sub, &Num::Int(0), &exact).value(core)
+                    arithmetic(Op::Sub, &Num::Int(0), &exact)?.value(core)
                 }
                 _ => args[0],
             })
@@ -1101,42 +1267,100 @@ pub(super) fn install(core: &mut Core) {
         },
     );
 
-    type Function = fn(f64) -> f64;
-    let functions: [(&str, Function, &str); 6] = [
-        ("exp", f64::exp, "(exp x) e to the power of x."),
-        ("sin", f64::sin, "(sin x) The sine of x radians."),
-        ("cos", f64::cos, "(cos x) The cosine of x radians."),
-        ("tan", f64::tan, "(tan x) The tangent of x radians."),
-        ("asin", f64::asin, "(asin x) The angle whose sine is x."),
-        ("acos", f64::acos, "(acos x) The angle whose cosine is x."),
+    /// A function of one number: of a real one and of a complex one, what
+    /// it is of an exact zero if that is exact, and whether real numbers
+    /// beyond -1 and 1 are outside of where it is real.
+    struct Function {
+        name: &'static str,
+        real: fn(f64) -> f64,
+        complex: fn(C) -> C,
+        of_zero: Option<i64>,
+        within_one: bool,
+        doc: &'static str,
+    }
+    let function = |name, real, complex, of_zero, within_one, doc| Function {
+        name,
+        real,
+        complex,
+        of_zero,
+        within_one,
+        doc,
+    };
+    let functions = [
+        function(
+            "exp",
+            f64::exp,
+            C::exp,
+            Some(1),
+            false,
+            "(exp x) e to the power of x.",
+        ),
+        function(
+            "sin",
+            f64::sin,
+            C::sin,
+            Some(0),
+            false,
+            "(sin x) The sine of x radians.",
+        ),
+        function(
+            "cos",
+            f64::cos,
+            C::cos,
+            None,
+            false,
+            "(cos x) The cosine of x radians.",
+        ),
+        function(
+            "tan",
+            f64::tan,
+            C::tan,
+            Some(0),
+            false,
+            "(tan x) The tangent of x radians.",
+        ),
+        function(
+            "asin",
+            f64::asin,
+            C::asin,
+            Some(0),
+            true,
+            "(asin x) The angle whose sine is x.",
+        ),
+        function(
+            "acos",
+            f64::acos,
+            C::acos,
+            None,
+            true,
+            "(acos x) The angle whose cosine is x.",
+        ),
     ];
-    for (name, function, doc) in functions {
+    for Function {
+        name,
+        real: of_real,
+        complex: of_complex,
+        of_zero,
+        within_one,
+        doc,
+    } in functions
+    {
         core.define_native(name, 1, Some(1), doc, move |core, args| {
             let (z, real) = parts(core, name, args[0])?;
             // A complex number, or a real one outside the domain of the
             // function, gives a complex result.
-            let outside = real && matches!(name, "asin" | "acos") && z.0.abs() > 1.0;
-            if !real || outside {
-                let result = match name {
-                    "exp" => z.exp(),
-                    "sin" => z.sin(),
-                    "cos" => z.cos(),
-                    "tan" => z.sin().div(z.cos()),
-                    "asin" => z.asin(),
-                    _ => z.acos(),
-                };
-                return Ok(complex_value(core, result));
+            if !real || (within_one && z.0.abs() > 1.0) {
+                return Ok(complex_value(core, of_complex(z)));
             }
             let number = num(core, name, args[0])?;
             // Exact zero gives exact results where they are exact.
-            if number.is_exact() && number.signum() == Ordering::Equal {
-                match name {
-                    "exp" => return Ok(Value::Int(1)),
-                    "sin" | "tan" | "asin" => return Ok(Value::Int(0)),
-                    _ => {}
-                }
+            if let Some(exact) = of_zero
+                && number.is_exact()
+                && number.signum() == Ordering::Equal
+            {
+                return Ok(Value::Int(exact));
             }
-            Ok(Value::Float(function(number.float())))
+            Ok(Value::Float(of_real(number.float())))
         });
     }
     core.define_native(
@@ -1158,16 +1382,12 @@ pub(super) fn install(core: &mut Core) {
                 return Ok(complex_value(core, result));
             }
             let number = num(core, "log", args[0])?;
-            // Exact numbers too large for a float are taken apart first.
+            // An exact number too large or too small for a float is taken
+            // apart first: the logarithm of a fraction is that of its top
+            // less that of its bottom.
             let ln = |n: &Num| match n {
-                Num::Exact(value) if !value.is_negative() && ratio_float(value).is_infinite() => {
-                    let bits = value.numer().bits() as f64 - value.denom().bits() as f64;
-                    ratio_float(
-                        &(value
-                            / BigRational::from_integer(BigInt::one() << (bits.max(0.0) as usize))),
-                    )
-                    .ln()
-                        + bits.max(0.0) * std::f64::consts::LN_2
+                Num::Exact(value) if value.is_positive() && !ratio_float(value).is_normal() => {
+                    ln_integer(value.numer()) - ln_integer(value.denom())
                 }
                 other => other.float().ln(),
             };
@@ -1212,7 +1432,12 @@ pub(super) fn install(core: &mut Core) {
             if let Some(root) = number.ratio().as_ref().and_then(exact_sqrt) {
                 return Ok(exact_value(core, root));
             }
-            Ok(Value::Float(number.float().sqrt()))
+            Ok(Value::Float(match &number {
+                // Too large or too small for a float, though its root is
+                // not.
+                Num::Exact(value) if !ratio_float(value).is_normal() => sqrt_ratio(value),
+                other => other.float().sqrt(),
+            }))
         },
     );
     core.define_native(
@@ -1239,8 +1464,10 @@ pub(super) fn install(core: &mut Core) {
         |core, args| {
             if any_complex(core, args) {
                 let (base, power) = (complex_arg(core, "expt", args[0])?, complex_arg(core, "expt", args[1])?);
+                // An exact integer power is so many multiplications, which
+                // keep what is exact in floats exact: i to the fourth is 1.
                 let result = match args[1] {
-                    Value::Int(n) if n.unsigned_abs() <= 1 << 20 => {
+                    Value::Int(n) => {
                         let result = base.powi(n);
                         if n < 0 { C(1.0, 0.0).div(result) } else { result }
                     }
@@ -1259,14 +1486,19 @@ pub(super) fn install(core: &mut Core) {
                     }
                     return Ok(Value::Int(0));
                 }
-                // A result of more than some million digits is too large
-                // to be of use.
+                // That the result is too large is known before it is worked
+                // out, which would take long: a number of so many bits is
+                // two to the power of one bit less at least. One and minus
+                // one stay as small as they are.
                 let magnitude = power.magnitude().to_u64().unwrap_or(u64::MAX);
                 let bits = base.numer().bits().max(base.denom().bits());
-                if bits.saturating_mul(magnitude) <= 1 << 23 || bits <= 1 {
-                    let result: BigRational = Pow::pow(&base, &power);
-                    return Ok(exact_value(core, result));
+                if (bits - 1).saturating_mul(magnitude) > EXACT_BITS {
+                    return Err(Error::new(format!(
+                        "expt: the result is too large for an exact number, which has {EXACT_BITS} bits at most"
+                    )));
                 }
+                let result: BigRational = Pow::pow(&base, &power);
+                return Ok(sized("expt", result)?.value(core));
             }
             let (x, y) = (base.float(), power.float());
             if x < 0.0 && x.is_finite() && y.is_finite() && y.fract() != 0.0 {
@@ -1286,7 +1518,7 @@ pub(super) fn install(core: &mut Core) {
                 return Ok(complex_value(core, z.mul(z)));
             }
             let number = num(core, "square", args[0])?;
-            Ok(arithmetic(Op::Mul, &number, &number).value(core))
+            Ok(arithmetic(Op::Mul, &number, &number)?.value(core))
         },
     );
     core.define_native(
@@ -1300,6 +1532,11 @@ pub(super) fn install(core: &mut Core) {
                 .map_or(Ok(10), |arg| index(core, "number->string", *arg))?;
             if !(2..=36).contains(&radix) {
                 return Err(Error::new("number->string: the radix must be from 2 to 36"));
+            }
+            if radix != 10 && (matches!(args[0], Value::Float(_)) || is_complex(core, args[0])) {
+                return Err(Error::new(
+                    "number->string: a number that is not exact is written in base ten only",
+                ));
             }
             let text = number_string(core, args[0], radix as u32)
                 .ok_or_else(|| wrong(core, "number->string", "a number", args[0]))?;
@@ -1388,7 +1625,7 @@ pub(super) fn install(core: &mut Core) {
             None => match num(core, "magnitude", args[0])? {
                 Num::Float(value) => Ok(Value::Float(value.abs())),
                 exact if exact.signum() == Ordering::Less => {
-                    Ok(arithmetic(Op::Sub, &Num::Int(0), &exact).value(core))
+                    Ok(arithmetic(Op::Sub, &Num::Int(0), &exact)?.value(core))
                 }
                 _ => Ok(args[0]),
             },

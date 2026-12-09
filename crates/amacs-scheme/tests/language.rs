@@ -1475,3 +1475,333 @@ fn complex_numbers() {
     assert!(run("(< 1+2i 3)").contains("real number"));
     assert!(run("(exact 1+2i)").contains("no exact complex"));
 }
+
+/// What each of some expressions gives, held against what it should.
+fn check(cases: &[(&str, &str)]) {
+    for (source, expected) in cases {
+        assert_eq!(run(source), *expected, "{source}");
+    }
+}
+
+/// Each of some expressions is an error whose message has a text in it.
+fn check_errors(cases: &[(&str, &str)]) {
+    for (source, part) in cases {
+        let result = run(source);
+        assert!(
+            result.starts_with("error") && result.contains(part),
+            "{source} gave {result}"
+        );
+    }
+}
+
+#[test]
+fn integers_at_the_edge_of_64_bits_go_on_as_big_ones() {
+    check(&[
+        ("(- -9223372036854775808)", "9223372036854775808"),
+        ("(abs -9223372036854775808)", "9223372036854775808"),
+        ("(quotient -9223372036854775808 -1)", "9223372036854775808"),
+        ("(/ -9223372036854775808 -1)", "9223372036854775808"),
+        ("(+ 9223372036854775807 1)", "9223372036854775808"),
+        ("(- (+ 9223372036854775807 1) 1)", "9223372036854775807"),
+        ("(exact? (- (+ 9223372036854775807 1) 1))", "#t"),
+        ("(* 4294967296 4294967296)", "18446744073709551616"),
+    ]);
+}
+
+#[test]
+fn division_with_remainders_of_every_kind_of_integer() {
+    check(&[
+        // Truncating and flooring differ where the signs do.
+        (
+            "(list (quotient -7 2) (remainder -7 2) (modulo -7 2))",
+            "(-3 -1 1)",
+        ),
+        (
+            "(list (quotient 7 -2) (remainder 7 -2) (modulo 7 -2))",
+            "(-3 1 -1)",
+        ),
+        (
+            "(list (quotient -7 -2) (remainder -7 -2) (modulo -7 -2))",
+            "(3 -1 -1)",
+        ),
+        (
+            "(call-with-values (lambda () (floor/ -7 2)) list)",
+            "(-4 1)",
+        ),
+        (
+            "(call-with-values (lambda () (truncate/ -7 2)) list)",
+            "(-3 -1)",
+        ),
+        // Big ones.
+        (
+            "(list (quotient (expt 10 30) 7) (remainder (expt 10 30) 7))",
+            "(142857142857142857142857142857 1)",
+        ),
+        ("(modulo (- (expt 10 30)) 7)", "6"),
+        ("(remainder (- (expt 10 30)) 7)", "-1"),
+        // With a float, what is left over is not lost in the rounding of
+        // the quotient.
+        // Ten to the twentieth is one more than a multiple of three.
+        ("(remainder 1e20 3.0)", "1.0"),
+        ("(modulo -7.0 2)", "1.0"),
+        ("(remainder -7.0 2)", "-1.0"),
+        ("(quotient 7.0 2)", "3.0"),
+        ("(floor-quotient -7.0 2)", "-4.0"),
+    ]);
+    check_errors(&[
+        ("(quotient 5 0)", "division by zero"),
+        ("(modulo 5.0 0)", "division by zero"),
+        ("(/ 5 0)", "division by zero"),
+        ("(/ 1/2 0)", "division by zero"),
+        ("(/ 0)", "division by zero"),
+        ("(/ 1+2i 0)", "division by zero"),
+        // An exact number that is no integer, though the float nearest
+        // to it is whole.
+        (
+            "(quotient (/ (+ (* 3 (expt 10 30)) 1) 3) 7)",
+            "expected integers",
+        ),
+        ("(quotient 1/2 1)", "expected integers"),
+        ("(quotient 5 0.5)", "expected integers"),
+        ("(quotient 5 +nan.0)", "expected integers"),
+        ("(remainder +inf.0 2)", "expected integers"),
+    ]);
+    // A float zero divides as floats do.
+    check(&[("(/ 1.0 0)", "+inf.0"), ("(/ 1+2i 0.0)", "+inf.0+inf.0i")]);
+}
+
+#[test]
+fn exact_numbers_have_a_largest_size() {
+    // A loop that squares would else take all memory, in steps that
+    // nothing interrupts.
+    check_errors(&[
+        (
+            "(let loop ((x 3) (n 0)) (if (< n 100) (loop (* x x) (+ n 1)) x))",
+            "too large for an exact number",
+        ),
+        ("(expt 2 (expt 2 40))", "too large for an exact number"),
+        ("(expt 2 (- (expt 2 40)))", "too large for an exact number"),
+        ("(expt 3 5000000)", "too large for an exact number"),
+        ("(/ 1 (expt 7 400000))", "too large for an exact number"),
+    ]);
+    check(&[
+        // What stays small is not refused for the size of the power.
+        ("(expt 1 (expt 10 30))", "1"),
+        ("(expt -1 (+ (expt 10 30) 1))", "-1"),
+        ("(expt 0 (expt 10 30))", "0"),
+        ("(expt 2.0 (expt 2 40))", "+inf.0"),
+        // Up to the size, all is as before.
+        (
+            "(= (expt 2 1000000) (* (expt 2 500000) (expt 2 500000)))",
+            "#t",
+        ),
+        ("(= (/ (expt 3 600000) (expt 3 599999)) 3)", "#t"),
+        ("(= (- (+ (expt 3 600000) 1) (expt 3 600000)) 1)", "#t"),
+        // Text that would be a number too large is no number.
+        ("(string->number \"#e1e999999999\")", "#f"),
+        ("(string->number \"#e1e4294967296\")", "#f"),
+        ("(string->number \"#e1e-4294967296\")", "#f"),
+        ("(string->number (make-string 400000 #\\9))", "#f"),
+        ("(string->number \"#e1.5e3\")", "1500"),
+        ("(string->number \"#e1e-3\")", "1/1000"),
+        // An exponent beyond what a float holds is an infinity or zero.
+        ("(string->number \"1e99999999999999999999\")", "+inf.0"),
+        ("(string->number \"1e-99999999999999999999\")", "0.0"),
+        ("(string->number \"1e400\")", "+inf.0"),
+    ]);
+    assert!(run("#e1e999999999").starts_with("error"));
+}
+
+#[test]
+fn large_exact_numbers_through_functions_of_floats() {
+    // The number itself is beyond what a float holds, and what is asked
+    // of it is not.
+    let close = |source: &str, expected: f64| {
+        let result: f64 = run(source).parse().unwrap_or_else(|_| panic!("{source}"));
+        assert!(
+            ((result - expected) / expected).abs() < 1e-12,
+            "{source} gave {result}"
+        );
+    };
+    close("(sqrt (* 2 (expt 10 400)))", 2f64.sqrt() * 1e200);
+    close("(sqrt (/ 2 (expt 10 400)))", 2f64.sqrt() * 1e-200);
+    close("(log (expt 10 400))", 400.0 * 10f64.ln());
+    close("(log (/ 1 (expt 10 400)))", -400.0 * 10f64.ln());
+    close("(log (/ 3 (expt 10 400)))", 3f64.ln() - 400.0 * 10f64.ln());
+    close("(exact->inexact (/ (expt 10 400) (expt 10 399)))", 10.0);
+    check(&[
+        ("(sqrt (expt 10 400))", &format!("1{}", "0".repeat(200))),
+        ("(exact->inexact (expt 10 400))", "+inf.0"),
+        ("(< (expt 10 400) +inf.0)", "#t"),
+        ("(< 1e300 (expt 10 400))", "#t"),
+        // An integer and a float are held against each other as they
+        // are: neither is rounded to the other.
+        ("(< 9007199254740993 9007199254740992.0)", "#f"),
+        ("(> 9007199254740993 9007199254740992.0)", "#t"),
+        ("(= 9007199254740992 9007199254740992.0)", "#t"),
+        ("(< 1 1.5)", "#t"),
+        ("(< -1 -1.5)", "#f"),
+        ("(< 9223372036854775807 9223372036854775808.0)", "#t"),
+        ("(> -9223372036854775808 -9223372036854775809.0)", "#f"),
+        ("(= -9223372036854775808 -9223372036854775808.0)", "#t"),
+        ("(< 5 +nan.0)", "#f"),
+    ]);
+}
+
+#[test]
+fn complex_numbers_where_they_went_wrong() {
+    check(&[
+        ("(zero? +i)", "#f"),
+        ("(zero? 0)", "#t"),
+        // Beyond where the sine and the cosine are infinities.
+        ("(tan +1000i)", "+1.0i"),
+        ("(tan -1000i)", "-1.0i"),
+        ("(tan 0)", "0"),
+        // An exact integer power is exact in floats where the base is.
+        ("(expt +i 4194304)", "1.0"),
+        ("(expt +i 2)", "-1.0"),
+        ("(expt +2i -2)", "-0.25"),
+        // In a radix where i is a digit, it is one.
+        ("(string->number \"-zi\" 36)", "-1278"),
+        ("(string->number \"+i\" 36)", "18"),
+        ("(string->number \"+i\")", "+1.0i"),
+        ("(string->number \"1e-5\")", "1.0e-5"),
+        ("(string->number \"1-5i\")", "1.0-5.0i"),
+        ("(number->string 255 16)", "\"ff\""),
+        (
+            "(number->string (expt 16 20) 16)",
+            "\"100000000000000000000\"",
+        ),
+        ("(number->string 1/3 2)", "\"1/11\""),
+        ("(number->string 0.5)", "\"0.5\""),
+    ]);
+    check_errors(&[
+        ("(positive? +i)", "real number"),
+        ("(number->string 1+2i 16)", "base ten only"),
+        ("(number->string 0.5 2)", "base ten only"),
+    ]);
+}
+
+#[test]
+fn lists_of_numbers_at_even_steps() {
+    check(&[
+        ("(iota 3)", "(0 1 2)"),
+        ("(iota 3 1 2)", "(1 3 5)"),
+        ("(iota 3 0 1/2)", "(0 1/2 1)"),
+        ("(iota 3 0.5)", "(0.5 1.5 2.5)"),
+        (
+            "(iota 2 9223372036854775807)",
+            "(9223372036854775807 9223372036854775808)",
+        ),
+    ]);
+    check_errors(&[
+        ("(iota 3 'a)", "expected a number, got a"),
+        ("(iota 3 0 +i)", "real number"),
+        ("(iota 1000000000000)", "more than can be made at once"),
+        (
+            "(make-vector 1000000000000000000)",
+            "more than can be made at once",
+        ),
+        (
+            "(make-bytevector 1000000000000000000)",
+            "more than can be made at once",
+        ),
+        (
+            "(make-string 1000000000000000000)",
+            "more than can be made at once",
+        ),
+        (
+            "(make-list 1000000000000000000)",
+            "more than can be made at once",
+        ),
+        ("(random (expt 10 30))", "an integer of 64 bits at most"),
+    ]);
+}
+
+#[test]
+fn ports_that_are_closed_and_text_that_cannot_be_read() {
+    check(&[
+        // The console is the output of everyone: closing it closes nothing.
+        (
+            "(close-port (current-output-port)) (display \"still here\") (output-port-open? (current-output-port))",
+            "#t",
+        ),
+        (
+            "(call-with-port (current-output-port) (lambda (port) (display 1 port))) (display 2) 'written",
+            "written",
+        ),
+        // Closing twice is closing once.
+        (
+            "(let ((p (open-input-string \"abc\"))) (close-port p) (close-port p) (input-port-open? p))",
+            "#f",
+        ),
+        (
+            "(let ((p (open-output-string))) (write-string \"kept\" p) (close-output-port p) (get-output-string p))",
+            "\"kept\"",
+        ),
+        // A line ends in a newline or in a return and a newline, and a
+        // return before that is part of the line.
+        (
+            "(let ((p (open-input-string \"a\\r\\r\\nb\\r\\nc\"))) (list (read-line p) (read-line p) (read-line p) (eof-object? (read-line p))))",
+            "(\"a\\r\" \"b\" \"c\" #t)",
+        ),
+        // What could not be read is passed over.
+        (
+            "(let ((p (open-input-string \"#<bad> 7\"))) (guard (e (#t #f)) (read p)) (read p))",
+            "7",
+        ),
+        (
+            "(let ((p (open-input-string \"1 (2\"))) (list (read p) (guard (e (#t 'failed)) (read p)) (eof-object? (read p))))",
+            "(1 failed #t)",
+        ),
+    ]);
+    check_errors(&[
+        (
+            "(let ((p (open-input-string \"abc\"))) (close-port p) (read-char p))",
+            "the port is closed",
+        ),
+        (
+            "(let ((p (open-output-string))) (close-port p) (write-string \"x\" p))",
+            "the port is closed",
+        ),
+        (
+            "(close-input-port (open-output-string))",
+            "expected an input port",
+        ),
+        (
+            "(close-output-port (open-input-string \"\"))",
+            "expected an output port",
+        ),
+        ("(display \"x\" (if #f #f))", "port"),
+        ("(read-char (open-output-string))", "a textual input port"),
+        ("(read-u8 (open-input-string \"a\"))", "a binary input port"),
+        ("(open-input-file \"/dev/zero\")", "it is not a file"),
+        ("(open-input-file \"/nonexistent/file\")", "cannot read"),
+        ("(read (open-input-string \"\\n\\n  (1 2\"))", "of the port"),
+        (
+            "(define current-output-port 5) (display 1)",
+            "not the parameter that holds a port",
+        ),
+    ]);
+    // A file that is not text in UTF-8 is not made to look like it.
+    let dir = std::env::temp_dir().join(format!("amacs-scheme-ports-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("latin1.txt");
+    std::fs::write(&file, b"caf\xe9\n").unwrap();
+    let name = file.display().to_string();
+    assert!(run(&format!("(open-input-file {name:?})")).contains("is not text in UTF-8"));
+    assert_eq!(
+        run(&format!(
+            "(let ((p (open-binary-input-file {name:?}))) (bytevector-length (read-bytevector 10 p)))"
+        )),
+        "5"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn an_object_is_no_larger_for_the_numbers_of_any_size() {
+    // Every pair, string and closure is an object: two big integers in
+    // each would double them all.
+    assert!(std::mem::size_of::<amacs_scheme::Object>() <= 40);
+}
