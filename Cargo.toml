@@ -4,6 +4,8 @@ members = ["crates/*"]
 # What `cargo build`, `cargo test` and `cargo clippy` take without
 # --workspace. The program for Matrix is left out: the Matrix SDK takes long
 # to build. `cargo build -p amacs-matrix` or --workspace includes it.
+# Every other crate is in this list, which a test of amacs-testkit holds
+# against the directory.
 default-members = [
     "crates/amacs-client",
     "crates/amacs-core",

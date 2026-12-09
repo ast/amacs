@@ -77,7 +77,7 @@ an answer waits for the user, and says `waiting for your answer` in
 current buffer is: `(run-process ...)`, `(make-process ...)` and `M-!` in
 a remote buffer run on that host, in that directory, through `ssh` or
 the other methods of the name, and so do git and the terminal. A
-process's `'directory` can name a place on a host too, and
+process's `#:directory` can name a place on a host too, and
 `(run-process-in directory program arguments)` runs on the host of a
 directory whatever the buffer. With `'local` for the directory, both run
 on this machine also from a remote buffer; `start-process` always does.

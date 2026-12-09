@@ -417,8 +417,7 @@ it is."
                        (line-number-at-pos (car region))))))
     (message (if (region-active?) "Region" "Buffer") " has "
              (number->string lines) (if (= lines 1) " line, " " lines, ")
-             (number->string (length (filter (lambda (word) (not (equal? word "")))
-                                             (string-split text))))
+             (number->string (word-count (car region) (cdr region)))
              " words and "
              (number->string (string-length text)) " chars")))
 

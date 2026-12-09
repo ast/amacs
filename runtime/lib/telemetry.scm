@@ -42,7 +42,7 @@
   (/ (telemetry-entry-total entry) (inexact (telemetry-entry-count entry))))
 
 (define (telemetry #:optional all?)
-  "(telemetry [all?]) What ran and how long it took: a list of entries,
+  "What ran and how long it took: a list of entries,
 the one that took most time in all first. With a true argument the numbers
 are of every session, else of this one; with 'everyday they are of every
 session of the editor that the user works in, which is another one when
@@ -61,8 +61,7 @@ of the longest time, and the count of slow times, those of 16 ms or more;
         (lambda (a b) (> (telemetry-entry-total a) (telemetry-entry-total b)))))
 
 (define (telemetry-of kind #:optional all?)
-  "(telemetry-of kind [all?]) The entries of `telemetry` of one kind, such
-as 'command."
+  "The entries of `telemetry` of one kind, such as 'command."
   (filter (lambda (entry) (eq? (telemetry-entry-kind entry) kind))
           (telemetry all?)))
 
@@ -99,8 +98,8 @@ as 'command."
           '("\n"))))
 
 (define (telemetry-report #:optional all?)
-  "(telemetry-report [all?]) The numbers of `telemetry` as text: a table
-for each kind of thing that ran, with what took most time in all first."
+  "The numbers of `telemetry` as text: a table for each kind of thing that
+ran, with what took most time in all first."
   (let* ((entries (telemetry all?))
          (kinds (append %telemetry-kinds
                         (filter (lambda (kind) (not (memq kind %telemetry-kinds)))

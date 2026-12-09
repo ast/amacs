@@ -419,7 +419,7 @@ and what it wrote to standard error. The status is #f if the program could
 not be run."
   (run-process-in #f program arguments input environment))
 
-(define (run-process-in directory program arguments #:optional (input "") (environment '()))
+(define (run-process-in directory program arguments #:optional input environment)
   "Runs a program as run-process does, in a directory that is given: on
 the host of that directory, whatever the current buffer is. With the
 symbol local for the directory, the program runs on this machine also

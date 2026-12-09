@@ -348,6 +348,51 @@ fn ends_with_every_call(expr: &Expr, var: &Rc<Var>, count: usize, last: bool) ->
     })
 }
 
+/// Source text on one line, for a place that shows it among other things:
+/// what is blank between its parts is one space, and comments are left
+/// out. What is in a string, and a char that is written out, stay.
+fn on_one_line(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    let mut in_string = false;
+    while let Some(c) = chars.next() {
+        if in_string {
+            out.push(c);
+            match c {
+                '\\' => out.extend(chars.next()),
+                '"' => in_string = false,
+                _ => {}
+            }
+            continue;
+        }
+        match c {
+            '"' => {
+                in_string = true;
+                out.push(c);
+            }
+            // A char such as #\; or #\" is not what it looks like.
+            '\\' if out.ends_with('#') => {
+                out.push(c);
+                out.extend(chars.next());
+            }
+            ';' => while chars.next_if(|c| *c != '\n').is_some() {},
+            c if c.is_whitespace() => {
+                while chars.next_if(|c| c.is_whitespace()).is_some() {}
+                if !out.is_empty() && !out.ends_with(['(', ' ']) && chars.peek().is_some() {
+                    out.push(' ');
+                }
+            }
+            // No blank before what closes, as a comment leaves one.
+            ')' if out.ends_with(' ') && !out.ends_with("#\\ ") => {
+                out.pop();
+                out.push(c);
+            }
+            _ => out.push(c),
+        }
+    }
+    out.trim_end().to_owned()
+}
+
 fn error(message: &str, at: &Syntax) -> Error {
     Error::new(message).at(at.span)
 }
@@ -1295,7 +1340,7 @@ impl<'a> Compiler<'a> {
             let shown = default
                 .as_ref()
                 .and_then(|default| self.core.sources.text(default.span))
-                .map(Rc::from);
+                .map(|text| Rc::from(on_one_line(text)));
             written.push((ident.name, shown));
             match part {
                 Part::Required => required.push(ident),
@@ -2358,5 +2403,33 @@ impl Core {
             },
         };
         Ok(Syntax::new(datum, span))
+    }
+}
+
+#[cfg(test)]
+mod one_line_tests {
+    use super::on_one_line;
+
+    #[test]
+    fn source_text_is_brought_onto_one_line() {
+        let cases = [
+            ("(list 1 2)", "(list 1 2)"),
+            ("(list 1\n      2)", "(list 1 2)"),
+            (
+                "(list 1 ; the first\n      2 ; the second\n      )",
+                "(list 1 2)",
+            ),
+            ("(  f   x )", "(f x)"),
+            // What is in a string stays, blanks, semicolons and all.
+            ("(f \"a ;  b\n )\" )", "(f \"a ;  b\n )\")"),
+            ("(f \"q\\\"  ;\" x)", "(f \"q\\\"  ;\" x)"),
+            // And so does a char that is written out.
+            ("(list #\\; #\\\"  #\\a)", "(list #\\; #\\\" #\\a)"),
+            ("(list #\\ )", "(list #\\ )"),
+            ("42", "42"),
+        ];
+        for (text, expected) in cases {
+            assert_eq!(on_one_line(text), expected, "{text:?}");
+        }
     }
 }

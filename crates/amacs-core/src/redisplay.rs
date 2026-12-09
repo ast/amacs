@@ -103,12 +103,13 @@ fn fit(s: &str, width: usize) -> &str {
 }
 
 /// Columns that a window gives to line numbers, and those left for text.
-/// With a `body` width, as in `writing-mode`, the text is a column of at
-/// most that width in the middle of the window, and there are no line
-/// numbers: the columns to the left of the column are the gutter.
-pub(crate) fn text_area(window: &Window, buffer: &Buffer, body: Option<usize>) -> (usize, usize) {
+/// In a buffer with a `body-width`, as `writing-mode` gives its buffer,
+/// the text is a column of at most that width in the middle of the window,
+/// and there are no line numbers: the columns to the left of the column
+/// are the gutter.
+pub(crate) fn text_area(window: &Window, buffer: &Buffer) -> (usize, usize) {
     let width = window.width();
-    if let Some(body) = body {
+    if let Some(body) = buffer.body_width {
         let body = body.max(1).min(width);
         return ((width - body) / 2, body);
     }
@@ -130,27 +131,10 @@ impl Editor {
         self.text_area_of(id).1
     }
 
-    /// The width of the column that `writing-mode` makes of a window's
-    /// text, or `None` where that mode is off.
-    fn writing_body(&self, id: WindowId) -> Option<usize> {
-        let buffer = self.windows[id].buffer;
-        if !self.buffers[buffer]
-            .minor_modes
-            .iter()
-            .any(|m| m == crate::display::WRITING_MODE)
-        {
-            return None;
-        }
-        match self.option_for(buffer, crate::display::WRITING_WIDTH) {
-            Some(crate::script::Value::Int(width)) => usize::try_from(width).ok(),
-            _ => Some(66),
-        }
-    }
-
-    /// [`text_area`] of a window, with what its buffer's modes say.
+    /// [`text_area`] of a window, for the buffer that it shows.
     pub(crate) fn text_area_of(&self, id: WindowId) -> (usize, usize) {
         let window = &self.windows[id];
-        text_area(window, &self.buffers[window.buffer], self.writing_body(id))
+        text_area(window, &self.buffers[window.buffer])
     }
 
     /// Returns the operations that bring the frontend up to date. Empty if
@@ -425,7 +409,7 @@ impl Editor {
             return (lines, Some((0, 0)));
         }
         let (gutter, width) = self.text_area_of(id);
-        let numbers = gutter > 0 && self.writing_body(id).is_none();
+        let numbers = gutter > 0 && buffer.body_width.is_none();
         let (text, tab) = (buffer.text(), self.window_flow(id));
         let point = buffer.marker(window.point);
         let point_line = text.line_of(point);

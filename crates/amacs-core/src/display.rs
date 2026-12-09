@@ -42,11 +42,9 @@ pub fn str_cells(s: &str) -> usize {
 /// The minor mode in which long lines are broken between words.
 pub const VISUAL_LINE_MODE: &str = "visual-line-mode";
 
-/// The minor mode in which text is a centered column, broken between words.
-pub const WRITING_MODE: &str = "writing-mode";
-
-/// The option that says how wide that column is.
-pub const WRITING_WIDTH: &str = "writing-width";
+/// The option that makes the text of a buffer a column in the middle of
+/// the window, broken between words, and says how wide the column is.
+pub const BODY_WIDTH: &str = "body-width";
 
 /// The minor mode in which markup is left out of what is drawn.
 pub const HIDE_MARKUP_MODE: &str = "hide-markup-mode";

@@ -339,7 +339,7 @@ another host is read while the editor goes on working."
 ;; directory: for what changes the marks only.
 (define (%dired-redraw)
   (let ((state (dired-state)))
-    (%dired-show state (vector->list (dired-state-rows state)) '())))
+    (%dired-show state (vector->list (dired-state-rows state)) #f)))
 
 ;; Whether a directory can be read without first reaching its host.
 (define (%dired-at-hand? directory)

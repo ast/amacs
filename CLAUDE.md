@@ -30,6 +30,11 @@ init file in `~/.config`. Use it instead of guessing:
 - `eval` to try an expression; errors come with their place and trace.
 - `load` after editing a file under `runtime/`: definitions take effect at
   once, without a rebuild or a restart.
+- A file that starts with `(module name ...)` keeps what it defines with
+  `define` to itself: such a name is `name:helper` at the top level. To
+  define one anew with `eval`, write `(in-module name (define ...))`, and
+  to watch it, `(trace! 'name:helper)`. A plain `define` of the short name
+  makes another procedure that the module's code does not call.
 - `keys`, `type` and `screen` to use a feature as a person would and see
   what they would see; `screen` with `image` for colours and faces.
 - `messages` for the full report of an error in a command, and for the

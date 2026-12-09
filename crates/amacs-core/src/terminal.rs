@@ -86,7 +86,7 @@ impl Editor {
     ) -> CmdResult {
         if !self.process_on_pty(process)? {
             return Err(CmdError::msg(
-                "a terminal needs a process on a pseudo-terminal: make-process with 'pty",
+                "a terminal needs a process on a pseudo-terminal: make-process with #:pty",
             ));
         }
         if self.terminals.by_buffer.contains_key(&buffer) {

@@ -506,6 +506,18 @@ pub const API: &[ApiFn] = api! {
         };
     "buffer-modified?" (0, Some(1)) "Whether a buffer has unsaved changes." =>
         |ed, args| Ok(buffer(ed, args, 0)?.is_modified().into());
+    "word-count" (0, Some(2)) "How many words the text between two positions has, or the whole of what can be reached of the buffer: a word is what stands between blanks." =>
+        |ed, args| {
+            let (start, end) = match args {
+                [] => {
+                    let bounds = ed.buffer().bounds();
+                    (bounds.start, bounds.end)
+                }
+                _ => (pos(ed, args, 0)?, pos(ed, args, 1)?),
+            };
+            let text = ed.text().slice(start.min(end)..start.max(end));
+            Ok(Value::Int(text.split_whitespace().count() as i64))
+        };
     "buffer-tick" (0, Some(1)) "A number that grows each time the text of a buffer changes: equal ticks mean the same text." =>
         |ed, args| Ok(Value::Int(buffer(ed, args, 0)?.tick() as i64));
     "buffer-read-only?" (0, Some(1)) "Whether a buffer refuses edits." =>

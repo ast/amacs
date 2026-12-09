@@ -1321,9 +1321,12 @@ text is a column in the middle of the window, `writing-width` columns wide
 (66 where nothing says), with the lines broken between words and a margin on
 each side. Line numbers are not shown. Two options add to it, and are off
 until you set them: `writing-typewriter` keeps point in the middle row of
-the window, and `writing-prose-helpers` shows the number of words in the
-mode line, types `"`, `'` and `--` as curly quotes and an em dash, and
-checks spelling. Only how the text is shown changes, not the text.
+the window, and `writing-prose-helpers` turns `writing-helpers-mode` on with
+it, which shows the number of words in the mode line, types `"`, `'` and
+`--` as curly quotes and an em dash, and checks spelling. The column changes
+only how the text is shown, not the text; the helpers change what is typed,
+and `C-q` before a key types what the key says. `docs/writing-mode-tutorial.md`
+goes through it.
 
 ```scheme
 (add-hook! 'markdown-mode-hook (lambda () (enable-mode! 'writing-mode)))
@@ -1697,7 +1700,8 @@ Useful flags: `--init FILE`, `-q` (no init file), `-l FILE`, `--eval EXPR`, and
 
 ## Testing
 
-    cargo test                                   # unit, end-to-end and property tests
+    cargo test                                   # unit, end-to-end and property tests,
+                                                 # but for the program for Matrix
     amacs --batch -q -l runtime/tests/core.scm --test   # Scheme tests only
     cargo test --release -- --ignored large_file # 100 MB file round trip
     cargo deny check                             # dependency policy

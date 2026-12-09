@@ -268,14 +268,14 @@ was sent has gone out, and `(websocket-live? connection)` says whether it
 is open. `(websocket-server-port server)` is the port, which with port 0
 is one that was free; `(websocket-connections server)`,
 `(websocket-server-list)` and `(delete-websocket-server server)` do what
-they say. A server given `'reply`, a text of JSON, answers a plain GET with
+they say. A server given `#:reply`, a text of JSON, answers a plain GET with
 it, as some protocols want before the WebSocket;
 `(set-websocket-server-reply! server text)` changes it.
 
 The server listens to this machine only. That does not keep web pages
 out: any page can ask the browser to connect to a port of the machine the
 browser runs on. A browser says where the code that connects is from, its
-origin, and `'origins` lists what an origin must start with to be served.
+origin, and `#:origins` lists what an origin must start with to be served.
 A request with another origin is refused before it becomes a connection.
 A program that is not a browser gives no origin and is served: it runs on
 this machine as the user already.
@@ -440,13 +440,16 @@ what its markup is in its query, beside its colours: a node captured as
 all that follows it in its parent. `queries/markdown-inline.scm` is the
 example.
 
-`writing-mode` shows the text as a column of `writing-width` columns in the
-middle of the window. The margin is made in `text_area` in
+The option `body-width` makes the text of a buffer a column of so many
+columns in the middle of its window, with the lines broken between words
+and without line numbers; `#f`, which it is unless set, is text across the
+window. The margin is made in `text_area` in
 `crates/amacs-core/src/redisplay.rs`, so that drawing, scrolling and the
-column of point all agree on it; the mode itself, with the options
-`writing-typewriter` and `writing-prose-helpers`, is
-`runtime/lib/writing.scm`. A mode that wants a column of its own sets
-`writing-width` with `set-local!`.
+column of point all agree on it. A mode that wants a column gives it to its
+buffer with `(set-local! 'body-width 66)` and takes it away with `#f`.
+`writing-mode` is such a mode, in `runtime/lib/writing.scm`: it sets the
+column to `writing-width` columns, and has the options `writing-typewriter`
+and `writing-prose-helpers`.
 
 Hidden lines stay hidden as the text changes, and can lie within one
 another: showing the outer ones leaves the inner ones hidden. Motion steps

@@ -107,6 +107,10 @@ pub struct Buffer {
     images: Vec<crate::image::BufferImage>,
     /// Copied from the `tab-width` option whenever options change.
     pub tab_width: usize,
+    /// Copied from the `body-width` option: how wide the column in the
+    /// middle of the window is that the text is shown in, or `None` for
+    /// text across the window.
+    pub body_width: Option<usize>,
     /// Copied from the `line-numbers` option.
     pub line_numbers: LineNumbers,
     /// Copied from the `indent-offset` option: columns per level.
@@ -191,6 +195,7 @@ impl Buffer {
             saved_restrictions: HashMap::new(),
             next_saved_restriction: 0,
             tab_width: 8,
+            body_width: None,
             line_numbers: LineNumbers::Off,
             indent_offset: 4,
             indent_tabs: false,
@@ -242,9 +247,12 @@ impl Buffer {
             },
             indent_step: crate::display::DEFAULT_INDENT_STEP,
             tab_width: self.tab_width,
-            words: self.minor_modes.iter().any(|mode| {
-                mode == crate::display::VISUAL_LINE_MODE || mode == crate::display::WRITING_MODE
-            }),
+            // A column is narrow: its lines are broken between words.
+            words: self.body_width.is_some()
+                || self
+                    .minor_modes
+                    .iter()
+                    .any(|mode| mode == crate::display::VISUAL_LINE_MODE),
         }
     }
 

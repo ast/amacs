@@ -378,9 +378,9 @@ impl ScriptState {
                 "How many columns org-indent-mode moves the text under a heading in by, for each level of the heading.",
             ),
             (
-                crate::display::WRITING_WIDTH,
-                Value::Int(66),
-                "How many columns wide the text of writing-mode is.",
+                crate::display::BODY_WIDTH,
+                Value::Bool(false),
+                "How many columns wide the column is that the text of a buffer is shown in, in the middle of its window, or #f for text across the window. In a column the lines are broken between words and there are no line numbers. A mode gives it to its buffer with set-local!, as writing-mode does.",
             ),
             (
                 "lsp-idle-delay",
@@ -847,6 +847,13 @@ impl Editor {
         if !self.script.options.contains_key(name) {
             return Err(CmdError::msg(format!("Unknown option: {name}")));
         }
+        if name == crate::display::BODY_WIDTH
+            && !matches!(value, Value::Bool(false) | Value::Int(1..=10_000))
+        {
+            return Err(CmdError::msg(
+                "body-width must be #f or a number of columns, 1 at least",
+            ));
+        }
         if name == TAB_WIDTH && !matches!(value, Value::Int(1..=64)) {
             return Err(CmdError::msg("tab-width must be an integer from 1 to 64"));
         }
@@ -933,6 +940,10 @@ impl Editor {
             if let Some(value) = self.option_in(id, INDENT_TABS) {
                 self.buffers[id].indent_tabs = value != Value::Bool(false);
             }
+            self.buffers[id].body_width = match self.option_in(id, crate::display::BODY_WIDTH) {
+                Some(Value::Int(width)) => usize::try_from(width).ok().filter(|width| *width > 0),
+                _ => None,
+            };
             if let Some(numbers) = self
                 .option_in(id, LINE_NUMBERS)
                 .and_then(|value| line_numbers(&value))

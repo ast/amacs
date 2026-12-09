@@ -192,8 +192,8 @@ with its last day."
                  (string-pad-left (number->string (remainder minutes 60)) 2 #\0)))
 
 (define (org-format-timestamp day #:key start end repeater warning inactive)
-  "A timestamp of Org for a day, as <2026-11-28 Sat>, with keys and values
-after the day: #:start and #:end, times in minutes from midnight;
+  "A timestamp of Org for a day, as <2026-11-28 Sat>, with keywords after
+the day: #:start and #:end, times in minutes from midnight;
 #:repeater and #:warning, as org-timestamp-repeater and
 org-timestamp-warning give them; and #:inactive #t for one in []."
   (string-append
