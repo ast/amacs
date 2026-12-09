@@ -1178,8 +1178,9 @@ matrix-login`, which opens the page of your server in the browser, and
 your account trusts. After that `M-x matrix` is enough.
 
 The editor does not speak Matrix itself. A program beside it does,
-`amacs-matrix`, with the Matrix SDK, and the two talk in lines of JSON. It
-is built and installed with the editor and has to be on the `PATH`.
+`amacs-matrix`, with the Matrix SDK, and the two talk in lines of JSON. The
+Nix package installs it with the editor; in a checkout `just build-matrix`
+builds it. It has to be on the `PATH`.
 `docs/matrix.md` has the setting up at length, what to do when something
 is wrong, the keys and what the lines say; the editor's side is
 `runtime/lib/matrix.scm`.

@@ -44,6 +44,11 @@ rustPlatform.buildRustPackage (finalAttrs: {
 
   nativeBuildInputs = [ pkg-config ];
 
+  # Every program of the workspace, among them the one for Matrix, which
+  # `default-members` in Cargo.toml leaves out of a plain `cargo build`
+  # because it takes long to build.
+  cargoBuildFlags = [ "--workspace" ];
+
   # The Wayland client reads keymaps with libxkbcommon, and talks to the
   # compositor through libwayland, as the drivers of GPUs do.
   # The program for Matrix speaks TLS with AWS-LC and keeps what it knows
