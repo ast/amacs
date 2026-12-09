@@ -201,6 +201,37 @@ impl Repaint {
     pub fn is_empty(&self) -> bool {
         !self.cursor && !self.rows.contains(&true)
     }
+
+    /// The part of a picture of `width` by `height` pixels that drawing
+    /// this changes: all of it when `full`, else what holds the rows drawn
+    /// afresh and the cursor. `None` when that is nothing.
+    pub fn damage(&self, frame: &Frame, full: bool, width: u32, height: u32) -> Option<Rect> {
+        let whole = Rect {
+            x: 0,
+            y: 0,
+            w: width,
+            h: height,
+        };
+        if width == 0 || height == 0 {
+            return None;
+        }
+        if full {
+            return Some(whole);
+        }
+        let rows = frame
+            .rows
+            .iter()
+            .zip(&self.rows)
+            .filter(|(_, again)| **again)
+            .map(|(row, _)| row.area);
+        let cursor = frame
+            .cursor
+            .filter(|_| self.cursor)
+            .map(|cursor| cursor.cell);
+        rows.chain(cursor)
+            .reduce(Rect::union)
+            .and_then(|rect| rect.intersect(whole))
+    }
 }
 
 impl Kept {
@@ -216,6 +247,9 @@ impl Kept {
         let rows = frame.rows;
         let mut repaint = vec![full; rows.len()];
         let cursor_moved = frame.cursor != self.cursor.as_ref();
+        // Rows of another count than were kept come with a whole frame, as
+        // the frame is laid out anew. Should they come without, all are
+        // drawn, since what was kept says nothing of them.
         if full || self.overhangs.len() != rows.len() {
             repaint.fill(true);
             self.overhangs = rows.iter().map(|row| overhang(row, glyphs)).collect();
@@ -239,9 +273,11 @@ impl Kept {
                     }
                 }
             }
+            // Rows of windows side by side are at one height: the row that
+            // held the cursor is the one that its cell is in.
             if cursor_moved && let Some(old) = &self.cursor {
                 for (index, row) in rows.iter().enumerate() {
-                    repaint[index] |= row.area.y == old.cell.y;
+                    repaint[index] |= row.area.intersect(old.cell).is_some();
                 }
             }
         }
@@ -251,7 +287,7 @@ impl Kept {
                 || rows
                     .iter()
                     .zip(&repaint)
-                    .any(|(row, &again)| again && row.area.y == cursor.cell.y)
+                    .any(|(row, &again)| again && row.area.intersect(cursor.cell).is_some())
         });
         self.cursor = frame.cursor.cloned();
         Repaint {
@@ -438,5 +474,157 @@ pub fn build_row(
         images,
         glyphs,
         overlays,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::render::DEFAULT_BG;
+    use crate::render::text::GlyphImage;
+
+    /// No glyph has a picture: the rows here hold none.
+    struct NoGlyphs;
+
+    impl GlyphSource for NoGlyphs {
+        fn image(&mut self, _: GlyphKey) -> Option<GlyphImage<'_>> {
+            None
+        }
+    }
+
+    fn row(x: u32, y: u32) -> Row {
+        Row {
+            area: Rect {
+                x,
+                y,
+                w: 100,
+                h: 20,
+            },
+            backgrounds: Vec::new(),
+            images: Vec::new(),
+            glyphs: Vec::new(),
+            overlays: Vec::new(),
+        }
+    }
+
+    /// A cursor that inverts what it covers, in the cell at a place.
+    fn cursor(x: u32, y: u32) -> Cursor {
+        let cell = Rect { x, y, w: 10, h: 20 };
+        Cursor {
+            cell,
+            area: cell,
+            color: None,
+            glyphs: Vec::new(),
+        }
+    }
+
+    fn repaint(kept: &mut Kept, rows: &[Row], changed: &[usize], cursor: &Cursor) -> Repaint {
+        let frame = Frame {
+            size: (200, 40),
+            background: DEFAULT_BG,
+            full: false,
+            rows,
+            images: &Images::default(),
+            changed,
+            cursor: Some(cursor),
+        };
+        kept.repaint(&frame, false, &mut NoGlyphs)
+    }
+
+    /// Two windows side by side, two rows each: the rows of the left one
+    /// and then of the right one.
+    fn side_by_side() -> Vec<Row> {
+        vec![row(0, 0), row(0, 20), row(100, 0), row(100, 20)]
+    }
+
+    #[test]
+    fn a_row_beside_the_cursor_s_row_does_not_draw_the_cursor_again() {
+        let rows = side_by_side();
+        let mut kept = Kept::default();
+        let at = cursor(30, 0);
+        let frame = Frame {
+            size: (200, 40),
+            background: DEFAULT_BG,
+            full: true,
+            rows: &rows,
+            images: &Images::default(),
+            changed: &[0, 1, 2, 3],
+            cursor: Some(&at),
+        };
+        assert!(kept.repaint(&frame, true, &mut NoGlyphs).cursor);
+
+        // The row at the cursor's height in the other window changes. A
+        // cursor that inverts, drawn again over itself, would be gone.
+        let drawn = repaint(&mut kept, &rows, &[2], &at);
+        assert_eq!(drawn.rows, [false, false, true, false]);
+        assert!(!drawn.cursor, "its own row was not drawn afresh");
+
+        // Its own row changes: the cursor is lost with it and drawn again.
+        let drawn = repaint(&mut kept, &rows, &[0], &at);
+        assert_eq!(drawn.rows, [true, false, false, false]);
+        assert!(drawn.cursor);
+    }
+
+    #[test]
+    fn the_row_that_the_cursor_left_is_drawn_again_and_not_the_one_beside_it() {
+        let rows = side_by_side();
+        let mut kept = Kept::default();
+        repaint(&mut kept, &rows, &[], &cursor(30, 0));
+        let drawn = repaint(&mut kept, &rows, &[], &cursor(30, 20));
+        assert_eq!(drawn.rows, [true, false, false, false]);
+        assert!(drawn.cursor);
+    }
+
+    #[test]
+    fn the_damage_is_what_holds_the_rows_and_the_cursor_that_are_drawn() {
+        let rows = side_by_side();
+        let at = cursor(130, 20);
+        let frame = Frame {
+            size: (200, 40),
+            background: DEFAULT_BG,
+            full: false,
+            rows: &rows,
+            images: &Images::default(),
+            changed: &[],
+            cursor: Some(&at),
+        };
+        let drawn = Repaint {
+            rows: vec![true, false, false, false],
+            cursor: true,
+        };
+        // The first row, and the cursor's cell in the last.
+        assert_eq!(
+            drawn.damage(&frame, false, 200, 40),
+            Some(Rect {
+                x: 0,
+                y: 0,
+                w: 140,
+                h: 40
+            })
+        );
+        // Cut to a picture that is smaller than the rows say.
+        assert_eq!(
+            drawn.damage(&frame, false, 120, 30),
+            Some(Rect {
+                x: 0,
+                y: 0,
+                w: 120,
+                h: 30
+            })
+        );
+        let whole = Some(Rect {
+            x: 0,
+            y: 0,
+            w: 200,
+            h: 40,
+        });
+        assert_eq!(drawn.damage(&frame, true, 200, 40), whole);
+        let nothing = Repaint {
+            rows: vec![false; 4],
+            cursor: false,
+        };
+        assert_eq!(nothing.damage(&frame, false, 200, 40), None);
+        assert_eq!(nothing.damage(&frame, true, 200, 40), whole);
+        assert_eq!(drawn.damage(&frame, true, 0, 40), None);
     }
 }

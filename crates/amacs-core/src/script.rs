@@ -898,16 +898,18 @@ impl Editor {
     /// The configured font for graphical frames: family, size in pixels,
     /// and the order of subpixels to draw for.
     pub fn frame_font(&self) -> (String, u16, SubpixelOrder) {
-        let family = match self.script.option_values.get(FONT_FAMILY) {
-            Some(Value::Str(family)) => family.clone(),
+        // The options say their own defaults: what follows `_` is only for
+        // a value of the wrong kind, which setting an option does not let in.
+        let family = match self.global_option(FONT_FAMILY) {
+            Some(Value::Str(family)) => family,
             _ => "monospace".to_owned(),
         };
-        let size = match self.script.option_values.get(FONT_SIZE) {
-            Some(Value::Int(size)) => *size as u16,
+        let size = match self.global_option(FONT_SIZE) {
+            Some(Value::Int(size)) => u16::try_from(size).unwrap_or(13),
             _ => 13,
         };
-        let subpixel = match self.script.option_values.get(SUBPIXEL_ORDER) {
-            Some(Value::Str(order)) => SubpixelOrder::parse(order).unwrap_or_default(),
+        let subpixel = match self.global_option(SUBPIXEL_ORDER) {
+            Some(Value::Str(order)) => SubpixelOrder::parse(&order).unwrap_or_default(),
             _ => SubpixelOrder::None,
         };
         (family, size, subpixel)

@@ -1,9 +1,8 @@
 //! Getting a picture from memory onto the window's surface.
 //!
 //! This is the half of drawing that belongs to the software renderer: its
-//! picture is copied into memory shared with the compositor. A renderer
-//! that draws on the GPU would present through a swapchain of its own, in
-//! a presenter beside this one.
+//! picture is copied into memory shared with the compositor. The renderer
+//! that draws on the GPU presents by itself, through its own surface.
 
 use amacs_gui::render::Rect;
 use anyhow::{Context, Result};

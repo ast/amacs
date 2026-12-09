@@ -1605,7 +1605,9 @@ and for one window, whatever the option says:
     AMACS_RENDERER=gpu amacsclient -c FILE
 
 It says on standard error which GPU it draws with, or that it draws on the
-CPU after all and why, as when there is no Vulkan.
+CPU after all and why: when there is no Vulkan, or when the only Vulkan is
+a program that computes on the CPU, as llvmpipe is on a machine without a
+GPU. Asked for by the flag or the environment, that one is used anyway.
 
 The Wayland window keeps the system clipboard and the primary selection for
 the server, through the compositor's data device, for terminal frames too: a

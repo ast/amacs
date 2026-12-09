@@ -528,16 +528,17 @@ fn run() -> Result<ExitCode> {
     window.set_app_id("amacs");
     window.commit();
 
-    let kind = options
+    let asked = options
         .renderer
-        .or_else(|| RendererKind::parse(&std::env::var("AMACS_RENDERER").ok()?))
-        .unwrap_or(if gpu {
-            RendererKind::Gpu
-        } else {
-            RendererKind::Cpu
-        });
+        .or_else(|| RendererKind::parse(&std::env::var("AMACS_RENDERER").ok()?));
+    let kind = asked.unwrap_or(if gpu {
+        RendererKind::Gpu
+    } else {
+        RendererKind::Cpu
+    });
     let output = Output::new(
         kind,
+        asked.is_some(),
         Fonts::new(&family, font_size).with_subpixel(subpixel),
         &wayland,
         window.wl_surface(),

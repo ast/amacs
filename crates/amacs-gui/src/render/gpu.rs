@@ -318,6 +318,21 @@ impl Atlas {
 /// The atlas has no room for another glyph.
 struct Full;
 
+/// What is drawn of a frame, as instances of a quad.
+#[derive(Default)]
+struct Instances {
+    floats: Vec<f32>,
+    /// How many of them, at the start, are opaque rectangles, which are
+    /// drawn without blending.
+    opaque: usize,
+}
+
+/// Where a paint is shown.
+enum Shown {
+    Texture(wgpu::Texture),
+    Window(wgpu::SurfaceTexture),
+}
+
 /// The texture of pictures is square, with a side of at most this many
 /// texels: a few screens of them.
 const PICTURES_SIDE: u32 = 4096;
@@ -435,6 +450,11 @@ enum Target {
 pub struct Gpu {
     /// The name of the GPU and how it is driven, for a person.
     adapter: String,
+    /// Whether it is no GPU but a program that does on the CPU what one
+    /// does, as llvmpipe.
+    software: bool,
+    /// The widest and highest texture that it makes.
+    max_side: u32,
     device: wgpu::Device,
     queue: wgpu::Queue,
     target: Target,
@@ -743,6 +763,8 @@ impl Gpu {
         let info = adapter.get_info();
         Ok(Self {
             adapter: format!("{} ({:?}, {:?})", info.name, info.device_type, info.backend),
+            software: info.device_type == wgpu::DeviceType::Cpu,
+            max_side: device.limits().max_texture_dimension_2d,
             device,
             queue,
             target,
@@ -785,6 +807,12 @@ impl Gpu {
         &self.adapter
     }
 
+    /// Whether what draws is the CPU after all, behind the interface of a
+    /// GPU: slower than the backend that is written for the CPU.
+    pub fn is_software(&self) -> bool {
+        self.software
+    }
+
     fn instance_buffer(device: &wgpu::Device, capacity: u64) -> wgpu::Buffer {
         device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("instances"),
@@ -797,11 +825,15 @@ impl Gpu {
     /// The instances for what is to be drawn of a frame, and after them
     /// one for the cursor if it is to be drawn. `Err` if the atlas filled
     /// up on the way.
+    /// What is to be drawn of a frame. When a glyph or a picture does not
+    /// fit in its texture, that is an error, unless `leave_out`: then what
+    /// does not fit is not drawn, and the rest is.
     fn build(
         &mut self,
         frame: &Frame,
         repaint: &Repaint,
         glyphs: &mut dyn GlyphSource,
+        leave_out: bool,
     ) -> Result<Instances, Full> {
         let mut out = Vec::new();
         let again = |index: usize| repaint.rows[index];
@@ -825,7 +857,7 @@ impl Gpu {
         let opaque = out.len() / INSTANCE_FLOATS;
         for (index, row) in frame.rows.iter().enumerate() {
             if again(index) {
-                self.build_pictures(row, frame.images, &mut out)?;
+                self.build_pictures(row, frame.images, leave_out, &mut out)?;
             }
         }
         for (index, row) in frame.rows.iter().enumerate() {
@@ -833,7 +865,7 @@ impl Gpu {
                 continue;
             }
             for clip in ink_clips(frame.rows, index, again) {
-                self.build_glyphs(&row.glyphs, clip, glyphs, &mut out)?;
+                self.build_glyphs(&row.glyphs, clip, glyphs, leave_out, &mut out)?;
             }
         }
         for (index, row) in frame.rows.iter().enumerate() {
@@ -856,7 +888,7 @@ impl Gpu {
             match cursor.color {
                 Some(color) => {
                     push(&mut out, quad(cursor.area), [0.0; 4], rgba(color), 0.0);
-                    self.build_glyphs(&cursor.glyphs, cursor.area, glyphs, &mut out)?;
+                    self.build_glyphs(&cursor.glyphs, cursor.area, glyphs, leave_out, &mut out)?;
                 }
                 None => push(&mut out, quad(cursor.area), [0.0; 4], [1.0; 4], 0.0),
             }
@@ -872,6 +904,7 @@ impl Gpu {
         &mut self,
         row: &Row,
         images: &Images,
+        leave_out: bool,
         out: &mut Vec<f32>,
     ) -> Result<(), Full> {
         // Nothing of a picture shows outside the row or the window.
@@ -885,9 +918,11 @@ impl Gpu {
             let Some(image) = images.get(&picture.id) else {
                 continue;
             };
-            let Some([slot_x, slot_y, width, height]) =
-                self.pictures.slot(&self.queue, picture.id, image)?
-            else {
+            let slot = match self.pictures.slot(&self.queue, picture.id, image) {
+                Err(Full) if leave_out => continue,
+                slot => slot?,
+            };
+            let Some([slot_x, slot_y, width, height]) = slot else {
                 continue;
             };
             let (x0, y0) = (picture.x.max(clip.0), picture.y.max(clip.1));
@@ -919,6 +954,7 @@ impl Gpu {
         quads: &[GlyphQuad],
         clip: Rect,
         glyphs: &mut dyn GlyphSource,
+        leave_out: bool,
         out: &mut Vec<f32>,
     ) -> Result<(), Full> {
         let clip = (
@@ -928,7 +964,11 @@ impl Gpu {
             (clip.y + clip.h).min(self.height) as i32,
         );
         for glyph in quads {
-            let Some(slot) = self.atlas.slot(&self.queue, glyphs, glyph.key)? else {
+            let slot = match self.atlas.slot(&self.queue, glyphs, glyph.key) {
+                Err(Full) if leave_out => continue,
+                slot => slot?,
+            };
+            let Some(slot) = slot else {
                 continue;
             };
             let (left, top) = (glyph.x + slot.left, glyph.y - slot.top);
@@ -1080,8 +1120,10 @@ impl Gpu {
                 pass.draw(0..4, 0..opaque);
             }
             pass.set_pipeline(&self.pipeline);
-            if count - cursor > u64::from(opaque) {
-                pass.draw(0..4, opaque..(count - cursor) as u32);
+            // All but the cursor that inverts, which is the last.
+            let plain = count.saturating_sub(cursor);
+            if plain > u64::from(opaque) {
+                pass.draw(0..4, opaque..plain as u32);
             }
             if cursor > 0 && count > 0 {
                 pass.set_pipeline(&self.invert);
@@ -1134,6 +1176,9 @@ fn push(out: &mut Vec<f32>, rect: [f32; 4], uv: [f32; 4], color: [f32; 4], kind:
 
 impl Backend for Gpu {
     fn resize(&mut self, width: u32, height: u32) {
+        // A window larger than the GPU's largest texture is drawn up to
+        // there: asking for more is an error that ends the program.
+        let (width, height) = (width.min(self.max_side), height.min(self.max_side));
         self.width = width;
         self.height = height;
         self.lost = true;
@@ -1172,19 +1217,23 @@ impl Backend for Gpu {
         // draws it whole.
         let full = frame.full || self.lost || self.canvas.is_none();
         let repaint = self.kept.repaint(frame, full, glyphs);
-        if repaint.is_empty() {
+        // A whole frame is drawn also when it holds nothing: its
+        // background is what shows.
+        if !full && repaint.is_empty() {
             return None;
         }
-        // When the atlas is full it is emptied and what is to be drawn
-        // built again, with only the glyphs that it has. More glyphs than
-        // the atlas holds are drawn without some. What is on the canvas
-        // stays as it is.
-        let floats = match self.build(frame, &repaint, glyphs) {
-            Ok(floats) => floats,
+        // When the atlas or the texture of the pictures is full, it is
+        // emptied and what is to be drawn built again, with only what this
+        // frame needs. What does not fit even then is left out, and the
+        // rest is drawn. What is on the canvas stays as it is.
+        let instances = match self.build(frame, &repaint, glyphs, false) {
+            Ok(instances) => instances,
             Err(Full) => {
                 self.atlas.clear();
                 self.pictures.clear();
-                self.build(frame, &repaint, glyphs).unwrap_or_default()
+                // Leaving out what does not fit, this cannot fail.
+                self.build(frame, &repaint, glyphs, true)
+                    .unwrap_or_default()
             }
         };
         let inverted = repaint.cursor && frame.cursor.is_some_and(|cursor| cursor.color.is_none());
@@ -1223,7 +1272,7 @@ impl Backend for Gpu {
         match self.canvas.clone() {
             Some(canvas) => {
                 let view = canvas.create_view(&wgpu::TextureViewDescriptor::default());
-                self.draw(&mut encoder, &view, frame, &floats, full, inverted);
+                self.draw(&mut encoder, &view, frame, &instances, full, inverted);
                 encoder.copy_texture_to_texture(
                     canvas.as_image_copy(),
                     target.as_image_copy(),
@@ -1232,7 +1281,7 @@ impl Backend for Gpu {
             }
             None => {
                 let view = target.create_view(&wgpu::TextureViewDescriptor::default());
-                self.draw(&mut encoder, &view, frame, &floats, true, inverted);
+                self.draw(&mut encoder, &view, frame, &instances, true, inverted);
             }
         }
         self.queue.submit([encoder.finish()]);
@@ -1241,47 +1290,6 @@ impl Backend for Gpu {
         }
         self.lost = false;
 
-        // What changed, as the software backend says it.
-        let mut damage: Option<Rect> = None;
-        let mut add = |rect: Rect| damage = Some(damage.map_or(rect, |old| old.union(rect)));
-        if full {
-            add(Rect {
-                x: 0,
-                y: 0,
-                w: self.width,
-                h: self.height,
-            });
-        }
-        for (row, _) in frame
-            .rows
-            .iter()
-            .zip(&repaint.rows)
-            .filter(|(_, again)| **again)
-        {
-            add(row.area);
-        }
-        if let Some(cursor) = frame.cursor.filter(|_| repaint.cursor) {
-            add(cursor.cell);
-        }
-        damage.map(|rect| Rect {
-            w: rect.w.min(self.width.saturating_sub(rect.x)),
-            h: rect.h.min(self.height.saturating_sub(rect.y)),
-            ..rect
-        })
+        repaint.damage(frame, full, self.width, self.height)
     }
-}
-
-/// What is drawn of a frame, as instances of a quad.
-#[derive(Default)]
-struct Instances {
-    floats: Vec<f32>,
-    /// How many of them, at the start, are opaque rectangles, which are
-    /// drawn without blending.
-    opaque: usize,
-}
-
-/// Where a paint is shown.
-enum Shown {
-    Texture(wgpu::Texture),
-    Window(wgpu::SurfaceTexture),
 }

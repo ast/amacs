@@ -111,6 +111,48 @@ impl Pair {
             "{step}: a pixel differs by {worst}, at {first:x?} (x, y, CPU, GPU)"
         );
     }
+
+    /// Holds the picture of each backend, as it came to be from paints of
+    /// the rows that changed, against the same backend's picture of the
+    /// same frame drawn whole. The two backends are told by one `Kept`
+    /// which rows to draw, so a row that it forgets is missing from both
+    /// alike, and holding one against the other does not show it.
+    fn check_whole(&mut self, step: &str) {
+        let (width, height) = self.cpu.size();
+        let cpu = self.cpu.pixels().to_vec();
+        let gpu = self
+            .gpu
+            .backend()
+            .read_pixels()
+            .expect("the picture is read");
+        // A resize, there and back, leaves nothing of what was drawn.
+        self.resize(width + 1, height);
+        self.resize(width, height);
+        self.cpu.paint();
+        self.gpu.paint();
+        let differs = |parts: &[u32], whole: &[u32]| {
+            parts
+                .iter()
+                .zip(whole)
+                .position(|(a, b)| a != b)
+                .map(|index| (index as u32 % width, index as u32 / width))
+        };
+        assert_eq!(
+            differs(&cpu, self.cpu.pixels()),
+            None,
+            "{step}: the CPU's picture in parts is not its picture whole (x, y)"
+        );
+        let whole = self
+            .gpu
+            .backend()
+            .read_pixels()
+            .expect("the picture is read");
+        assert_eq!(
+            differs(&gpu, &whole),
+            None,
+            "{step}: the GPU's picture in parts is not its picture whole (x, y)"
+        );
+    }
 }
 
 #[test]
@@ -142,6 +184,7 @@ fn the_gpu_draws_what_the_cpu_draws() {
         pair.keys(keys);
         pair.check(keys);
     }
+    pair.check_whole("after the keys");
     // A char typed draws its row and the mode line again, and what is
     // between them is said as drawn too, but not the whole window.
     let (_, height) = pair.cpu.size();
@@ -154,6 +197,7 @@ fn the_gpu_draws_what_the_cpu_draws() {
     // Nothing happened: both have nothing to do, and the picture stays.
     pair.check("idle");
     assert_eq!(pair.drawn, None, "nothing is drawn when idle");
+    pair.check_whole("after typing");
 
     // A picture, with pixels that are clear and half clear, under a line,
     // and the window scrolled into the middle of it.
@@ -221,6 +265,7 @@ fn the_gpu_draws_what_the_cpu_draws() {
         pair.keys(keys);
         pair.check(keys);
     }
+    pair.check_whole("with a picture");
 }
 
 #[test]

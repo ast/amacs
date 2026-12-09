@@ -295,6 +295,11 @@ Intel integrated GPU (`timing_of_both_backends_at_4k`): a keystroke costs
 - [ ] The flake check has no Vulkan, so the tests of the GPU backend pass
       there without running. Mesa's lavapipe in the sandbox would run
       them.
+- [ ] Once a window draws with the GPU, it has no way back to the CPU.
+      An error of the GPU after the start (its memory is full, the device
+      is lost, as after some suspends) ends the window's program, since
+      wgpu's errors are not caught; the server keeps the buffers. A
+      window larger than the GPU's largest texture is drawn up to there.
 - [ ] The cursor in the window is its cell inverted; the theme's cursor
       colour, which the terminal now uses, is ignored there.
 - [ ] Proportional fonts.

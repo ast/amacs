@@ -194,9 +194,6 @@ impl Backend for Software {
     fn forget_glyphs(&mut self) {}
 
     fn paint(&mut self, frame: &Frame, glyphs: &mut dyn GlyphSource) -> Option<Rect> {
-        let mut damage: Option<Rect> = None;
-        let mut add = |rect: Rect| damage = Some(damage.map_or(rect, |old| old.union(rect)));
-
         if frame.full {
             let whole = Rect {
                 x: 0,
@@ -205,15 +202,14 @@ impl Backend for Software {
                 h: self.height,
             };
             self.fill(whole, pixel(frame.background));
-            if self.width > 0 && self.height > 0 {
-                add(whole);
-            }
         }
 
+        let drawn = self.kept.repaint(frame, frame.full, glyphs);
+        let damage = drawn.damage(frame, frame.full, self.width, self.height);
         let Repaint {
             rows: repaint,
             cursor: draw_cursor,
-        } = self.kept.repaint(frame, frame.full, glyphs);
+        } = drawn;
         let rows = frame.rows;
         let repainted: Vec<usize> = (0..rows.len()).filter(|&index| repaint[index]).collect();
 
@@ -227,7 +223,6 @@ impl Backend for Software {
                     self.draw_image(quad, image, row.area);
                 }
             }
-            add(row.area);
         }
 
         // The glyphs of the repainted rows and of the rows next to them,
@@ -261,13 +256,8 @@ impl Backend for Software {
             && draw_cursor
         {
             self.draw_cursor(cursor, glyphs);
-            add(cursor.cell);
         }
 
-        damage.map(|rect| Rect {
-            w: rect.w.min(self.width.saturating_sub(rect.x)),
-            h: rect.h.min(self.height.saturating_sub(rect.y)),
-            ..rect
-        })
+        damage
     }
 }

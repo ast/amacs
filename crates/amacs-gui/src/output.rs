@@ -10,10 +10,9 @@ use smithay_client_toolkit::shm::Shm;
 
 use crate::present::ShmPresenter;
 
-/// Which of the two a person asked for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+/// Which of the two is to draw.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RendererKind {
-    #[default]
     Cpu,
     Gpu,
 }
@@ -38,16 +37,26 @@ pub enum Output {
 }
 
 impl Output {
-    /// The output of the kind asked for. Where the GPU cannot be used, the
-    /// CPU draws, and standard error says why.
+    /// The output of a kind. Where the GPU cannot be used, the CPU draws,
+    /// and standard error says why. A "GPU" that is a program on the CPU,
+    /// which is what a machine without one may offer, is used only when
+    /// `asked`: when a person named the kind, and it is not only the
+    /// default.
     pub fn new(
         kind: RendererKind,
+        asked: bool,
         mut fonts: Fonts,
         connection: &Connection,
         surface: &WlSurface,
     ) -> Self {
         if kind == RendererKind::Gpu {
             match Gpu::for_window(connection, surface) {
+                Ok(gpu) if gpu.is_software() && !asked => {
+                    eprintln!(
+                        "amacs-gui: drawing on the CPU: the only GPU is {}, which is the CPU too",
+                        gpu.adapter()
+                    );
+                }
                 Ok(gpu) => {
                     eprintln!("amacs-gui: drawing with {}", gpu.adapter());
                     // A GPU that can not blend per subpixel gets glyphs drawn

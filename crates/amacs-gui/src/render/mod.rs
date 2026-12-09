@@ -20,10 +20,9 @@
 //! its picture, as both [`Software`] and [`Gpu`] do, repaints the changed
 //! rows, and [`Kept`] tells it which rows those are, with the rows around
 //! them that their glyphs reach; one that draws the whole frame each time
-//! draws them all. The
-//! pictures of glyphs come from the [`GlyphSource`] by the key in each
-//! [`GlyphQuad`]: a GPU backend puts them in an atlas under the same key,
-//! and empties the atlas in [`Backend::forget_glyphs`].
+//! draws them all. The pictures of glyphs come from the [`GlyphSource`] by
+//! the key in each [`GlyphQuad`]: a GPU backend puts them in an atlas under
+//! the same key, and empties the atlas in [`Backend::forget_glyphs`].
 //!
 //! Text is drawn on a cell grid. Each run of a line is shaped as a whole,
 //! so that programming ligatures form, and each glyph is then placed in
