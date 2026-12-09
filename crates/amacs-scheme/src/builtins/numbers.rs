@@ -1,9 +1,14 @@
-//! Numbers: exact integers of any size, exact fractions, and floats.
+//! Numbers: exact integers of any size, exact fractions, floats, and
+//! complex numbers.
 //!
 //! An exact integer that fits in 64 bits is a [`Value::Int`]; any other
 //! exact number is an [`Object::Exact`], a fraction whose denominator is 1
 //! for a big integer. Results are made the smallest kind that holds them,
 //! so code that stays within 64 bits never sees the other.
+//!
+//! A complex number is an [`Object::Complex`], a real and an imaginary part
+//! that are floats; there are no exact ones. A result whose imaginary part
+//! is zero is a real number again.
 
 use std::cmp::Ordering;
 
@@ -14,7 +19,7 @@ use num_traits::{One, Pow, Signed, ToPrimitive, Zero};
 
 use super::{index, int, text, wrong};
 use crate::error::Error;
-use crate::printer::float_string;
+use crate::printer::{complex_string, float_string};
 use crate::reader::parse_number;
 use crate::syntax::Datum;
 use crate::value::{Object, Value};
@@ -115,14 +120,224 @@ pub(crate) fn num(core: &Core, who: &str, value: Value) -> Result<Num, Error> {
         Value::Float(value) => Ok(Num::Float(value)),
         _ => match core.object(value) {
             Some(Object::Exact(exact)) => Ok(Num::Exact(exact.clone())),
+            Some(Object::Complex(..)) => Err(wrong(core, who, "a real number", value)),
             _ => Err(wrong(core, who, "a number", value)),
         },
     }
 }
 
-fn is_number(core: &Core, value: Value) -> bool {
+fn is_real(core: &Core, value: Value) -> bool {
     matches!(value, Value::Int(_) | Value::Float(_))
         || matches!(core.object(value), Some(Object::Exact(_)))
+}
+
+fn is_number(core: &Core, value: Value) -> bool {
+    is_real(core, value) || is_complex(core, value)
+}
+
+fn is_complex(core: &Core, value: Value) -> bool {
+    matches!(value, Value::Obj(_)) && matches!(core.object(value), Some(Object::Complex(..)))
+}
+
+fn any_complex(core: &Core, args: &[Value]) -> bool {
+    args.iter().any(|arg| is_complex(core, *arg))
+}
+
+/// A complex number as a value: a float if its imaginary part is zero.
+fn complex_value(core: &mut Core, z: C) -> Value {
+    if z.1 == 0.0 {
+        Value::Float(z.0)
+    } else {
+        core.alloc(Object::Complex(z.0, z.1))
+    }
+}
+
+/// The parts of a value that is a complex number.
+fn complex_of(core: &Core, value: Value) -> Option<C> {
+    match core.object(value) {
+        Some(Object::Complex(re, im)) if matches!(value, Value::Obj(_)) => Some(C(*re, *im)),
+        _ => None,
+    }
+}
+
+/// A complex number: the real and the imaginary part.
+#[derive(Clone, Copy)]
+struct C(f64, f64);
+
+impl C {
+    fn add(self, o: C) -> C {
+        C(self.0 + o.0, self.1 + o.1)
+    }
+
+    fn sub(self, o: C) -> C {
+        C(self.0 - o.0, self.1 - o.1)
+    }
+
+    fn mul(self, o: C) -> C {
+        C(self.0 * o.0 - self.1 * o.1, self.0 * o.1 + self.1 * o.0)
+    }
+
+    /// Division by Smith's method, which does not overflow where the
+    /// result does not.
+    fn div(self, o: C) -> C {
+        if o.0.abs() >= o.1.abs() {
+            let r = o.1 / o.0;
+            let d = o.0 + o.1 * r;
+            C((self.0 + self.1 * r) / d, (self.1 - self.0 * r) / d)
+        } else {
+            let r = o.0 / o.1;
+            let d = o.0 * r + o.1;
+            C((self.0 * r + self.1) / d, (self.1 * r - self.0) / d)
+        }
+    }
+
+    fn scale(self, k: f64) -> C {
+        C(self.0 * k, self.1 * k)
+    }
+
+    fn magnitude(self) -> f64 {
+        self.0.hypot(self.1)
+    }
+
+    fn angle(self) -> f64 {
+        self.1.atan2(self.0)
+    }
+
+    fn exp(self) -> C {
+        let m = self.0.exp();
+        C(m * self.1.cos(), m * self.1.sin())
+    }
+
+    fn ln(self) -> C {
+        C(self.magnitude().ln(), self.angle())
+    }
+
+    fn sqrt(self) -> C {
+        let (a, b) = (self.0, self.1);
+        if a == 0.0 && b == 0.0 {
+            return C(0.0, b);
+        }
+        let m = self.magnitude();
+        if a >= 0.0 {
+            let re = ((m + a) / 2.0).sqrt();
+            C(re, b / (2.0 * re))
+        } else {
+            let im = ((m - a) / 2.0).sqrt();
+            C(
+                b.abs() / (2.0 * im),
+                im.copysign(if b == 0.0 { 1.0 } else { b }),
+            )
+        }
+    }
+
+    fn sin(self) -> C {
+        C(self.0.sin() * self.1.cosh(), self.0.cos() * self.1.sinh())
+    }
+
+    fn cos(self) -> C {
+        C(self.0.cos() * self.1.cosh(), -self.0.sin() * self.1.sinh())
+    }
+
+    fn i_times(self) -> C {
+        C(-self.1, self.0)
+    }
+
+    fn asin(self) -> C {
+        // -i ln(iz + sqrt(1 - z^2))
+        let root = C(1.0, 0.0).sub(self.mul(self)).sqrt();
+        let C(re, im) = self.i_times().add(root).ln();
+        C(im, -re)
+    }
+
+    fn acos(self) -> C {
+        let C(re, im) = self.asin();
+        C(std::f64::consts::FRAC_PI_2 - re, -im)
+    }
+
+    fn atan(self) -> C {
+        // i/2 (ln(1 - iz) - ln(1 + iz))
+        let one = C(1.0, 0.0);
+        let iz = self.i_times();
+        let diff = one.sub(iz).ln().sub(one.add(iz).ln());
+        C(-diff.1 / 2.0, diff.0 / 2.0)
+    }
+
+    /// A power by repeated squaring, for a whole number of times.
+    fn powi(self, n: i64) -> C {
+        let (mut base, mut n, mut result) = (self, n.unsigned_abs(), C(1.0, 0.0));
+        while n > 0 {
+            if n & 1 == 1 {
+                result = result.mul(base);
+            }
+            base = base.mul(base);
+            n >>= 1;
+        }
+        result
+    }
+
+    fn pow(self, power: C) -> C {
+        if self.0 == 0.0 && self.1 == 0.0 {
+            return if power.0 > 0.0 {
+                C(0.0, 0.0)
+            } else {
+                C(f64::NAN, f64::NAN)
+            };
+        }
+        power.mul(self.ln()).exp()
+    }
+}
+
+/// A number of either kind as the parts of a complex number, and whether
+/// it is real.
+fn parts(core: &Core, who: &str, value: Value) -> Result<(C, bool), Error> {
+    match core.object(value) {
+        Some(Object::Complex(re, im)) if matches!(value, Value::Obj(_)) => Ok((C(*re, *im), false)),
+        _ => match num(core, who, value) {
+            Ok(number) => Ok((C(number.float(), 0.0), true)),
+            Err(_) => Err(wrong(core, who, "a number", value)),
+        },
+    }
+}
+
+fn complex_arg(core: &Core, who: &str, value: Value) -> Result<C, Error> {
+    Ok(parts(core, who, value)?.0)
+}
+
+/// Adds, subtracts, multiplies or divides numbers, one of which at least
+/// is complex. A real operand scales instead of being taken for a complex
+/// number, so that infinities and zeros do not turn into not-a-numbers.
+fn complex_fold(core: &mut Core, who: &str, args: &[Value], op: u8) -> Result<Value, Error> {
+    let apply = |a: (C, bool), b: (C, bool)| -> (C, bool) {
+        match op {
+            b'+' => (a.0.add(b.0), a.1 && b.1),
+            b'-' => (a.0.sub(b.0), a.1 && b.1),
+            b'*' => match (a.1, b.1) {
+                (true, true) => (C(a.0.0 * b.0.0, 0.0), true),
+                (true, false) => (b.0.scale(a.0.0), false),
+                (false, true) => (a.0.scale(b.0.0), false),
+                _ => (a.0.mul(b.0), false),
+            },
+            _ => match (a.1, b.1) {
+                (_, true) => (C(a.0.0 / b.0.0, a.0.1 / b.0.0), a.1),
+                _ => (a.0.div(b.0), false),
+            },
+        }
+    };
+    let first = parts(core, who, args[0])?;
+    let mut total = if args.len() == 1 && (op == b'-' || op == b'/') {
+        let unit = if op == b'-' {
+            (C(0.0, 0.0), true)
+        } else {
+            (C(1.0, 0.0), true)
+        };
+        apply(unit, first)
+    } else {
+        first
+    };
+    for arg in &args[1..] {
+        total = apply(total, parts(core, who, *arg)?);
+    }
+    Ok(complex_value(core, total.0))
 }
 
 #[derive(Clone, Copy)]
@@ -222,6 +437,7 @@ pub(crate) fn number_string(core: &Core, value: Value, radix: u32) -> Option<Str
         Value::Int(value) => Some(BigInt::from(value).to_str_radix(radix)),
         Value::Float(value) => Some(float_string(value)),
         _ => match core.object(value) {
+            Some(Object::Complex(re, im)) if radix == 10 => Some(complex_string(*re, *im)),
             Some(Object::Exact(value)) if value.is_integer() => {
                 Some(value.numer().to_str_radix(radix))
             }
@@ -311,6 +527,9 @@ pub(super) fn install(core: &mut Core) {
             if let Some(total) = small_fold(args, unit, op) {
                 return Ok(Value::Int(total));
             }
+            if any_complex(core, args) {
+                return complex_fold(core, name, args, name.as_bytes()[0]);
+            }
             let mut total = Num::Int(unit);
             for arg in args {
                 total = arithmetic(op, &total, &num(core, name, *arg)?);
@@ -330,6 +549,9 @@ pub(super) fn install(core: &mut Core) {
             {
                 return Ok(Value::Int(total));
             }
+            if any_complex(core, args) {
+                return complex_fold(core, "-", args, b'-');
+            }
             let first = num(core, "-", args[0])?;
             if args.len() == 1 {
                 return Ok(arithmetic(Op::Sub, &Num::Int(0), &first).value(core));
@@ -347,6 +569,9 @@ pub(super) fn install(core: &mut Core) {
         None,
         "(/ number ...) The first divided by the others. Exact numbers that do not divide evenly give a fraction, such as 1/3; with a float among them the result is a float.",
         |core, args| {
+            if any_complex(core, args) {
+                return complex_fold(core, "/", args, b'/');
+            }
             let first = num(core, "/", args[0])?;
             if args.len() == 1 {
                 return Ok(divide(&Num::Int(1), &first)?.value(core));
@@ -396,6 +621,16 @@ pub(super) fn install(core: &mut Core) {
                     _ => false,
                 });
                 return Ok(Value::Bool(holds));
+            }
+            if name == "=" && any_complex(core, args) {
+                let first = complex_arg(core, name, args[0])?;
+                for arg in &args[1..] {
+                    let next = complex_arg(core, name, *arg)?;
+                    if first.0 != next.0 || first.1 != next.1 {
+                        return Ok(Value::Bool(false));
+                    }
+                }
+                return Ok(Value::Bool(true));
             }
             let mut holds = true;
             let mut previous = num(core, name, args[0])?;
@@ -509,14 +744,14 @@ pub(super) fn install(core: &mut Core) {
         "real?",
         1,
         Some(1),
-        "(real? x) Whether x is a number; every number here is real.",
-        |core, args| Ok(Value::Bool(is_number(core, args[0]))),
+        "(real? x) Whether x is a number that is not complex.",
+        |core, args| Ok(Value::Bool(is_real(core, args[0]))),
     );
     core.define_native(
         "complex?",
         1,
         Some(1),
-        "(complex? x) Whether x is a number; there are no others than the real ones here.",
+        "(complex? x) Whether x is a number; every real number is also a complex one.",
         |core, args| Ok(Value::Bool(is_number(core, args[0]))),
     );
     type Predicate = fn(&Num) -> bool;
@@ -538,12 +773,12 @@ pub(super) fn install(core: &mut Core) {
         (
             "exact?",
             Num::is_exact,
-            "(exact? x) Whether x is exact: an integer or a fraction, not a float.",
+            "(exact? x) Whether x is exact: an integer or a fraction, not a float or a complex number.",
         ),
         (
             "inexact?",
             |n| !n.is_exact(),
-            "(inexact? x) Whether x is a float.",
+            "(inexact? x) Whether x is a float or a complex number.",
         ),
         (
             "exact-integer?",
@@ -564,6 +799,13 @@ pub(super) fn install(core: &mut Core) {
     for (name, test, doc) in predicates {
         let strict = matches!(name, "exact?" | "inexact?" | "nan?");
         core.define_native(name, 1, Some(1), doc, move |core, args| {
+            if let Some(C(re, im)) = complex_of(core, args[0]) {
+                return Ok(Value::Bool(match name {
+                    "inexact?" => true,
+                    "nan?" => re.is_nan() || im.is_nan(),
+                    _ => false,
+                }));
+            }
             match num(core, name, args[0]) {
                 Ok(number) => Ok(Value::Bool(test(&number))),
                 // Asking whether a number is exact is an error for what is
@@ -614,6 +856,14 @@ pub(super) fn install(core: &mut Core) {
         ),
     ] {
         core.define_native(name, 1, Some(1), doc, move |core, args| {
+            if let Some(C(re, im)) = complex_of(core, args[0]) {
+                // Finite when both parts are; infinite when either is.
+                return Ok(Value::Bool(if name == "finite?" {
+                    test(re) && test(im)
+                } else {
+                    test(re) || test(im)
+                }));
+            }
             Ok(Value::Bool(match num(core, name, args[0])? {
                 Num::Float(value) => test(value),
                 _ => test(0.0),
@@ -760,12 +1010,17 @@ pub(super) fn install(core: &mut Core) {
             1,
             Some(1),
             "(exact number) The number exactly: a float becomes the integer or fraction that it is.",
-            move |core, args| match num(core, name, args[0])? {
+            move |core, args| {
+                if is_complex(core, args[0]) {
+                    return Err(Error::new(format!("{name}: there are no exact complex numbers")));
+                }
+                match num(core, name, args[0])? {
                 Num::Float(value) => match BigRational::from_float(value) {
                     Some(exact) => Ok(exact_value(core, exact)),
                     None => Err(wrong(core, name, "a finite number", args[0])),
                 },
                 _ => Ok(args[0]),
+            }
             },
         );
     }
@@ -775,7 +1030,12 @@ pub(super) fn install(core: &mut Core) {
             1,
             Some(1),
             "(inexact number) The number as a float.",
-            move |core, args| Ok(Value::Float(num(core, name, args[0])?.float())),
+            move |core, args| {
+                if is_complex(core, args[0]) {
+                    return Ok(args[0]);
+                }
+                Ok(Value::Float(num(core, name, args[0])?.float()))
+            },
         );
     }
     for (name, top, doc) in [
@@ -852,6 +1112,21 @@ pub(super) fn install(core: &mut Core) {
     ];
     for (name, function, doc) in functions {
         core.define_native(name, 1, Some(1), doc, move |core, args| {
+            let (z, real) = parts(core, name, args[0])?;
+            // A complex number, or a real one outside the domain of the
+            // function, gives a complex result.
+            let outside = real && matches!(name, "asin" | "acos") && z.0.abs() > 1.0;
+            if !real || outside {
+                let result = match name {
+                    "exp" => z.exp(),
+                    "sin" => z.sin(),
+                    "cos" => z.cos(),
+                    "tan" => z.sin().div(z.cos()),
+                    "asin" => z.asin(),
+                    _ => z.acos(),
+                };
+                return Ok(complex_value(core, result));
+            }
             let number = num(core, name, args[0])?;
             // Exact zero gives exact results where they are exact.
             if number.is_exact() && number.signum() == Ordering::Equal {
@@ -870,6 +1145,18 @@ pub(super) fn install(core: &mut Core) {
         Some(2),
         "(log x [base]) The logarithm of x, natural unless a base is given.",
         |core, args| {
+            let negative = |core: &Core, value: Value| {
+                num(core, "log", value)
+                    .is_ok_and(|n| n.signum() == Ordering::Less && !n.float().is_nan())
+            };
+            if any_complex(core, args) || args.iter().any(|arg| negative(core, *arg)) {
+                let z = complex_arg(core, "log", args[0])?;
+                let result = match args.get(1) {
+                    Some(base) => z.ln().div(complex_arg(core, "log", *base)?.ln()),
+                    None => z.ln(),
+                };
+                return Ok(complex_value(core, result));
+            }
             let number = num(core, "log", args[0])?;
             // Exact numbers too large for a float are taken apart first.
             let ln = |n: &Num| match n {
@@ -896,6 +1183,10 @@ pub(super) fn install(core: &mut Core) {
         Some(2),
         "(atan y [x]) The angle whose tangent is y, or y/x.",
         |core, args| {
+            if args.len() == 1 && is_complex(core, args[0]) {
+                let z = complex_arg(core, "atan", args[0])?;
+                return Ok(complex_value(core, z.atan()));
+            }
             let y = num(core, "atan", args[0])?.float();
             Ok(Value::Float(match args.get(1) {
                 Some(x) => y.atan2(num(core, "atan", *x)?.float()),
@@ -907,9 +1198,17 @@ pub(super) fn install(core: &mut Core) {
         "sqrt",
         1,
         Some(1),
-        "(sqrt number) The square root; exact if the number is exact and has one.",
+        "(sqrt number) The square root; exact if the number is exact and has one. A negative number gives an imaginary one, such as +2.0i.",
         |core, args| {
+            if let Some(z) = complex_of(core, args[0]) {
+                return Ok(complex_value(core, z.sqrt()));
+            }
             let number = num(core, "sqrt", args[0])?;
+            if number.signum() == Ordering::Less && !number.float().is_nan() {
+                // The square root of a negative number is imaginary.
+                let root = (-number.float()).sqrt();
+                return Ok(core.alloc(Object::Complex(0.0, root)));
+            }
             if let Some(root) = number.ratio().as_ref().and_then(exact_sqrt) {
                 return Ok(exact_value(core, root));
             }
@@ -938,6 +1237,17 @@ pub(super) fn install(core: &mut Core) {
         Some(2),
         "(expt base power) The base raised to the power; exact if the base is exact and the power an exact integer.",
         |core, args| {
+            if any_complex(core, args) {
+                let (base, power) = (complex_arg(core, "expt", args[0])?, complex_arg(core, "expt", args[1])?);
+                let result = match args[1] {
+                    Value::Int(n) if n.unsigned_abs() <= 1 << 20 => {
+                        let result = base.powi(n);
+                        if n < 0 { C(1.0, 0.0).div(result) } else { result }
+                    }
+                    _ => base.pow(power),
+                };
+                return Ok(complex_value(core, result));
+            }
             let (base, power) = (num(core, "expt", args[0])?, num(core, "expt", args[1])?);
             if let (Some(base), Some(power)) = (base.ratio(), power.integer()) {
                 if power.is_zero() {
@@ -958,7 +1268,12 @@ pub(super) fn install(core: &mut Core) {
                     return Ok(exact_value(core, result));
                 }
             }
-            Ok(Value::Float(base.float().powf(power.float())))
+            let (x, y) = (base.float(), power.float());
+            if x < 0.0 && x.is_finite() && y.is_finite() && y.fract() != 0.0 {
+                // A negative number to a fractional power is complex.
+                return Ok(complex_value(core, C(x, 0.0).pow(C(y, 0.0))));
+            }
+            Ok(Value::Float(x.powf(y)))
         },
     );
     core.define_native(
@@ -967,6 +1282,9 @@ pub(super) fn install(core: &mut Core) {
         Some(1),
         "(square number) The number times itself.",
         |core, args| {
+            if let Some(z) = complex_of(core, args[0]) {
+                return Ok(complex_value(core, z.mul(z)));
+            }
             let number = num(core, "square", args[0])?;
             Ok(arithmetic(Op::Mul, &number, &number).value(core))
         },
@@ -1005,9 +1323,104 @@ pub(super) fn install(core: &mut Core) {
                     Some(Datum::Int(value)) => Value::Int(value),
                     Some(Datum::Float(value)) => Value::Float(value),
                     Some(Datum::Exact(value)) => exact_value(core, value),
+                    Some(Datum::Complex(re, im)) => core.alloc(Object::Complex(re, im)),
                     _ => Value::Bool(false),
                 },
             )
+        },
+    );
+    core.define_native(
+        "make-rectangular",
+        2,
+        Some(2),
+        "(make-rectangular re im) The complex number with real part re and imaginary part im, which are real numbers. With an exact zero for im the result is re.",
+        |core, args| {
+            let re = num(core, "make-rectangular", args[0])?;
+            let im = num(core, "make-rectangular", args[1])?;
+            if matches!(im, Num::Int(0)) {
+                return Ok(args[0]);
+            }
+            Ok(complex_value(core, C(re.float(), im.float())))
+        },
+    );
+    core.define_native(
+        "make-polar",
+        2,
+        Some(2),
+        "(make-polar magnitude angle) The complex number with the magnitude and the angle in radians given.",
+        |core, args| {
+            let m = num(core, "make-polar", args[0])?.float();
+            let angle = num(core, "make-polar", args[1])?;
+            if matches!(angle, Num::Int(0)) {
+                return Ok(args[0]);
+            }
+            let a = angle.float();
+            Ok(complex_value(core, C(m * a.cos(), m * a.sin())))
+        },
+    );
+    core.define_native(
+        "real-part",
+        1,
+        Some(1),
+        "(real-part z) The real part of a number.",
+        |core, args| match complex_of(core, args[0]) {
+            Some(z) => Ok(Value::Float(z.0)),
+            None => num(core, "real-part", args[0]).map(|_| args[0]),
+        },
+    );
+    core.define_native(
+        "imag-part",
+        1,
+        Some(1),
+        "(imag-part z) The imaginary part of a number: 0 for a real one.",
+        |core, args| match complex_of(core, args[0]) {
+            Some(z) => Ok(Value::Float(z.1)),
+            None => num(core, "imag-part", args[0]).map(|_| Value::Int(0)),
+        },
+    );
+    core.define_native(
+        "magnitude",
+        1,
+        Some(1),
+        "(magnitude z) The distance of a number from zero: its absolute value if real.",
+        |core, args| match complex_of(core, args[0]) {
+            Some(z) => Ok(Value::Float(z.magnitude())),
+            None => match num(core, "magnitude", args[0])? {
+                Num::Float(value) => Ok(Value::Float(value.abs())),
+                exact if exact.signum() == Ordering::Less => {
+                    Ok(arithmetic(Op::Sub, &Num::Int(0), &exact).value(core))
+                }
+                _ => Ok(args[0]),
+            },
+        },
+    );
+    core.define_native(
+        "angle",
+        1,
+        Some(1),
+        "(angle z) The angle of a number in radians, from the positive real axis, from -pi to pi.",
+        |core, args| match complex_of(core, args[0]) {
+            Some(z) => Ok(Value::Float(z.angle())),
+            None => {
+                let number = num(core, "angle", args[0])?;
+                Ok(if number.signum() == Ordering::Less {
+                    Value::Float(std::f64::consts::PI)
+                } else if number.is_exact() {
+                    Value::Int(0)
+                } else {
+                    Value::Float(0.0)
+                })
+            }
+        },
+    );
+    core.define_native(
+        "conjugate",
+        1,
+        Some(1),
+        "(conjugate z) The number with the sign of its imaginary part changed.",
+        |core, args| match complex_of(core, args[0]) {
+            Some(z) => Ok(complex_value(core, C(z.0, -z.1))),
+            None => num(core, "conjugate", args[0]).map(|_| args[0]),
         },
     );
     let state = std::cell::Cell::new(0x9E37_79B9_7F4A_7C15_u64);

@@ -122,6 +122,11 @@ pub(crate) fn eqv_in(core: &Core, a: Value, b: Value) -> bool {
             (core.object(a), core.object(b)),
             (Some(Object::Exact(x)), Some(Object::Exact(y))) if x == y
         )
+        || matches!(
+            (core.object(a), core.object(b)),
+            (Some(Object::Complex(a, b)), Some(Object::Complex(c, d)))
+                if a.to_bits() == c.to_bits() && b.to_bits() == d.to_bits()
+        )
 }
 
 /// `equal?`: the same structure with the same contents.
@@ -167,6 +172,7 @@ pub(crate) fn key(core: &Core, value: Value) -> KeyRef<'_> {
         Value::Obj(handle) => match core.heap.get(handle) {
             Object::Str(text) => KeyRef::Str(text),
             Object::Exact(value) => KeyRef::Exact(value),
+            Object::Complex(re, im) => KeyRef::Complex(re.to_bits(), im.to_bits()),
             _ => KeyRef::Obj(handle),
         },
     }

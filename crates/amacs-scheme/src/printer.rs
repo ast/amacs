@@ -32,6 +32,23 @@ pub fn float_string(value: f64) -> String {
     }
 }
 
+/// A complex number as text: `1.5-2.0i`, `+2.0i` where the real part is
+/// zero. The imaginary part always has a sign.
+pub fn complex_string(re: f64, im: f64) -> String {
+    let real = if re.to_bits() == 0 {
+        String::new()
+    } else {
+        float_string(re)
+    };
+    let imag = float_string(im);
+    let sign = if imag.starts_with(['+', '-']) {
+        ""
+    } else {
+        "+"
+    };
+    format!("{real}{sign}{imag}i")
+}
+
 /// Whether a symbol's name would be read back as something else unless
 /// it is written between bars: as a number, a dot, or more than one datum.
 fn needs_bars(name: &str) -> bool {
@@ -166,6 +183,7 @@ impl Printer<'_> {
                         })
                 }
                 Object::Exact(value) => self.out.push_str(&value.to_string()),
+                Object::Complex(re, im) => self.out.push_str(&complex_string(*re, *im)),
                 Object::Bytevector(bytes) => {
                     self.out.push_str("#u8(");
                     let shown: Vec<String> = bytes.iter().map(u8::to_string).collect();

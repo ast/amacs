@@ -116,6 +116,7 @@ impl Marker<'_> {
                 Object::Str(_)
                 | Object::Bytevector(_)
                 | Object::Exact(_)
+                | Object::Complex(..)
                 | Object::Port(_)
                 | Object::Native(_)
                 | Object::RecordType { .. }

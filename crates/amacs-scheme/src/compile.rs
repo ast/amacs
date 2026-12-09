@@ -731,7 +731,8 @@ impl<'a> Compiler<'a> {
             | Datum::Keyword(_)
             | Datum::Vector(_)
             | Datum::Bytevector(_)
-            | Datum::Exact(_) => Ok(Expr::Const(self.core.datum_value(form))),
+            | Datum::Exact(_)
+            | Datum::Complex(..) => Ok(Expr::Const(self.core.datum_value(form))),
             Datum::Ident(ident) => match self.resolve(ident, env) {
                 Resolved::Var(var) => {
                     self.refer(&var);
@@ -2236,6 +2237,7 @@ impl Core {
                 Value::Obj(self.heap.alloc(Object::Bytevector(bytes.clone())))
             }
             Datum::Exact(value) => Value::Obj(self.heap.alloc(Object::Exact(value.clone()))),
+            Datum::Complex(re, im) => Value::Obj(self.heap.alloc(Object::Complex(*re, *im))),
         }
     }
 }
@@ -2271,6 +2273,7 @@ impl Core {
                 Object::Str(text) => Datum::Str(text.as_str().into()),
                 Object::Bytevector(bytes) => Datum::Bytevector(bytes.clone()),
                 Object::Exact(value) => Datum::Exact(value.clone()),
+                Object::Complex(re, im) => Datum::Complex(*re, *im),
                 Object::Vector(items) => Datum::Vector(
                     items
                         .iter()

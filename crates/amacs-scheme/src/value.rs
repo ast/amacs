@@ -139,6 +139,8 @@ pub enum Key {
     Str(String),
     /// Boxed, so that keys of the usual kinds stay small.
     Exact(Box<num_rational::BigRational>),
+    /// The bits of the real and the imaginary part.
+    Complex(u64, u64),
     Obj(Handle),
 }
 
@@ -154,6 +156,7 @@ pub enum KeyRef<'a> {
     Sym(Symbol),
     Str(&'a str),
     Exact(&'a num_rational::BigRational),
+    Complex(u64, u64),
     Obj(Handle),
 }
 
@@ -168,6 +171,7 @@ impl Key {
             Key::Sym(symbol) => KeyRef::Sym(*symbol),
             Key::Str(text) => KeyRef::Str(text),
             Key::Exact(value) => KeyRef::Exact(value),
+            Key::Complex(re, im) => KeyRef::Complex(*re, *im),
             Key::Obj(handle) => KeyRef::Obj(*handle),
         }
     }
@@ -184,6 +188,7 @@ impl KeyRef<'_> {
             KeyRef::Sym(symbol) => Key::Sym(symbol),
             KeyRef::Str(text) => Key::Str(text.to_owned()),
             KeyRef::Exact(value) => Key::Exact(Box::new(value.clone())),
+            KeyRef::Complex(re, im) => Key::Complex(re, im),
             KeyRef::Obj(handle) => Key::Obj(handle),
         }
     }
@@ -264,6 +269,9 @@ pub enum Object {
     /// whose denominator is 1, or a fraction. Never one that would fit in
     /// [`Value::Int`].
     Exact(num_rational::BigRational),
+    /// A complex number whose imaginary part is not zero: the real part
+    /// and the imaginary part, both floats.
+    Complex(f64, f64),
     Port(Box<Port>),
     Closure(Closure),
     Native(Rc<Native>),
@@ -301,7 +309,7 @@ impl Object {
             Object::Str(_) => "string",
             Object::Vector(_) => "vector",
             Object::Bytevector(_) => "bytevector",
-            Object::Exact(_) => "number",
+            Object::Exact(_) | Object::Complex(..) => "number",
             Object::Port(_) => "port",
             Object::Closure(_) | Object::Native(_) => "procedure",
             Object::Cell(_) => "cell",

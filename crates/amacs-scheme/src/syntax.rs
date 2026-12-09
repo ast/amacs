@@ -64,6 +64,9 @@ pub enum Datum {
     /// An exact number that is not an integer of 64 bits: a big integer or
     /// a fraction.
     Exact(num_rational::BigRational),
+    /// A complex number: its real part and its imaginary part, which is
+    /// not zero.
+    Complex(f64, f64),
 }
 
 /// A datum and where it was read.

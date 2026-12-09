@@ -1277,3 +1277,92 @@ fn ports_read_and_write_strings_and_bytes() {
             .contains("closed")
     );
 }
+
+#[test]
+fn complex_numbers() {
+    // Reading and writing.
+    assert_eq!(
+        run(
+            "(list 1+2i 1.5-2.5i +i -i +2i 1e2+1e-1i (string->number \"3-4i\") (string->number \"i\"))"
+        ),
+        "(1.0+2.0i 1.5-2.5i +1.0i -1.0i +2.0i 100.0+0.1i 3.0-4.0i #f)"
+    );
+    assert_eq!(
+        run("(list 1+0i (number->string 1+2i))"),
+        "(1.0 \"1.0+2.0i\")"
+    );
+    assert_eq!(
+        run(
+            "(list (number? 1+2i) (complex? 1+2i) (real? 1+2i) (real? 1.5) (rational? 1+2i) (exact? 1+2i) (inexact? 1+2i) (integer? +i))"
+        ),
+        "(#t #t #f #t #f #f #t #f)"
+    );
+    // Arithmetic.
+    assert_eq!(
+        run(
+            "(list (+ 1+2i 3-1i) (- 1+2i 1+2i) (* 1+2i 3-1i) (/ 1+2i 3-1i) (* 2 1+2i) (/ 1+2i 2) (- +i) (/ +i))"
+        ),
+        "(4.0+1.0i 0.0 5.0+5.0i 0.1+0.7000000000000001i 2.0+4.0i 0.5+1.0i -1.0i -1.0i)"
+    );
+    assert_eq!(
+        run(
+            "(list (= 1+2i 1+2i) (= 1+2i 1+3i) (= 1.0 1+2i) (equal? 1+2i 1+2i) (eqv? 1+2i 1+2i) (eq? 1+2i 1+2i))"
+        ),
+        "(#t #f #f #t #t #f)"
+    );
+    // Parts.
+    assert_eq!(
+        run(
+            "(list (real-part 3+4i) (imag-part 3+4i) (magnitude 3+4i) (angle +i) (conjugate 3+4i) (real-part 5) (imag-part 5) (magnitude -5) (angle -1))"
+        ),
+        "(3.0 4.0 5.0 1.5707963267948966 3.0-4.0i 5 0 5 3.141592653589793)"
+    );
+    assert_eq!(
+        run(
+            "(list (make-rectangular 1 2) (make-rectangular 1.5 0) (make-polar 2 0) (magnitude (make-polar 2 1.0)))"
+        ),
+        "(1.0+2.0i 1.5 2 2.0)"
+    );
+    // Functions.
+    assert_eq!(
+        run(
+            "(list (sqrt -4) (sqrt -4.0) (sqrt 3+4i) (square +i) (expt +i 2) (expt 1+i 4) (expt -8 1/3))"
+        ),
+        "(+2.0i +2.0i 2.0+1.0i -1.0 -1.0 -4.0 1.0+1.732050807568877i)"
+    );
+    // Euler's identity, within rounding.
+    assert_eq!(
+        run("(let ((z (+ (exp (* +i 3.141592653589793)) 1))) (< (magnitude z) 1e-15))"),
+        "#t"
+    );
+    assert_eq!(
+        run(
+            "(let ((z (exp (make-rectangular 0 (/ 3.141592653589793 2))))) (list (< (abs (real-part z)) 1e-15) (imag-part z)))"
+        ),
+        "(#t 1.0)"
+    );
+    assert_eq!(
+        run("(list (log -1) (exact->inexact (magnitude (log +i))))"),
+        "(+3.141592653589793i 1.5707963267948966)"
+    );
+    assert_eq!(
+        run("(list (asin 2) (acos 2))"),
+        "(1.5707963267948966-1.3169578969248166i +1.3169578969248166i)"
+    );
+    // Roots of unity add up to nothing.
+    assert_eq!(
+        run("(let loop ((k 0) (sum 0.0))
+               (if (= k 8)
+                   (< (magnitude sum) 1e-12)
+                   (loop (+ k 1) (+ sum (exp (* +i 2 3.141592653589793 (/ k 8)))))))"),
+        "#t"
+    );
+    // Hash tables use them as keys.
+    assert_eq!(
+        run("(let ((t (make-hash-table))) (hash-table-set! t 1+2i 'a) (hash-table-ref t 1+2i))"),
+        "a"
+    );
+    // Ordering is for real numbers.
+    assert!(run("(< 1+2i 3)").contains("real number"));
+    assert!(run("(exact 1+2i)").contains("no exact complex"));
+}

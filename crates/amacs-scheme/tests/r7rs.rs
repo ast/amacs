@@ -5,11 +5,11 @@
 use amacs_scheme::{Outcome, Value, Vm};
 
 /// Tests that pass. Raise it when more do.
-const PASSING: i64 = 1138;
+const PASSING: i64 = 1200;
 /// Tests that fail, and forms that cannot be run at all (each may hold
 /// several tests). Lower them when fewer do.
-const FAILING: usize = 93;
-const BROKEN_FORMS: usize = 3;
+const FAILING: usize = 35;
+const BROKEN_FORMS: usize = 1;
 
 #[test]
 fn r7rs_suite() {

@@ -74,6 +74,9 @@ pub fn parse_number(text: &str, radix: u32) -> Option<Datum> {
         }
         text = &text[2..];
     }
+    if let Some(datum) = parse_complex(text, radix, exactness) {
+        return Some(datum);
+    }
     let real = parse_real(text, radix, exactness == Some(true))?;
     Some(match (real, exactness) {
         (Real::Float(value), Some(true)) => Datum::Exact(BigRational::from_float(value)?),
@@ -84,6 +87,48 @@ pub fn parse_number(text: &str, radix: u32) -> Option<Datum> {
     .map(|datum| match datum {
         Datum::Exact(value) => exact_datum(value),
         other => other,
+    })
+}
+
+/// A complex number: `1+2i`, `-i`, `3.5@0.25` (magnitude and angle).
+/// Both parts become floats; a number whose imaginary part is zero is
+/// real, as the datum it would otherwise be.
+fn parse_complex(text: &str, radix: u32, exactness: Option<bool>) -> Option<Datum> {
+    if exactness == Some(true) {
+        return None;
+    }
+    let float = |text: &str| -> Option<f64> {
+        let real = parse_real(text, radix, false)?;
+        match real {
+            Real::Float(value) => Some(value),
+            Real::Exact(value) => value.to_f64(),
+        }
+    };
+    let (re, im) = if let Some((magnitude, angle)) = text.split_once('@') {
+        let (magnitude, angle) = (float(magnitude)?, float(angle)?);
+        (magnitude * angle.cos(), magnitude * angle.sin())
+    } else {
+        let body = text.strip_suffix(['i', 'I'])?;
+        // The imaginary part starts at the last sign that is not the
+        // sign of an exponent.
+        let bytes = body.as_bytes();
+        let split = (0..bytes.len()).rev().find(|&at| {
+            matches!(bytes[at], b'+' | b'-')
+                && (at == 0 || radix != 10 || !matches!(bytes[at - 1], b'e' | b'E'))
+        })?;
+        let (real, imaginary) = body.split_at(split);
+        let im = match imaginary {
+            "+" => 1.0,
+            "-" => -1.0,
+            _ => float(imaginary)?,
+        };
+        let re = if real.is_empty() { 0.0 } else { float(real)? };
+        (re, im)
+    };
+    Some(if im == 0.0 {
+        Datum::Float(re)
+    } else {
+        Datum::Complex(re, im)
     })
 }
 
@@ -629,6 +674,7 @@ mod tests {
             Datum::Keyword(name) => format!("#:{}", symbols.name(*name)),
             Datum::Bytevector(bytes) => format!("#u8{bytes:?}"),
             Datum::Exact(value) => value.to_string(),
+            Datum::Complex(re, im) => crate::printer::complex_string(*re, *im),
             Datum::List(items) => {
                 let items: Vec<String> = items.iter().map(|item| show(item, symbols)).collect();
                 format!("({})", items.join(" "))
