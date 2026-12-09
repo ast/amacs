@@ -175,7 +175,7 @@ The larger things that the editor cannot do yet:
 - On other hosts: language servers and formatters, and a password for
   `sudo`
 - `repeat`, and regular expressions in `C-s`
-- Dragging to other programs
+- Dragging text to other programs
 - The mouse in a terminal
 - Interactive rebase in git
 - Fonts with letters of different widths
@@ -1653,9 +1653,11 @@ from a browser is dropped as its address. While a drag is over a window,
 that window is the selected one, and over a listing the directory that
 files would go to is shown.
 
-Not there yet: the mouse in the terminal, dragging out to other
-programs, input methods and compose
-sequences, and a native clipboard without the helper programs.
+Files that are dragged in a listing can leave the window: over another
+program they are dropped there, as a copy.
+
+Not there yet: the mouse in the terminal, dragging text out to other
+programs, and input methods and compose sequences.
 
 ## Scheme
 

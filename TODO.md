@@ -18,9 +18,9 @@ The order within each section is a suggestion, most useful first.
 
 What I would take first, across the sections below:
 
-1. Try dropping files from another program onto the window: it is
-   written and its parts are tested, but no drag from a real program was
-   done (see "Mouse").
+1. Try what the pointer does between the window and other programs, by
+   hand, since no test presses a button of a real pointer: drop files and
+   text onto the window, and drag files out of a listing (see "Mouse").
 
 ## Extension surface
 
@@ -167,9 +167,16 @@ the ones that are still not there, the ones that need the core first.
 
 ## Mouse
 
-- [ ] Dropping files is in since 2026-12-09 (`<drop>`, the data device
-      in `amacs-gui`), tried only with tests: not with a real drag. Left:
-      dragging text or files out to other programs.
+- [ ] Dropping files and text is in since 2026-12-09 (`<drop>`,
+      `<drop-text>`, the data device in `amacs-gui`), and so is dragging
+      the files of a listing out of the window (`set-drag-payload!`,
+      `<drag-out>`). What the editor does with each is tested; what the
+      window does was not tried with a real drag, in or out: that the drag
+      starts when the pointer leaves the window with its button held, and
+      what a file manager makes of the list of addresses. Left: dragging
+      text out, which wants a way to tell a drag of the region from a new
+      selection; files of another host, which have no name that another
+      program could use; a picture of what is dragged, at the pointer.
 - [ ] The clipboard is the window's since 2026-12-09: through the
       compositor's data control (`ext-data-control-v1`) where it has one,
       as sway, KDE, Hyprland and niri do, which sets and watches the

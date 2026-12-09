@@ -135,15 +135,21 @@ impl Offered for PrimarySelectionOffer {
     }
 }
 
-/// Writes what a type asks for of a text of ours to the program that
-/// pastes, on a thread of its own: that program reads when it likes.
-pub(super) fn serve(text: &str, mime: &str, mut pipe: impl Write + Send + 'static) {
+/// What a type asks for of a text of ours, written to the program that
+/// pastes.
+pub(super) fn serve(text: &str, mime: &str, pipe: impl Write + Send + 'static) {
     let bytes = match mime {
         SECRET_HINT => b"secret".to_vec(),
         // The type that marks it as ours says so by being there.
         mime if !TEXT_TYPES.contains(&mime) => Vec::new(),
         _ => text.as_bytes().to_vec(),
     };
+    write_out(bytes, pipe);
+}
+
+/// Writes bytes to a program that takes them, on a thread of its own:
+/// that program reads when it likes, and the event loop does not wait.
+pub(super) fn write_out(bytes: Vec<u8>, mut pipe: impl Write + Send + 'static) {
     std::thread::spawn(move || {
         let _ = pipe.write_all(&bytes);
     });
@@ -285,7 +291,11 @@ impl DataSourceHandler for App {
         mime: String,
         pipe: WritePipe,
     ) {
-        if let Some((Source::Clipboard(ours), text)) =
+        // A source of the data device is that of the clipboard or that
+        // of a drag out of the window.
+        if let Some(bytes) = self.dragged(source, &mime) {
+            write_out(bytes, pipe);
+        } else if let Some((Source::Clipboard(ours), text)) =
             &self.selections.held[Which::Clipboard as usize]
             && ours.inner() == source
         {
@@ -294,6 +304,7 @@ impl DataSourceHandler for App {
     }
 
     fn cancelled(&mut self, _: &WaylandConnection, _: &QueueHandle<Self>, source: &WlDataSource) {
+        self.drag_ended(source);
         let held = &mut self.selections.held[Which::Clipboard as usize];
         if matches!(held, Some((Source::Clipboard(ours), _)) if ours.inner() == source) {
             *held = None;
@@ -302,7 +313,14 @@ impl DataSourceHandler for App {
 
     fn dnd_dropped(&mut self, _: &WaylandConnection, _: &QueueHandle<Self>, _: &WlDataSource) {}
 
-    fn dnd_finished(&mut self, _: &WaylandConnection, _: &QueueHandle<Self>, _: &WlDataSource) {}
+    fn dnd_finished(
+        &mut self,
+        _: &WaylandConnection,
+        _: &QueueHandle<Self>,
+        source: &WlDataSource,
+    ) {
+        self.drag_ended(source);
+    }
 
     fn action(
         &mut self,

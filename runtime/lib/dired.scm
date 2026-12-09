@@ -1244,7 +1244,11 @@ it is one of them, and say where they would go."
               (list paths (buffer-name)
                     ;; Whether it is one file that a window could show.
                     (and (null? (cdr paths))
-                         (not (eq? (dired-row-kind (dired-row-at-point)) 'directory))))))))
+                         (not (eq? (dired-row-kind (dired-row-at-point)) 'directory)))))
+        ;; Out of the window, the files are another program's to take.
+        ;; Those of another host have no name that it could use.
+        (unless (any file-remote? paths)
+          (set-drag-payload! 'files paths)))))
   (when %dired-drag
     (let* ((paths (car %dired-drag))
            (target (%dired-drop-target))
@@ -1284,6 +1288,12 @@ shows something else is visited there."
           (select-window (car target))
           (%dired-visit (car paths))]
          [else (message "Nothing was moved")])))))
+
+(define-command (dired-drag-out)
+  "Forget the files that were being dragged: the pointer left the window
+with them, and another program takes them from there."
+  (set! %dired-drag #f)
+  (message ""))
 
 ;; What a drag of files from another program shows while it is over a
 ;; listing: where they would be copied to, as a drag within one does.
@@ -1341,7 +1351,8 @@ they were dropped over; a drop over a file goes to the directory it is in."
    ("C-<mouse-1>" dired-mouse-toggle-mark) ("S-<mouse-1>" dired-mouse-mark-range)
    ("<mouse-3>" dired-mouse-menu) ("<mouse-8>" dired-up-directory)
    ("<motion-mouse-1>" dired-mouse-drag) ("<drag-mouse-1>" dired-mouse-drop)
-   ("<drop>" dired-drop-files) ("<drop-hover>" dired-drop-hover)))
+   ("<drop>" dired-drop-files) ("<drop-hover>" dired-drop-hover)
+   ("<drag-out>" dired-drag-out)))
 
 (define-command (dired-jump)
   "Show the directory of this buffer's file, with point on the file. In

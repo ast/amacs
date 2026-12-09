@@ -5,6 +5,7 @@
 
 mod clipboard;
 mod data_control;
+mod drag_out;
 mod drop;
 mod output;
 mod present;
@@ -27,6 +28,7 @@ use amacs_proto::{
 use anyhow::{Context, Result, anyhow, bail};
 use clipboard::{Reading, Selections, Which};
 use data_control::DataControl;
+use drag_out::DragOut;
 use drop::{Drag, Dropped};
 use output::{Output, RendererKind};
 use smithay_client_toolkit::compositor::{CompositorHandler, CompositorState, FrameCallbackData};
@@ -230,6 +232,8 @@ struct App {
     readings: channel::Sender<Reading>,
     /// What another program drags over the window.
     drag: Drag,
+    /// What goes out of the window with the pointer.
+    drag_out: DragOut,
     /// Where threads say what they read of a drop.
     dropped: channel::Sender<Dropped>,
     /// Scrolling by a touchpad that has not yet come to a whole line, in
@@ -439,6 +443,9 @@ impl App {
                 };
                 self.set_selection(which, text, secret);
             }
+            FromServer::Message(ServerMsg::DragPayload(payload)) => {
+                self.drag_out.carried = payload;
+            }
             FromServer::Message(_) => {}
             FromServer::Closed => {
                 if self.exit.is_none() {
@@ -611,6 +618,7 @@ fn run() -> Result<ExitCode> {
         selections: Selections::new(mime::own_type(&socket)),
         readings,
         drag: Drag::default(),
+        drag_out: DragOut::default(),
         dropped,
         scroll_rest: 0.0,
         press: None,
@@ -874,6 +882,7 @@ impl PointerHandler for App {
                     serial,
                 } => {
                     self.input_serial = *serial;
+                    self.drag_out.press_serial = *serial;
                     let Some(button) = button_number(*button) else {
                         continue;
                     };
@@ -904,6 +913,9 @@ impl PointerHandler for App {
                     }));
                 }
                 PointerEventKind::Motion { .. } => {
+                    if self.drag_out_at(event.position) {
+                        continue;
+                    }
                     if let Some((button, cell)) = self.dragging
                         && cell != (col, row)
                     {

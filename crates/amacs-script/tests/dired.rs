@@ -809,3 +809,45 @@ fn a_listing_that_is_renamed_keeps_its_state() {
     h.eval("(dired-refresh)");
     assert_eq!(names(&mut h), before);
 }
+
+#[test]
+fn files_that_are_dragged_can_leave_the_window() {
+    use amacs_proto::{DragPayload, MouseEvent};
+
+    let (dir, mut h) = setup();
+    let root = dir.path();
+    let carried = |h: &mut Harness| h.session.editor_mut().take_drag_payload();
+    assert_eq!(carried(&mut h), None, "nothing is said before anything is");
+
+    // Once the file is dragged, the pointer is said to carry it, for the
+    // window to hand to another program if the pointer leaves with it.
+    h.press("<mouse-1>", 30, 5).drag_to(30, 4);
+    let file = root.join("b.txt").display().to_string();
+    assert_eq!(carried(&mut h), Some(Some(DragPayload::Files(vec![file]))));
+    h.drag_to(30, 3);
+    assert_eq!(carried(&mut h), None, "it is said once, not at every move");
+
+    // The pointer leaves the window: the drag in the listing is over, and
+    // nothing is moved, here or when a button is next let go.
+    h.mouse(MouseEvent::DragOut);
+    assert_eq!(carried(&mut h), Some(None));
+    assert_eq!(h.echo(), "");
+    h.release(30, 2, amacs_proto::Mods::empty());
+    assert_eq!(h.prompt(), "", "no question about moving the file");
+    assert!(root.join("b.txt").exists() && !root.join("sub/b.txt").exists());
+
+    // A drag that ends in the window takes back what the pointer carried.
+    h.press("<mouse-1>", 30, 5).drag_to(30, 4);
+    assert!(matches!(carried(&mut h), Some(Some(_))));
+    h.release(30, 4, amacs_proto::Mods::empty());
+    assert_eq!(carried(&mut h), Some(None));
+
+    // What code says the pointer carries is checked.
+    h.eval("(set-drag-payload! 'text \"words\")");
+    assert_eq!(
+        carried(&mut h),
+        Some(Some(DragPayload::Text("words".to_owned())))
+    );
+    assert!(h.session.eval("(set-drag-payload! 'pictures '())").is_err());
+    assert!(h.session.eval("(set-drag-payload! 'files 5)").is_err());
+}

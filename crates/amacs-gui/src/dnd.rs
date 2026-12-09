@@ -40,11 +40,34 @@ pub fn paths(list: &str) -> Vec<String> {
         .collect()
 }
 
+/// The list of the addresses of some files, as a drag of them out to
+/// another program offers it: one a line. A name that is no full name of
+/// a file is left out.
+pub fn uri_list(paths: &[String]) -> String {
+    paths
+        .iter()
+        .filter_map(|path| url::Url::from_file_path(path).ok())
+        .map(|url| format!("{url}\r\n"))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use amacs_proto::DropKind;
 
-    use super::{addresses, choose, paths};
+    use super::{addresses, choose, paths, uri_list};
+
+    #[test]
+    fn names_of_files_become_addresses_and_back() {
+        let files = ["/home/a/one two.txt".to_owned(), "/tmp/ö#1".to_owned()];
+        let list = uri_list(&files);
+        assert!(
+            list.starts_with("file:///home/a/one%20two.txt\r\n"),
+            "{list}"
+        );
+        assert_eq!(paths(&list), files);
+        assert_eq!(uri_list(&["not/a/full/name".to_owned()]), "");
+    }
 
     #[test]
     fn a_list_without_files_is_its_addresses_as_text() {

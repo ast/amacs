@@ -850,7 +850,12 @@ They are moved, or copied if Control is held when the button is let go,
 after a question that the `dired-confirm-drop` option turns off. A file
 let go over a window that shows something else is visited there. Files
 dropped from other programs are copied, not moved, by `dired-drop-files`,
-after the same question.
+after the same question. Files dragged out of the window are for the
+program that the pointer comes over, which gets their names and copies
+them: `(set-drag-payload! 'files names)` says what the pointer carries
+while its button is held, and `<drag-out>` is the key that is run when it
+has left the window with that, for the mode to forget its own drag.
+`dired-mouse-drag` and `dired-drag-out` are the model.
 
 `Z` compresses or uncompresses the marked files, each where it is:
 `runtime/lib/archive.scm` is the code. A compressed file is uncompressed,

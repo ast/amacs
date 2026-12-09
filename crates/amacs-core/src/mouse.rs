@@ -5,7 +5,7 @@
 
 use std::ops::Range;
 
-use amacs_proto::{DropKind, Key, KeyCode, Mods, MouseEvent, NamedKey};
+use amacs_proto::{DragPayload, DropKind, Key, KeyCode, Mods, MouseEvent, NamedKey};
 use amacs_text::Text;
 
 use crate::buffer::BufferId;
@@ -20,6 +20,11 @@ pub(crate) struct Mouse {
     /// The modifiers held when the pointer last did something.
     mods: Mods,
     press: Option<Press>,
+    /// What the pointer carries while its button is held, which another
+    /// program gets if the pointer leaves the frame with it, and whether
+    /// the frontend has yet to be told of it.
+    carried: Option<DragPayload>,
+    carried_changed: bool,
 }
 
 impl Default for Mouse {
@@ -28,6 +33,8 @@ impl Default for Mouse {
             cell: (0, 0),
             mods: Mods::empty(),
             press: None,
+            carried: None,
+            carried_changed: false,
         }
     }
 }
@@ -144,17 +151,28 @@ impl Editor {
             MouseEvent::Release { col, row, mods } => {
                 self.mouse.cell = (col, row);
                 self.mouse.mods = mods;
-                let Some(button) = self.held_button() else {
-                    return;
-                };
-                let Some(press) = &mut self.mouse.press else {
-                    return;
-                };
-                press.held = false;
-                if press.moved {
-                    self.run_mouse_key(Key::named(NamedKey::DragMouse(button)));
-                    self.export_primary();
+                if let Some(button) = self.held_button()
+                    && let Some(press) = &mut self.mouse.press
+                {
+                    press.held = false;
+                    if press.moved {
+                        self.run_mouse_key(Key::named(NamedKey::DragMouse(button)));
+                        self.export_primary();
+                    }
                 }
+                // Let go, the pointer carries nothing, whatever became of
+                // what it was pressed on.
+                self.set_drag_payload(None);
+            }
+            MouseEvent::DragOut => {
+                // What the pointer carried is another program's now, and no
+                // release will come. The buffer that the button was pressed
+                // in is told, so that it forgets what it was doing with it.
+                if self.held_button().is_some() {
+                    self.run_mouse_key(Key::named(NamedKey::DragOut));
+                }
+                self.mouse.press = None;
+                self.set_drag_payload(None);
             }
         }
     }
@@ -250,6 +268,22 @@ impl Editor {
                 self.message("Nothing here takes what was dropped");
             }
         }
+    }
+
+    /// Says what the pointer carries while its button is held, for the
+    /// frontend to hand to another program if the pointer leaves the frame.
+    /// It carries nothing again when the button is let go.
+    pub fn set_drag_payload(&mut self, payload: Option<DragPayload>) {
+        if self.mouse.carried != payload {
+            self.mouse.carried = payload;
+            self.mouse.carried_changed = true;
+        }
+    }
+
+    /// What the pointer carries now, if that is other than at the last
+    /// call: for whoever tells the frontend.
+    pub fn take_drag_payload(&mut self) -> Option<Option<DragPayload>> {
+        std::mem::take(&mut self.mouse.carried_changed).then(|| self.mouse.carried.clone())
     }
 
     /// The button that is down, if what it was pressed on is still there:

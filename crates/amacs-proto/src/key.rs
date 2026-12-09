@@ -55,6 +55,10 @@ pub enum NamedKey {
     /// is pressed either: a mode binds it to take the paths, with
     /// `last-drop`.
     Drop,
+    /// The pointer left the frame with the button held and something to
+    /// carry to another program. What was being done with the button in
+    /// the editor is over: a mode binds it to forget that.
+    DragOut,
     /// Text was dropped on the frame by another program: a mode binds it
     /// to take the text, with `last-drop-text`.
     DropText,
@@ -109,6 +113,7 @@ impl NamedKey {
         (NamedKey::PageDown, "<next>"),
         (NamedKey::Paste, "<paste>"),
         (NamedKey::Drop, "<drop>"),
+        (NamedKey::DragOut, "<drag-out>"),
         (NamedKey::DropText, "<drop-text>"),
         (NamedKey::DropHover, "<drop-hover>"),
         (NamedKey::DropTextHover, "<drop-text-hover>"),

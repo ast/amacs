@@ -887,6 +887,25 @@ pub const API: &[ApiFn] = api! {
         |ed, _| Ok(ed.this_command().map(Value::sym).into());
     "last-key" (0, Some(0)) "The key that ran the command that is running, as a string such as \"a\", \"C-x\" or \"<paste>\"; for a command bound as a keymap's default, which key it was. #f before any key." =>
         |ed, _| Ok(ed.last_key().map(|key| key.to_string()).into());
+    "set-drag-payload!" (1, Some(2)) "Say what the pointer carries while its button is held, which another program gets if the pointer leaves the window with it: (set-drag-payload! 'files list-of-file-names), (set-drag-payload! 'text string), or (set-drag-payload! #f) for nothing. It carries nothing again when the button is let go. A command bound to <drag-out> is run when the pointer has left with it." =>
+        |ed, args| {
+            let payload = match (&args[0], args.get(1)) {
+                (Value::Bool(false), None) => None,
+                (Value::Sym(kind), Some(_)) if kind == "files" => {
+                    Some(amacs_proto::DragPayload::Files(strings(args, 1)?))
+                }
+                (Value::Sym(kind), Some(_)) if kind == "text" => {
+                    Some(amacs_proto::DragPayload::Text(string(args, 1)?.to_owned()))
+                }
+                _ => {
+                    return Err(CmdError::msg(
+                        "set-drag-payload! takes 'files and a list, 'text and a string, or #f",
+                    ));
+                }
+            };
+            ed.set_drag_payload(payload);
+            Ok(Value::Void)
+        };
     "last-drop-text" (0, Some(0)) "The text last dropped on a window by another program, which the command bound to <drop-text> takes from here." =>
         |ed, _| Ok(Value::from(ed.last_drop_text()));
     "last-drop" (0, Some(0)) "The list of file names last dropped on a window by another program, which the command bound to <drop> takes from here." =>

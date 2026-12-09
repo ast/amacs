@@ -1045,3 +1045,31 @@ fn of_two_clients_that_keep_the_clipboard_the_one_that_last_had_input_is_asked()
         }]
     );
 }
+
+#[test]
+fn the_client_whose_pointer_carries_something_is_told_what() {
+    use amacs_proto::DragPayload;
+
+    let server = Server::start();
+    let mut other = Client::attach(&server, 40, 8, &[], false);
+    let mut client = Client::attach(&server, 40, 8, &[], false);
+    // Code run for a key of this client says what its pointer carries.
+    client
+        .eval(
+            "(define-command (carry) \"Carry a file.\" (set-drag-payload! 'files '(\"/tmp/a.txt\")))
+             (global-set-key \"C-c c\" 'carry)",
+        )
+        .unwrap();
+    assert_eq!(
+        client.keys_and_replies("C-c c"),
+        [ServerMsg::DragPayload(Some(DragPayload::Files(vec![
+            "/tmp/a.txt".to_owned()
+        ])))]
+    );
+    assert!(other.keys_and_replies("C-a").is_empty());
+    // The pointer leaves the window with it: it carries nothing any more.
+    client.send(ClientMsg::Input(InputEvent::Mouse(
+        amacs_proto::MouseEvent::DragOut,
+    )));
+    assert_eq!(client.keys_and_replies(""), [ServerMsg::DragPayload(None)]);
+}

@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use crate::{DrawOp, InputEvent};
 
 /// Changes whenever a message changes shape. Client and server must agree.
-pub const PROTOCOL_VERSION: u32 = 13;
+pub const PROTOCOL_VERSION: u32 = 14;
 
 /// The most bytes of text that the clipboard or the primary selection is
 /// given, taken from, or that a drop of text carries. A kill ring is not
@@ -173,6 +173,18 @@ pub enum ServerMsg {
         text: Option<String>,
         secret: bool,
     },
+    /// What the pointer of this client carries while its button is held,
+    /// which the client hands to another program if the pointer leaves
+    /// the frame; `None` when it carries nothing any more.
+    DragPayload(Option<DragPayload>),
+}
+
+/// What a drag out of the editor carries.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DragPayload {
+    /// Files, by their full names.
+    Files(Vec<String>),
+    Text(String),
 }
 
 /// What a program asks the user through `amacsclient --askpass`: sent

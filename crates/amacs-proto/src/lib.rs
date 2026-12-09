@@ -16,8 +16,8 @@ pub use draw::{
 pub use key::{Key, KeyCode, Mods, NamedKey, ParseKeyError, parse_keys};
 pub use screen::{Band, Screen};
 pub use wire::{
-    Answer, Ask, ClientMsg, EvalFailure, FileSpec, FrameRequest, PROTOCOL_VERSION, SELECTION_MAX,
-    ServerMsg, SubpixelOrder, pid_path, read_msg, socket_path, write_msg,
+    Answer, Ask, ClientMsg, DragPayload, EvalFailure, FileSpec, FrameRequest, PROTOCOL_VERSION,
+    SELECTION_MAX, ServerMsg, SubpixelOrder, pid_path, read_msg, socket_path, write_msg,
 };
 
 use serde::{Deserialize, Serialize};
@@ -97,4 +97,8 @@ pub enum MouseEvent {
     Drag { col: u16, row: u16, mods: Mods },
     /// The button was let go.
     Release { col: u16, row: u16, mods: Mods },
+    /// The pointer left the frame with the button held and with what the
+    /// server said it carries ([`ServerMsg::DragPayload`]), which is
+    /// another program's to take now: no release follows.
+    DragOut,
 }

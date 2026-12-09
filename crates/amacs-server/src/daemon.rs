@@ -70,6 +70,9 @@ struct Server {
     /// it, the one that last had input, since a compositor lets a program
     /// set it only on the strength of input that it was given.
     clipboard_keeper: Option<ConnId>,
+    /// The client whose input is being handled, or was last: the one
+    /// whose pointer it is that carries something.
+    last_input: Option<ConnId>,
 }
 
 /// The listening socket, removed again on drop if this process created it.
@@ -227,6 +230,7 @@ pub fn run(options: &Options) -> Result<ExitCode> {
         conns: HashMap::new(),
         clipboard,
         clipboard_keeper: None,
+        last_input: None,
     };
     let mut last_auto_save = Instant::now();
     let mut last_message = Instant::now();
@@ -349,6 +353,9 @@ impl Server {
         let conn = self.conns.remove(&id)?;
         if conn.owns_clipboard {
             self.clipboard.owner_gone();
+        }
+        if self.last_input == Some(id) {
+            self.last_input = None;
         }
         if self.clipboard_keeper == Some(id) {
             self.clipboard_keeper = self
@@ -483,6 +490,7 @@ impl Server {
                 if self.conns.get(&id).is_some_and(|conn| conn.owns_clipboard) {
                     self.clipboard_keeper = Some(id);
                 }
+                self.last_input = Some(id);
                 if let Some(frame) = frame {
                     let before = self.current_frame();
                     self.session.handle_frame_event(frame, event);
@@ -603,6 +611,11 @@ impl Server {
                     }
                 }
             }
+        }
+        // What the pointer carries is for the client whose pointer it is.
+        let carried = self.session.editor_mut().take_drag_payload();
+        if let (Some(payload), Some(id)) = (carried, self.last_input) {
+            self.send(id, ServerMsg::DragPayload(payload));
         }
         // What the editor killed or selected goes to the client that
         // keeps the clipboard.
