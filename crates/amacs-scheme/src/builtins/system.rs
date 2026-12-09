@@ -37,7 +37,11 @@ fn keyword_arguments(core: &mut Core, args: &[Value]) -> Result<Value, Error> {
         Value::Sym(symbol) => core.symbols.name(symbol).starts_with("#:"),
         _ => false,
     };
-    let optional = usize::try_from(optional).unwrap_or(0);
+    // No procedure has more parameters than this.
+    let optional = usize::try_from(optional)
+        .ok()
+        .filter(|count| *count <= 255)
+        .ok_or_else(|| wrong(core, "%keyword-arguments", "a count of parameters", args[1]))?;
     let mut out = Vec::with_capacity(2 * (optional + keys.len()) + 1);
     // The optional ones by place, up to a keyword where keywords are taken.
     let mut at = 0;
@@ -76,8 +80,10 @@ fn keyword_arguments(core: &mut Core, args: &[Value]) -> Result<Value, Error> {
                     out[keyed + 2 * slot + 1] = *value;
                     index += 2;
                 }
-                // With a rest, what is not a known keyword is left to it.
-                None if rest => index += 1,
+                // With a rest, what is not a known keyword is left to it,
+                // and so is the value after a keyword: it is not looked
+                // at as if it were a keyword itself.
+                None if rest => index += if is_keyword(core, item) { 2 } else { 1 },
                 None if is_keyword(core, item) => {
                     return Err(Error::new(format!(
                         "{who}: there is no keyword {}; it takes {}",
@@ -383,14 +389,29 @@ pub(super) fn install(core: &mut Core) {
         },
     );
     core.define_native(
+        "module?",
+        1,
+        Some(1),
+        "(module? name) Whether there is a module of this name, a symbol: whether a file that starts with (module name ...) was read.",
+        |core, args| {
+            Ok(Value::Bool(matches!(
+                args[0],
+                Value::Sym(name) if core.modules.contains_key(&name)
+            )))
+        },
+    );
+    core.define_native(
         "get-environment-variables",
         0,
         Some(0),
         "(get-environment-variables) The variables of the process's environment, as (name . value) pairs.",
         |core, _| {
+            // A name or a value that is not text is given as near to it
+            // as text comes: the system allows any bytes.
             let mut pairs = Vec::new();
-            for (name, value) in std::env::vars() {
-                let (name, value) = (core.string(name), core.string(value));
+            for (name, value) in std::env::vars_os() {
+                let name = core.string(name.to_string_lossy().into_owned());
+                let value = core.string(value.to_string_lossy().into_owned());
                 pairs.push(core.cons(name, value));
             }
             Ok(core.list(&pairs))
@@ -402,7 +423,9 @@ pub(super) fn install(core: &mut Core) {
         Some(0),
         "(command-line) The program's name and the arguments it was started with, as strings.",
         |core, _| {
-            let args: Vec<Value> = std::env::args().map(|arg| core.string(arg)).collect();
+            let args: Vec<Value> = std::env::args_os()
+                .map(|arg| core.string(arg.to_string_lossy().into_owned()))
+                .collect();
             Ok(core.list(&args))
         },
     );
@@ -700,7 +723,7 @@ pub(super) fn install(core: &mut Core) {
         "(read-from-string string) The first datum written in the string, or the end-of-input value if there is none. With eval, a way to run text as code.",
         |core, args| {
             let source = text(core, "read-from-string", args[0])?.to_owned();
-            match crate::reader::read_next(&source, NO_FILE, 0, &mut core.symbols) {
+            match crate::reader::read_next(&source, NO_FILE, 0, &mut core.symbols, &mut false) {
                 Ok(Some((datum, _))) => Ok(core.datum_value(&datum)),
                 Ok(None) => Ok(Value::Eof),
                 Err(error) => Err(Error::new(format!("read-from-string: {}", error.message))),

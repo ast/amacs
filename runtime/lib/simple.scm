@@ -512,12 +512,15 @@ if there is none."
 
 (define (%simple-eval-and-show text)
   ;; Code of a module is evaluated in it, so that a private procedure is
-  ;; defined anew where its module has it.
+  ;; defined anew where its module has it. Not so while there is no such
+  ;; module yet, as in a new file whose `module` form was not evaluated:
+  ;; that form itself is among what is evaluated here. The text stays on
+  ;; the lines that it is on, for the place of an error.
   (let ((module (buffer-module)))
     (message (value->string
-              (eval-string (if module
+              (eval-string (if (and module (module? module))
                                (string-append "(in-module " (symbol->string module)
-                                              "\n" text "\n)")
+                                              " " text "\n)")
                                text))))))
 
 (define-command (eval-last-sexp)

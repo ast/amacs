@@ -628,14 +628,43 @@ impl Vm {
         &mut self,
         source: &str,
         name: &str,
-        mut each: impl FnMut(Result<Outcome, Report>, usize) -> bool,
+        each: impl FnMut(Result<Outcome, Report>, usize) -> bool,
     ) {
+        self.eval_each_in(source, name, None, each);
+    }
+
+    /// The same for a text that is the rest of one whose start has run
+    /// already, as when a form of a file waited for something: its code is
+    /// that of the module of that name, if one is given, which the start
+    /// of the text said. Returns the name of the module that the text is
+    /// of when its forms have run, for what may be left of it in turn.
+    pub fn eval_each_in(
+        &mut self,
+        source: &str,
+        name: &str,
+        module: Option<Symbol>,
+        mut each: impl FnMut(Result<Outcome, Report>, usize) -> bool,
+    ) -> Option<Symbol> {
         let file = self.core.sources.add(name, source);
-        let mut pos = 0;
+        if let Some(module) = module.and_then(|name| self.core.modules.get(&name)) {
+            self.core.file_modules.insert(file, module.clone());
+        }
+        self.eval_forms(source, file, &mut each);
+        self.core.file_modules.get(&file).map(|module| module.name)
+    }
+
+    fn eval_forms(
+        &mut self,
+        source: &str,
+        file: u32,
+        each: &mut impl FnMut(Result<Outcome, Report>, usize) -> bool,
+    ) {
+        let (mut pos, mut fold_case) = (0, false);
         loop {
             // A form is read when the ones before it have run, so that a
             // mistake further down does not stop what comes before it.
-            let form = match read_next(source, file, pos, &mut self.core.symbols) {
+            let next = read_next(source, file, pos, &mut self.core.symbols, &mut fold_case);
+            let form = match next {
                 Ok(Some((form, after))) => {
                     pos = after;
                     form
@@ -1115,9 +1144,9 @@ impl Vm {
                     end: source.len() as u32,
                 };
                 let mut forms = vec![Syntax::new(Datum::Ident(Ident::plain(begin)), whole)];
-                let mut pos = 0;
+                let (mut pos, mut fold_case) = (0, false);
                 while let Some((form, after)) =
-                    read_next(&source, file, pos, &mut self.core.symbols)?
+                    read_next(&source, file, pos, &mut self.core.symbols, &mut fold_case)?
                 {
                     forms.push(form);
                     pos = after;

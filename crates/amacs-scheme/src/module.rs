@@ -63,8 +63,10 @@ pub fn defined_names(core: &mut Core, file: u32, pos: usize) -> Vec<Symbol> {
         return Vec::new();
     };
     let mut names = Vec::new();
-    let mut pos = pos;
-    while let Ok(Some((form, after))) = read_next(&text, file, pos, &mut core.symbols) {
+    let (mut pos, mut fold_case) = (pos, false);
+    while let Ok(Some((form, after))) =
+        read_next(&text, file, pos, &mut core.symbols, &mut fold_case)
+    {
         pos = after;
         defined_by(core, &form, &mut names);
     }
@@ -117,8 +119,11 @@ pub fn defined_by(core: &Core, form: &Syntax, names: &mut Vec<Symbol>) {
             }
         }
         "define-record-type" => {
-            // (define-record-type type (make field ...) type? (field get set) ...)
-            names.extend(items.get(1).and_then(ident_name));
+            // (define-record-type type (make field ...) type? (field get set) ...),
+            // where the type may be written (type more ...).
+            names.extend(items.get(1).and_then(|name| {
+                ident_name(name).or_else(|| name.list()?.first().and_then(ident_name))
+            }));
             if let Some(constructor) = items.get(2) {
                 names.extend(
                     constructor

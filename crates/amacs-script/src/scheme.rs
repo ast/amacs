@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use amacs_core::{
     Editor, Marker, ScriptCall, ScriptFn, ScriptObject, ScriptOutcome, ScriptTarget, Value,
 };
-use amacs_scheme::{Core, Error, Foreign, Object, Outcome, Report, Rooted, Vm};
+use amacs_scheme::{Core, Error, Foreign, Object, Outcome, Report, Rooted, Symbol, Vm};
 
 use crate::api::API;
 use crate::host::{CurrentEditor, EvalError, EvalResult, InterruptHandle, current_editor};
@@ -147,9 +147,18 @@ fn eval_error(report: &Report, located: bool) -> EvalError {
 /// Code that waits for a promise.
 struct Waiting {
     fiber: Rooted,
-    /// Source text to evaluate when the code is done, and its name: the
-    /// forms that came after the one that waits.
-    then: Option<(String, String)>,
+    /// The forms that came after the one that waits, to evaluate when the
+    /// code is done.
+    then: Option<Rest>,
+}
+
+/// What is left of a source text after a form of it that waits.
+struct Rest {
+    /// The text, with what has run blanked out.
+    source: String,
+    name: String,
+    /// The module that the text is of, as its start said.
+    module: Option<Symbol>,
 }
 
 /// How running some code went.
@@ -354,10 +363,23 @@ impl SchemeHost {
         source: &str,
         name: &str,
     ) -> Result<Scheme, Report> {
+        self.eval_rest(editor, source, name, None)
+    }
+
+    /// Evaluates source text that is, or is what is left of, the code of a
+    /// module: of none unless the text itself says one.
+    fn eval_rest(
+        &mut self,
+        editor: &Rc<RefCell<Editor>>,
+        source: &str,
+        name: &str,
+        module: Option<Symbol>,
+    ) -> Result<Scheme, Report> {
         let mut stopped = source.len();
+        let mut module = module;
         let ran = self.guarded(editor, |vm| {
             let mut last = Ok(Outcome::Done(Scheme::Void));
-            vm.eval_each(source, name, |result, after| {
+            module = vm.eval_each_in(source, name, module, |result, after| {
                 let go_on = matches!(result, Ok(Outcome::Done(_)));
                 stopped = after;
                 match result {
@@ -383,7 +405,13 @@ impl SchemeHost {
                         .chars()
                         .map(|c| if c == '\n' { '\n' } else { ' ' })
                         .collect();
-                    waiting.then = Some((format!("{done}{rest}"), name.to_owned()));
+                    // The `module` form is blanked out with the rest, so
+                    // what follows is told whose code it is.
+                    waiting.then = Some(Rest {
+                        source: format!("{done}{rest}"),
+                        name: name.to_owned(),
+                        module,
+                    });
                 }
                 Ok(Scheme::Void)
             }
@@ -510,8 +538,8 @@ impl SchemeHost {
                 }
                 Ok(String::new())
             }
-            (Ran::Done(_), Some((source, name))) => self
-                .eval_source(editor, &source, &name)
+            (Ran::Done(_), Some(rest)) => self
+                .eval_rest(editor, &rest.source, &rest.name, rest.module)
                 .map(|value| self.printed(value))
                 .map_err(|report| eval_error(&report, false)),
             (Ran::Done(value), None) => Ok(self.printed(value)),

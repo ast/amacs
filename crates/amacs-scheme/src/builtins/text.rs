@@ -232,8 +232,10 @@ pub(super) fn install(core: &mut Core) {
                     let mut strings = Vec::new();
                     for arg in args {
                         let string = text(core, name, *arg)?;
+                        // Without regard to case is as string-foldcase
+                        // makes them, which R7RS says it is.
                         strings.push(if ignore_case {
-                            string.to_lowercase()
+                            crate::reader::fold_case(string)
                         } else {
                             string.to_owned()
                         });

@@ -1805,3 +1805,137 @@ fn an_object_is_no_larger_for_the_numbers_of_any_size() {
     // each would double them all.
     assert!(std::mem::size_of::<amacs_scheme::Object>() <= 40);
 }
+
+#[test]
+fn fold_case_lasts_to_the_end_of_the_text() {
+    // Each form of a text is read when the ones before it have run.
+    check(&[
+        ("#!fold-case (DEFINE X 1) (DEFINE Y 2) (LIST X Y)", "(1 2)"),
+        (
+            "#!fold-case (define A 1) #!no-fold-case (define B 2) (list a B)",
+            "(1 2)",
+        ),
+        (
+            "(let ((p (open-input-string \"#!fold-case ABC DEF #!no-fold-case GHI\"))) (list (read p) (read p) (read p)))",
+            "(abc def GHI)",
+        ),
+        ("(eval-string \"#!fold-case (DEFINE Z 5) (+ Z 1)\")", "6"),
+    ]);
+    // A name that only starts like the directive is not it.
+    assert!(run("(read-from-string \"#!fold-cases\")").starts_with("error"));
+    assert!(run("(DEFINE X 1)").contains("unbound variable"));
+}
+
+#[test]
+fn symbols_are_written_so_that_any_reader_takes_them() {
+    check(&[
+        // What is an identifier as R7RS writes them has no bars.
+        ("(list '+foo '-. '... 'e1 'a.b '->x)", "(+foo -. ... e1 a.b ->x)"),
+        // What would be read as something else is between bars, and so is
+        // what starts as a number does, which this reader takes as a
+        // symbol and another need not.
+        (
+            "(with-output-to-string (lambda () (write (map string->symbol '(\"1\" \"+i\" \"a b\" \"\" \".\" \"1/2\" \"#t\" \"1+\" \"2nd\" \"+inf.x\")))))",
+            "\"(|1| |+i| |a b| || |.| |1/2| |#t| |1+| |2nd| |+inf.x|)\"",
+        ),
+        // Read without bars, they are symbols here all the same.
+        ("(map symbol? (list '1+ '2nd '+inf.x))", "(#t #t #t)"),
+        // Written and read again, each is the symbol that it was.
+        (
+            "(let ((names '(\"1+\" \"2nd\" \"1\" \"+i\" \"a b\" \"\" \".\" \"x\\\\y\" \"#:key\" \"-\" \"+.5\" \"a|b\")))
+               (equal? (map string->symbol names)
+                       (map (lambda (name)
+                              (read-from-string
+                               (with-output-to-string
+                                 (lambda () (write (string->symbol name))))))
+                            names)))",
+            "#t",
+        ),
+    ]);
+}
+
+#[test]
+fn keywords_and_what_is_left_to_the_rest() {
+    check(&[
+        // The value after a keyword that is left to the rest is left with
+        // it, also where it looks like a keyword that is known.
+        (
+            "((lambda (#:key x #:rest more) (list x more)) #:label #:x 3)",
+            "(#f (#:label #:x 3))",
+        ),
+        (
+            "((lambda (#:key x #:rest more) (list x more)) #:label 1 #:x 3)",
+            "(3 (#:label 1 #:x 3))",
+        ),
+        (
+            "((lambda (#:key x #:rest more) (list x more)) 'a #:x 3)",
+            "(3 (a #:x 3))",
+        ),
+        // The same keyword twice: the last one counts.
+        ("((lambda (#:key x) x) #:x 1 #:x 2)", "2"),
+        // A default sees the parameters before it.
+        (
+            "((lambda (a #:optional (b (* a 2)) #:key (c (+ a b))) (list a b c)) 1)",
+            "(1 2 3)",
+        ),
+        (
+            "((lambda (a #:optional (b (* a 2)) #:key (c (+ a b))) (list a b c)) 1 5 #:c 0)",
+            "(1 5 0)",
+        ),
+        // Through apply, and with definitions in the body.
+        (
+            "(define (f #:key (a 1) (b 2)) (define c (+ a b)) c) (apply f '(#:b 10))",
+            "11",
+        ),
+        ("(module? 'no-such-module)", "#f"),
+        ("(module there) (module? 'there)", "#t"),
+        ("(module? \"there\")", "#f"),
+    ]);
+    check_errors(&[
+        (
+            "(%keyword-arguments '() 4611686018427387904 '() #f #f)",
+            "a count of parameters",
+        ),
+        ("((lambda (#:key x) x) #:x)", "needs a value"),
+    ]);
+}
+
+#[test]
+fn a_record_type_written_as_a_list_is_private_to_its_module() {
+    let mut vm = Vm::new();
+    run_in(
+        &mut vm,
+        "(module shapes2 (export corner))
+         (define-record-type (point extra) (make-point x y) point? (x point-x))
+         (define (corner) (point-x (make-point 1 2)))",
+    );
+    assert_eq!(run_in(&mut vm, "(corner)"), "1");
+    assert_eq!(
+        run_in(
+            &mut vm,
+            "(list (bound? 'make-point) (bound? 'point) (bound? 'shapes2:point))"
+        ),
+        "(#f #f #t)"
+    );
+}
+
+#[test]
+fn comparing_without_regard_to_case_is_comparing_what_is_folded() {
+    check(&[
+        ("(string-ci=? \"Maß\" \"MASS\")", "#t"),
+        (
+            "(string=? (string-foldcase \"Maß\") (string-foldcase \"MASS\"))",
+            "#t",
+        ),
+        ("(string-ci=? \"ΣΑΣ\" \"σας\")", "#t"),
+        ("(string-ci<? \"apple\" \"Banana\")", "#t"),
+        ("(string-ci=? \"abc\" \"ABD\")", "#f"),
+    ]);
+}
+
+#[test]
+fn the_environment_is_read_whatever_bytes_it_holds() {
+    // A variable whose value is not text does not end the program.
+    assert_eq!(run("(pair? (get-environment-variables))"), "#t");
+    assert_eq!(run("(string? (car (command-line)))"), "#t");
+}

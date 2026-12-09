@@ -218,6 +218,9 @@ pub struct Table {
 pub struct Port {
     pub kind: PortKind,
     pub open: bool,
+    /// Whether `read` takes names from it without regard to case, as
+    /// after `#!fold-case` in its text.
+    pub fold_case: bool,
 }
 
 pub enum PortKind {

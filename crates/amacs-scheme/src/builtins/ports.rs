@@ -29,7 +29,11 @@ fn port_mut<'a>(core: &'a mut Core, who: &str, value: Value) -> Result<&'a mut P
 }
 
 fn new_port(core: &mut Core, kind: PortKind) -> Value {
-    core.alloc(Object::Port(Box::new(Port { kind, open: true })))
+    core.alloc(Object::Port(Box::new(Port {
+        kind,
+        open: true,
+        fold_case: false,
+    })))
 }
 
 /// The port that an optional argument names, or else the value of the
@@ -593,7 +597,10 @@ pub(crate) fn install(core: &mut Core) {
         |core, args| {
             let source = input_arg(core, args, 0)?;
             let (text, pos) = text_in(core, "read", source)?;
-            match read_next(&text, NO_FILE, pos, &mut core.symbols) {
+            let mut fold_case = port(core, "read", source)?.fold_case;
+            let next = read_next(&text, NO_FILE, pos, &mut core.symbols, &mut fold_case);
+            port_mut(core, "read", source)?.fold_case = fold_case;
+            match next {
                 Ok(Some((syntax, after))) => {
                     advance(core, source, after);
                     Ok(core.datum_value(&syntax))

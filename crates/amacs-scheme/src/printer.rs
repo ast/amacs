@@ -49,8 +49,11 @@ pub fn complex_string(re: f64, im: f64) -> String {
     format!("{real}{sign}{imag}i")
 }
 
-/// Whether a symbol's name would be read back as something else unless
-/// it is written between bars: as a number, a dot, or more than one datum.
+/// Whether a symbol's name is written between bars: one that would be read
+/// back as something else, as a number, a dot or more than one datum, and
+/// one that is no identifier as R7RS writes them, which starts with a
+/// digit or looks like the start of a number. This reader takes those as
+/// symbols without bars; another one need not.
 fn needs_bars(name: &str) -> bool {
     if name.is_empty()
         || name == "."

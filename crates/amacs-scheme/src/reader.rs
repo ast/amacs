@@ -29,9 +29,12 @@ fn is_delimiter(c: char) -> bool {
     c.is_whitespace() || matches!(c, '(' | ')' | '[' | ']' | '"' | ';' | '\'' | '`' | ',')
 }
 
-/// A text with case folded away, as `string-foldcase` and `#!fold-case`
-/// do: lower case, with the letters whose folding is not their lower case
-/// folded as Unicode says.
+/// A text with case folded away, as `string-foldcase`, the comparisons
+/// that ignore case and `#!fold-case` do: lower case, with the sharp s, the
+/// final sigma and the long s, whose folding is not their lower case,
+/// folded as Unicode says. Not all of Unicode's foldings: the few other
+/// letters that it folds to something else than their lower case are
+/// lower case here.
 pub fn fold_case(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
@@ -274,6 +277,19 @@ impl Reader<'_> {
         Error::new(message).at(self.span(start))
     }
 
+    /// Passes over a directive if it is what comes next: its name, with
+    /// nothing after it that would make it another name.
+    fn directive(&mut self, name: &str) -> bool {
+        let Some(after) = self.text[self.pos..].strip_prefix(name) else {
+            return false;
+        };
+        if after.chars().next().is_some_and(|c| !is_delimiter(c)) {
+            return false;
+        }
+        self.pos += name.len();
+        true
+    }
+
     /// Skips whitespace and comments. Fails on a comment that never ends.
     fn skip_blanks(&mut self) -> Result<(), Error> {
         loop {
@@ -303,14 +319,8 @@ impl Reader<'_> {
                     }
                 }
                 // Directives that say how names are read from here on.
-                Some('#') if self.text[self.pos..].starts_with("#!fold-case") => {
-                    self.pos += "#!fold-case".len();
-                    self.fold_case = true;
-                }
-                Some('#') if self.text[self.pos..].starts_with("#!no-fold-case") => {
-                    self.pos += "#!no-fold-case".len();
-                    self.fold_case = false;
-                }
+                Some('#') if self.directive("#!fold-case") => self.fold_case = true,
+                Some('#') if self.directive("#!no-fold-case") => self.fold_case = false,
                 Some('#') if self.text[self.pos..].starts_with("#;") => {
                     self.pos += 2;
                     // The datum after it is read and dropped.
@@ -652,12 +662,16 @@ impl Reader<'_> {
 
 /// Reads the next datum in a text from a position, and gives it with the
 /// position after it; `None` at the end. `file` is the text's number among
-/// the sources, which the positions will refer to.
+/// the sources, which the positions will refer to. `fold_case` is whether
+/// names are read without regard to case, which `#!fold-case` in the text
+/// turns on for all that follows it: whoever reads a text datum by datum
+/// keeps it from one to the next.
 pub fn read_next(
     text: &str,
     file: u32,
     pos: usize,
     symbols: &mut Interner,
+    fold_case: &mut bool,
 ) -> Result<Option<(Syntax, usize)>, Error> {
     let mut reader = Reader {
         text,
@@ -665,17 +679,19 @@ pub fn read_next(
         pos,
         symbols,
         depth: 0,
-        fold_case: false,
+        fold_case: *fold_case,
     };
-    Ok(reader.datum()?.map(|datum| (datum, reader.pos)))
+    let datum = reader.datum();
+    *fold_case = reader.fold_case;
+    Ok(datum?.map(|datum| (datum, reader.pos)))
 }
 
 /// Reads every datum in a text.
 #[cfg(test)]
 pub fn read_all(text: &str, file: u32, symbols: &mut Interner) -> Result<Vec<Syntax>, Error> {
     let mut forms = Vec::new();
-    let mut pos = 0;
-    while let Some((form, after)) = read_next(text, file, pos, symbols)? {
+    let (mut pos, mut fold_case) = (0, false);
+    while let Some((form, after)) = read_next(text, file, pos, symbols, &mut fold_case)? {
         forms.push(form);
         pos = after;
     }

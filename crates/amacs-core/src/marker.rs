@@ -116,8 +116,11 @@ impl Editor {
         Ok(())
     }
 
-    /// Takes the markers that no script holds out of their buffers.
-    fn release_markers(&mut self) {
+    /// Takes the markers that no script holds any more out of their
+    /// buffers. Done when a marker is made and after every command and
+    /// call into Scheme: a buffer moves each of its markers at every edit,
+    /// so those that nobody asks about are not to stay.
+    pub(crate) fn release_markers(&mut self) {
         let released = std::mem::take(&mut *self.released_markers.borrow_mut());
         for (buffer, id) in released {
             if let Some(buffer) = self.buffers.get_mut(buffer) {
@@ -146,6 +149,21 @@ mod tests {
         drop(kept);
         let _third = ed.make_marker(buffer, 0, false).unwrap();
         assert_eq!(ed.buffers[buffer].marker_count(), before + 2);
+    }
+
+    #[test]
+    fn markers_that_nothing_holds_are_gone_after_the_next_command() {
+        use amacs_proto::{InputEvent, Key};
+
+        let mut ed = Editor::new(40, 10);
+        let buffer = ed.window().buffer;
+        let before = ed.buffers[buffer].marker_count();
+        for _ in 0..100 {
+            drop(ed.make_marker(buffer, 0, false).unwrap());
+        }
+        // No marker is made after them: a command is what lets them go.
+        ed.handle_event(InputEvent::Key(Key::char('a')));
+        assert_eq!(ed.buffers[buffer].marker_count(), before);
     }
 
     #[test]

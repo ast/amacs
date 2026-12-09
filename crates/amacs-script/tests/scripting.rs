@@ -240,6 +240,49 @@ fn code_of_a_module_is_evaluated_in_it() {
 }
 
 #[test]
+fn code_of_a_module_that_was_not_read_yet_is_evaluated_as_it_is() {
+    // A new file: its `module` form has not been evaluated, so there is no
+    // module to evaluate in. The form itself can be, and what follows it.
+    let mut h = Harness::new(70, 8);
+    h.session.handle_event(InputEvent::Paste(
+        "(module fresh (export fresh-value))\n(+ 1 2)".to_owned(),
+    ));
+    h.keys("M-x").type_text("eval-last-sexp").keys("RET");
+    assert_eq!(h.echo(), "3");
+    assert_eq!(h.eval("(module? 'fresh)"), "#f");
+    // Once the buffer was evaluated the module is there, and what is
+    // evaluated in the buffer from then on is its code.
+    h.keys("M-x").type_text("eval-buffer").keys("RET");
+    assert_eq!(h.eval("(module? 'fresh)"), "#t");
+    h.session
+        .handle_event(InputEvent::Paste("\n(define (inner) 7)".to_owned()));
+    h.keys("M-x").type_text("eval-last-sexp").keys("RET");
+    assert_eq!(
+        h.eval("(list (bound? 'inner) (bound? 'fresh:inner))"),
+        "(#f #t)"
+    );
+}
+
+#[test]
+fn what_follows_a_form_that_waits_is_still_code_of_the_module() {
+    let mut h = Harness::new(70, 8);
+    h.eval(
+        "(module patient (export patient-value))
+         (define before 1)
+         (define answer (read-string \"Name: \"))
+         (define (hidden) (string-length answer))
+         (define (patient-value) (+ before (hidden)))",
+    );
+    assert_eq!(h.echo(), "Name:");
+    h.type_text("four").keys("RET");
+    assert_eq!(h.eval("(patient-value)"), "5");
+    assert_eq!(
+        h.eval("(list (bound? 'hidden) (bound? 'patient:hidden) (bound? 'answer))"),
+        "(#f #t #f)"
+    );
+}
+
+#[test]
 fn a_file_whose_bytes_are_not_its_text_is_read_and_written_by_a_handler() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("notes.md.rev");

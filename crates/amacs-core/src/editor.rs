@@ -497,6 +497,7 @@ impl Editor {
         }
         self.configure_kill_ring();
         self.export_kill();
+        self.release_markers();
         self.sync_minibuffer(Instant::now());
         // A command run from within another, as with M-x, has already been
         // recorded as the last command.
