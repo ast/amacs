@@ -90,6 +90,13 @@ pub struct Core {
     roots: Rc<RefCell<Roots>>,
     /// What `display` and its like have written, until someone takes it.
     pub output: String,
+    /// The parameters that `parameterize` has given values in the code
+    /// that runs, each with the value that it had before, in the order of
+    /// the giving. A parameter holds one value, which is that of the code
+    /// that runs: code that stops for a time, a coroutine that yields or
+    /// a command that waits, takes its values with it and the parameters
+    /// have those from before again, until it goes on.
+    pub(crate) bindings: Vec<(Value, Value)>,
     /// Calls a procedure of no arguments; used where a call needs a frame
     /// of its own to hang something on.
     pub(crate) call0: Handle,
@@ -109,6 +116,56 @@ pub struct Core {
 }
 
 impl Core {
+    /// Gives a parameter a value for a time, as `parameterize` does.
+    pub(crate) fn bind_parameter(&mut self, parameter: Value, value: Value) -> bool {
+        match parameter.handle().map(|handle| self.heap.get_mut(handle)) {
+            Some(Object::Parameter { value: held, .. }) => {
+                let before = std::mem::replace(held, value);
+                self.bindings.push((parameter, before));
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Ends the time of the parameter that was last given a value.
+    pub(crate) fn unbind_parameter(&mut self) {
+        if let Some((parameter, before)) = self.bindings.pop()
+            && let Some(Object::Parameter { value, .. }) =
+                parameter.handle().map(|handle| self.heap.get_mut(handle))
+        {
+            *value = before;
+        }
+    }
+
+    /// Ends the time of every parameter given a value from a place on.
+    pub(crate) fn unbind_from(&mut self, base: usize) {
+        while self.bindings.len() > base {
+            self.unbind_parameter();
+        }
+    }
+
+    /// For the parameters given values from a place on: each has the
+    /// value that is kept for it, and what it had is kept. Code that
+    /// stops does that with the newest first, and each parameter is as it
+    /// was before the code; code that goes on, with the oldest first.
+    pub(crate) fn exchange_bindings(&mut self, base: usize, newest_first: bool) {
+        let Self { bindings, heap, .. } = self;
+        let mut exchange = |(parameter, kept): &mut (Value, Value)| {
+            if let Some(Object::Parameter { value, .. }) =
+                parameter.handle().map(|handle| heap.get_mut(handle))
+            {
+                std::mem::swap(value, kept);
+            }
+        };
+        let from = base.min(bindings.len());
+        if newest_first {
+            bindings[from..].iter_mut().rev().for_each(&mut exchange);
+        } else {
+            bindings[from..].iter_mut().for_each(&mut exchange);
+        }
+    }
+
     fn new() -> Self {
         let mut symbols = Interner::default();
         let mut heap = Heap::new();
@@ -176,6 +233,7 @@ impl Core {
             functions: 0,
             roots: Rc::default(),
             output: String::new(),
+            bindings: Vec::new(),
             call0,
             call1,
             interrupt_tag,
@@ -728,11 +786,17 @@ impl Vm {
         }
         waiting.state = FiberState::Running;
         waiting.stack.push(value);
+        // Its parameters have its values again.
+        self.core.unbind_from(0);
+        self.core.bindings = std::mem::take(&mut waiting.bindings);
+        self.core.exchange_bindings(0, false);
         self.fiber = waiting;
         self.run().map_err(|error| self.core.report(&error))
     }
 
     fn start(&mut self, procedure: Value, args: &[Value]) -> Result<Outcome, Error> {
+        // What code that ended badly left the parameters with.
+        self.core.unbind_from(0);
         self.fiber = Fiber::new();
         self.fiber.stack.push(procedure);
         self.fiber.stack.extend_from_slice(args);
@@ -767,6 +831,7 @@ impl Vm {
             heap,
             globals,
             roots,
+            bindings,
             call0,
             call1,
             intrinsics,
@@ -774,6 +839,10 @@ impl Vm {
         } = core;
         heap.collect(|marker| {
             fiber.mark(marker);
+            for (parameter, value) in bindings.iter() {
+                marker.value(*parameter);
+                marker.value(*value);
+            }
             for global in globals.iter() {
                 marker.value(global.value);
             }
@@ -879,6 +948,7 @@ impl Vm {
                     return Err(self.unhandled(payload));
                 };
                 let done = std::mem::replace(&mut self.fiber, *parent);
+                self.core.unbind_from(done.binding_base);
                 self.retire(done, FiberState::Done);
                 continue;
             };
@@ -1199,6 +1269,10 @@ impl Vm {
                 let value = arg(self, 0);
                 self.fiber.stack.truncate(slot);
                 self.fiber.state = FiberState::Suspended;
+                // The parameters have the values from before all of this
+                // code, which keeps its own for when it goes on.
+                self.core.exchange_bindings(0, true);
+                self.fiber.bindings = std::mem::take(&mut self.core.bindings);
                 let fiber = std::mem::take(&mut self.fiber);
                 let object = self.core.alloc(Object::Fiber(Box::new(fiber)));
                 Ok(Flow::Suspended(Outcome::Suspended {
@@ -1212,7 +1286,11 @@ impl Vm {
                     return Err(Error::new("yield: no coroutine is running"));
                 };
                 self.fiber.stack.truncate(slot);
-                let yielding = std::mem::replace(&mut self.fiber, *parent);
+                let mut yielding = std::mem::replace(&mut self.fiber, *parent);
+                // The values that the coroutine gave parameters are its
+                // own: they go with it, and come back when it goes on.
+                self.core.exchange_bindings(yielding.binding_base, true);
+                yielding.bindings = self.core.bindings.split_off(yielding.binding_base);
                 self.retire(yielding, FiberState::Suspended);
                 self.fiber.stack.push(value);
                 Ok(Flow::Frame)
@@ -1245,6 +1323,9 @@ impl Vm {
                 self.fiber.stack.truncate(slot);
                 let started = child.state == FiberState::Suspended;
                 child.state = FiberState::Running;
+                child.binding_base = self.core.bindings.len();
+                self.core.bindings.append(&mut child.bindings);
+                self.core.exchange_bindings(child.binding_base, false);
                 let parent = std::mem::replace(&mut self.fiber, child);
                 self.fiber.parent = Some(Box::new(parent));
                 if started {
@@ -1286,6 +1367,7 @@ impl Vm {
         match self.fiber.parent.take() {
             Some(parent) => {
                 let done = std::mem::replace(&mut self.fiber, *parent);
+                self.core.unbind_from(done.binding_base);
                 self.retire(done, FiberState::Done);
                 self.fiber.stack.push(result);
                 Ok(None)

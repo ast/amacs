@@ -138,6 +138,8 @@ pub struct Closure {
 #[derive(Debug, Clone, Eq)]
 pub enum Key {
     Nil,
+    Void,
+    Eof,
     Bool(bool),
     Int(i64),
     /// The bits of a float.
@@ -157,6 +159,8 @@ pub enum Key {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum KeyRef<'a> {
     Nil,
+    Void,
+    Eof,
     Bool(bool),
     Int(i64),
     Float(u64),
@@ -175,6 +179,8 @@ impl Key {
     pub fn borrowed(&self) -> KeyRef<'_> {
         match self {
             Key::Nil => KeyRef::Nil,
+            Key::Void => KeyRef::Void,
+            Key::Eof => KeyRef::Eof,
             Key::Bool(value) => KeyRef::Bool(*value),
             Key::Int(value) => KeyRef::Int(*value),
             Key::Float(bits) => KeyRef::Float(*bits),
@@ -192,6 +198,8 @@ impl KeyRef<'_> {
     pub fn owned(self) -> Key {
         match self {
             KeyRef::Nil => Key::Nil,
+            KeyRef::Void => Key::Void,
+            KeyRef::Eof => Key::Eof,
             KeyRef::Bool(value) => Key::Bool(value),
             KeyRef::Int(value) => Key::Int(value),
             KeyRef::Float(bits) => Key::Float(bits),

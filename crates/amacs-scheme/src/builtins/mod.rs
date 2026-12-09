@@ -190,7 +190,9 @@ pub(crate) fn equal(core: &Core, mut a: Value, mut b: Value) -> bool {
 /// What a value is as the key of a hash table.
 pub(crate) fn key(core: &Core, value: Value) -> KeyRef<'_> {
     match value {
-        Value::Nil | Value::Void | Value::Unbound | Value::Eof => KeyRef::Nil,
+        Value::Nil => KeyRef::Nil,
+        Value::Void | Value::Unbound => KeyRef::Void,
+        Value::Eof => KeyRef::Eof,
         Value::Bool(value) => KeyRef::Bool(value),
         Value::Int(value) => KeyRef::Int(value),
         Value::Float(value) => KeyRef::Float(value.to_bits()),

@@ -96,13 +96,16 @@ deletes, or not narrowed. The body may widen or narrow as it likes.")
 abandons the running command."
   (await (%read-key prompt)))
 
-(define (read-char prompt)
-  "Waits for a key that stands for a char and returns the char. Any other
-key is an error."
-  (let ((key (read-key prompt)))
-    (cond [(equal? key "SPC") #\space]
-          [(= (string-length key) 1) (string-ref key 0)]
-          [else (error "That is not a character:" key)])))
+(define (read-char . prompt-or-port)
+  "With a prompt, a string: waits for a key that stands for a char and
+returns the char; any other key is an error. With a port, or with nothing
+for the current input port: the next char of the port, as in any Scheme."
+  (if (or (null? prompt-or-port) (port? (car prompt-or-port)))
+      (apply %port-read-char prompt-or-port)
+      (let ((key (read-key (car prompt-or-port))))
+        (cond [(equal? key "SPC") #\space]
+              [(= (string-length key) 1) (string-ref key 0)]
+              [else (error "That is not a character:" key)]))))
 
 ;; Files that take a while to read
 ;;

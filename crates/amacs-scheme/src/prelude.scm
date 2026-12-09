@@ -55,12 +55,13 @@ applied to every value the parameter gets."
          (values (%map1 (lambda (binding)
                           (let ((convert (%parameter-converter (car binding))))
                             (if convert (convert (cdr binding)) (cdr binding))))
-                        bindings))
-         (saved (%map1 (lambda (parameter) (parameter)) parameters)))
+                        bindings)))
+    ;; The values are those of the code that runs here: a coroutine that
+    ;; yields in the body, or a command that waits, takes them with it.
     (dynamic-wind
-     (lambda () (for-each %parameter-set! parameters values))
+     (lambda () (for-each %parameter-bind! parameters values))
      thunk
-     (lambda () (for-each %parameter-set! parameters saved)))))
+     (lambda () (for-each (lambda (parameter) (%parameter-unbind!)) parameters)))))
 
 ;;; Lists
 
@@ -446,9 +447,16 @@ one with nothing in it, unless parameterize says otherwise.")
 (define (with-output-to-string thunk)
   "Calls thunk and returns what it wrote with display and its like, as a
 string, instead of letting it out."
-  (let ((mark (%output-mark)))
-    (thunk)
-    (%output-take mark)))
+  (let ((port (open-output-string)))
+    (parameterize ((current-output-port port))
+      (thunk))
+    (get-output-string port)))
+
+;; The procedures that read from a port, under names that a program
+;; which gives `read-char` and `read-string` more meanings, as an editor
+;; that asks its user for a char or a line, can still call them by.
+(define %port-read-char read-char)
+(define %port-read-string read-string)
 
 (define (features)
   "What this Scheme provides."

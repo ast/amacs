@@ -1044,7 +1044,7 @@ fn the_editor_can_be_asked_about_itself() {
     );
     assert_eq!(
         h.eval("(describe 'read-string)"),
-        "\"read-string is a procedure: (read-string prompt #:optional (initial \\\"\\\"))\\nReads a line in the minibuffer and returns it. The optional argument is\\nthe text the line starts with.\\nDefined at runtime/core/prompts.scm:9:1\""
+        "\"read-string is a procedure: (read-string prompt #:optional (initial #f))\\nReads a line in the minibuffer and returns it. The optional argument is\\nthe text the line starts with. With a number in the place of the prompt it\\nis the procedure of any Scheme: that many chars of a port, which is the\\noptional argument, or of the current input port.\\nDefined at runtime/core/prompts.scm:9:1\""
     );
     assert!(
         h.eval("(describe 'define-command)")
@@ -1104,4 +1104,55 @@ fn the_cursor_comes_with_the_colour_that_the_theme_gives_it() {
     assert_eq!(cursor_color(&mut h), Some(Color::rgb(0xd0, 0x00, 0x00)));
     h.eval("(load-theme 'modus-vivendi)");
     assert_eq!(cursor_color(&mut h), Some(Color::rgb(0xff, 0xff, 0xff)));
+}
+
+#[test]
+fn output_that_is_taken_across_a_wait_is_that_of_the_code_that_waits() {
+    let mut h = Harness::new(60, 10);
+    // Code that waits in the middle of what it writes: what it wrote
+    // before is there after, chars of several bytes and all.
+    h.eval(
+        "(define taken #f)
+         (define-command (take) \"Take what is written.\"
+           (set! taken (with-output-to-string
+                         (lambda () (display \"one \") (sleep-for 30) (display \"åäö\")))))",
+    );
+    h.eval("(call-command 'take)");
+    // While it waits, other code writes: that is not taken, and goes
+    // where it would have gone.
+    assert_eq!(
+        h.eval("(with-output-to-string (lambda () (display \"other\")))"),
+        "\"other\""
+    );
+    assert_eq!(h.eval("(output-port? (current-output-port))"), "#t");
+    h.wait_until(|h| h.eval("taken") != "#f");
+    assert_eq!(h.eval("taken"), "\"one åäö\"");
+}
+
+#[test]
+fn read_char_and_read_string_read_from_a_port_that_they_are_given() {
+    let mut h = Harness::new(60, 10);
+    assert_eq!(
+        h.eval(
+            "(let ((port (open-input-string \"abcdef\")))
+               (list (read-char port) (read-string 3 port) (read-string 9 port)
+                     (eof-object? (read-char port))))"
+        ),
+        "(#\\a \"bcd\" \"ef\" #t)"
+    );
+    assert_eq!(
+        h.eval(
+            "(parameterize ((current-input-port (open-input-string \"xyz\")))
+               (list (read-char) (read-string 2)))"
+        ),
+        "(#\\x \"yz\")"
+    );
+    // With a prompt they ask the user, as before.
+    h.eval("(define answer #f) (define-command (ask) \"Ask.\" (set! answer (list (read-char \"Which? \") (read-string \"Name: \" \"a\"))))");
+    h.eval("(call-command 'ask)");
+    assert!(h.echo().starts_with("Which?"), "{}", h.echo());
+    h.keys("k");
+    h.type_text("b");
+    h.keys("RET");
+    assert_eq!(h.eval("answer"), "(#\\k \"ab\")");
 }

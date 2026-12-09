@@ -1758,10 +1758,22 @@ fn ports_that_are_closed_and_text_that_cannot_be_read() {
             "(let ((p (open-input-string \"a\\r\\r\\nb\\r\\nc\"))) (list (read-line p) (read-line p) (read-line p) (eof-object? (read-line p))))",
             "(\"a\\r\" \"b\" \"c\" #t)",
         ),
-        // What could not be read is passed over.
+        // After what could not be read, nothing more is read: not what
+        // is left of it, in pieces, as if that were data.
         (
             "(let ((p (open-input-string \"#<bad> 7\"))) (guard (e (#t #f)) (read p)) (read p))",
-            "7",
+            "#<eof>",
+        ),
+        (
+            "(let ((p (open-input-string \"(define x \\\"a\\\\qb\\\") (define y 2)\")))
+               (guard (e (#t #f)) (read p))
+               (read p))",
+            "#<eof>",
+        ),
+        (
+            "(let ((p (open-input-string \"(1 2) åäö #<bad>\")))
+               (list (read p) (read p) (guard (e (#t 'error)) (read p)) (eof-object? (read p))))",
+            "((1 2) åäö error #t)",
         ),
         (
             "(let ((p (open-input-string \"1 (2\"))) (list (read p) (guard (e (#t 'failed)) (read p)) (eof-object? (read p))))",
@@ -2095,5 +2107,123 @@ fn roots_and_logarithms_of_numbers_beyond_the_floats_and_complex_ones_near_the_l
         ),
         ("(/ 4+2i 2)", "2.0+1.0i"),
         ("(nan? (angle +nan.0))", "#t"),
+    ]);
+}
+
+#[test]
+fn a_parameter_has_the_value_of_the_code_that_runs() {
+    check(&[
+        // A coroutine that yields inside parameterize takes the value
+        // with it: who resumed it has the one from before, and the
+        // coroutine has its own again when it goes on.
+        (
+            "(define p (make-parameter 'outer))
+             (define c (make-coroutine
+                        (lambda ()
+                          (parameterize ((p 'inner))
+                            (yield (p))
+                            (yield (p)))
+                          (p))))
+             (let* ((a (coroutine-resume c)) (b (p))
+                    (d (coroutine-resume c)) (e (p))
+                    (f (coroutine-resume c)))
+               (list a b d e f (p)))",
+            "(inner outer inner outer outer outer)",
+        ),
+        // One that is never gone on with leaves nothing behind.
+        (
+            "(define p (make-parameter 1))
+             (define c (make-coroutine (lambda () (parameterize ((p 2)) (yield 'waiting)))))
+             (coroutine-resume c)
+             (p)",
+            "1",
+        ),
+        // Each has its own, also of the same parameter and nested.
+        (
+            "(define p (make-parameter 0))
+             (define (counter n)
+               (make-coroutine (lambda () (parameterize ((p n)) (yield (p)) (yield (p))))))
+             (define a (counter 1))
+             (define b (counter 2))
+             (parameterize ((p 9))
+               (let* ((x (list (coroutine-resume a) (coroutine-resume b) (p)))
+                      (y (list (coroutine-resume b) (coroutine-resume a) (p))))
+                 (append x y)))",
+            "(1 2 9 2 1 9)",
+        ),
+        // An error in the body, and an escape from it.
+        (
+            "(define p (make-parameter 1))
+             (guard (e (#t 'caught)) (parameterize ((p 2)) (error \"no\")))
+             (call/cc (lambda (k) (parameterize ((p 3)) (k 'out))))
+             (p)",
+            "1",
+        ),
+        (
+            "(define p (make-parameter 10 (lambda (x) (* x 2))))
+             (list (p) (parameterize ((p 3)) (p)) (p))",
+            "(20 6 20)",
+        ),
+    ]);
+}
+
+#[test]
+fn with_output_to_string_takes_what_is_written_to_the_current_port() {
+    check(&[
+        (
+            "(with-output-to-string (lambda () (display \"å\") (write 'b)))",
+            "\"åb\"",
+        ),
+        // Inside another port's time, it is still its own string.
+        (
+            "(let ((port (open-output-string)))
+               (parameterize ((current-output-port port))
+                 (display \"before \")
+                 (let ((inner (with-output-to-string (lambda () (display \"inside\")))))
+                   (display \"after\")
+                   (list inner (get-output-string port)))))",
+            "(\"inside\" \"before after\")",
+        ),
+        (
+            "(with-output-to-string
+               (lambda () (display (with-output-to-string (lambda () (display \"in\")))) (display \"out\")))",
+            "\"inout\"",
+        ),
+    ]);
+}
+
+#[test]
+fn the_empty_list_the_end_of_a_file_and_nothing_are_keys_apart() {
+    check(&[(
+        "(let ((t (make-hash-table)))
+           (hash-table-set! t '() 'list)
+           (hash-table-set! t (eof-object) 'end)
+           (hash-table-set! t (if #f #f) 'nothing)
+           (list (hash-table-ref t '() #f) (hash-table-ref t (eof-object) #f)
+                 (hash-table-ref t (if #f #f) #f) (hash-table-count t)))",
+        "(list end nothing 3)",
+    )]);
+}
+
+#[test]
+fn a_long_bytevector_is_written_in_part_and_a_port_is_what_is_flushed() {
+    let written = run("(make-bytevector 300000 7)");
+    assert!(
+        written.len() < 250_000 && written.ends_with("...)"),
+        "{}",
+        written.len()
+    );
+    check(&[
+        ("(bytevector 1 2 3)", "#u8(1 2 3)"),
+        ("(bytevector)", "#u8()"),
+        ("(flush-output-port)", "#<void>"),
+        ("(flush-output-port (open-output-string))", "#<void>"),
+    ]);
+    check_errors(&[
+        ("(flush-output-port 5)", "an output port"),
+        (
+            "(flush-output-port (open-input-string \"\"))",
+            "an output port",
+        ),
     ]);
 }

@@ -56,7 +56,7 @@ fn port_arg(
     match core.object(parameter) {
         Some(Object::Parameter { value, .. }) => Ok(Some(*value)),
         _ => Err(Error::new(format!(
-            "{current} is not the parameter that holds a port any more"
+            "{current} is not the parameter that holds a port any more: it was defined anew. To write somewhere else for a time, use parameterize"
         ))),
     }
 }
@@ -506,7 +506,12 @@ pub(crate) fn install(core: &mut Core) {
         0,
         Some(1),
         "(flush-output-port [port]) Nothing to do: what is written is there at once.",
-        |_, _| Ok(Value::Void),
+        |core, args| match args.first() {
+            Some(port) if !matches!(core.object(*port), Some(Object::Port(port)) if !port.is_input()) => {
+                Err(wrong(core, "flush-output-port", "an output port", *port))
+            }
+            _ => Ok(Value::Void),
+        },
     );
 
     // Reading chars.
@@ -616,19 +621,18 @@ pub(crate) fn install(core: &mut Core) {
                     advance(core, source, text.len());
                     Ok(Value::Eof)
                 }
-                // What could not be read is passed over, so that reading
-                // on does not meet it again, and the error says where in
-                // the port's text it is.
+                // The error says where in the port's text it is. Nothing
+                // more is read from the port: where the datum that could
+                // not be read ends is not known, and what is read from
+                // inside it would be pieces of it, given out as data.
                 Err(error) => {
-                    let (start, end) = error.span.map_or((pos, text.len()), |span| {
-                        (span.start as usize, (span.end as usize).max(pos + 1))
-                    });
-                    let before = &text[..start.min(text.len())];
+                    let start = error.span.map_or(pos, |span| span.start as usize);
+                    let before = text.get(..start).unwrap_or(&text);
                     let line = before.matches('\n').count() + 1;
                     let column = before.rsplit('\n').next().map_or(0, |last| last.chars().count());
-                    advance(core, source, end.min(text.len()));
+                    advance(core, source, text.len());
                     Err(Error::new(format!(
-                        "read: {}, at line {line}, column {column} of the port",
+                        "read: {}, at line {line}, column {column} of the port, the rest of which is not read",
                         error.message
                     ))
                     .of_kind(ErrorKind::Read))

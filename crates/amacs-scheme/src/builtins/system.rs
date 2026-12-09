@@ -4,7 +4,7 @@ use std::fmt::Write;
 use std::rc::Rc;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use super::{index, symbol, text, wrong};
+use super::{symbol, text, wrong};
 use crate::error::Error;
 use crate::fiber::{Fiber, FiberState};
 use crate::value::{Control, ErrorObject, NativeKind, Object, Symbol, Value};
@@ -698,24 +698,6 @@ pub(super) fn install(core: &mut Core) {
 
     // Output
 
-    core.define_native(
-        "%output-mark",
-        0,
-        Some(0),
-        "How much output there is so far.",
-        |core, _| Ok(Value::from(core.output.len())),
-    );
-    core.define_native(
-        "%output-take",
-        1,
-        Some(1),
-        "Takes back the output written since a mark.",
-        |core, args| {
-            let mark = index(core, "%output-take", args[0])?.min(core.output.len());
-            let taken = core.output.split_off(mark);
-            Ok(core.string(taken))
-        },
-    );
     core.define_native(
         "->string",
         1,

@@ -6,10 +6,15 @@
 is shown as `display` would show it."
   (%message (apply string-append (map value->string parts))))
 
-(define (read-string prompt #:optional (initial ""))
+(define (read-string prompt #:optional (initial #f))
   "Reads a line in the minibuffer and returns it. The optional argument is
-the text the line starts with."
-  (await (%read-string prompt initial 'none)))
+the text the line starts with. With a number in the place of the prompt it
+is the procedure of any Scheme: that many chars of a port, which is the
+optional argument, or of the current input port."
+  (cond [(not (integer? prompt))
+         (await (%read-string prompt (or initial "") 'none))]
+        [initial (%port-read-string prompt initial)]
+        [else (%port-read-string prompt)]))
 
 (define (read-passwd prompt)
   "Reads a secret, such as a password, in the minibuffer and returns it.

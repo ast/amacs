@@ -188,9 +188,19 @@ impl Printer<'_> {
                 Object::Exact(value) => self.out.push_str(&value.to_string()),
                 Object::Complex(re, im) => self.out.push_str(&complex_string(*re, *im)),
                 Object::Bytevector(bytes) => {
+                    // Each byte is an item, of which so many are written.
                     self.out.push_str("#u8(");
-                    let shown: Vec<String> = bytes.iter().map(u8::to_string).collect();
-                    self.out.push_str(&shown.join(" "));
+                    for (index, byte) in bytes.iter().enumerate() {
+                        if index > 0 {
+                            self.out.push(' ');
+                        }
+                        if self.left == 0 {
+                            self.out.push_str("...");
+                            break;
+                        }
+                        self.left -= 1;
+                        let _ = write!(self.out, "{byte}");
+                    }
                     self.out.push(')');
                 }
                 Object::Closure(closure) => match closure.proto.name {

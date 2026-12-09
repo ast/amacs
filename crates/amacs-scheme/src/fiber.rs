@@ -77,6 +77,14 @@ pub struct Fiber {
     pub parent: Option<Box<Fiber>>,
     /// The coroutine object this fiber belongs to, if it is a coroutine.
     pub object: Option<Handle>,
+    /// While it runs: where, among the parameters that `parameterize` has
+    /// given values, those start that were given in this fiber.
+    pub binding_base: usize,
+    /// While it does not run: the parameters that were given values in it
+    /// and are to have them again when it goes on, each with that value.
+    /// For code that waits for the host, those of the fibers that resumed
+    /// it are here too.
+    pub bindings: Vec<(Value, Value)>,
 }
 
 impl Fiber {
@@ -88,6 +96,8 @@ impl Fiber {
             state: FiberState::Running,
             parent: None,
             object: None,
+            binding_base: 0,
+            bindings: Vec::new(),
         }
     }
 
@@ -105,6 +115,10 @@ impl Fiber {
         mark_handlers(&self.handlers, marker);
         if let Some(object) = self.object {
             marker.handle(object);
+        }
+        for (parameter, value) in &self.bindings {
+            marker.value(*parameter);
+            marker.value(*value);
         }
         if let Some(parent) = &self.parent {
             parent.mark(marker);

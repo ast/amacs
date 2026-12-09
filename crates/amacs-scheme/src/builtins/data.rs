@@ -500,15 +500,25 @@ pub(super) fn install(core: &mut Core) {
         },
     );
     core.define_native(
-        "%parameter-set!",
+        "%parameter-bind!",
         2,
         Some(2),
-        "Changes the value of a parameter.",
+        "Gives a parameter a value until %parameter-unbind!, for the code that runs.",
         |core, args| {
-            match args[0].handle().map(|handle| core.heap.get_mut(handle)) {
-                Some(Object::Parameter { value, .. }) => *value = args[1],
-                _ => return Err(wrong(core, "parameterize", "a parameter", args[0])),
+            if core.bind_parameter(args[0], args[1]) {
+                Ok(Value::Void)
+            } else {
+                Err(wrong(core, "parameterize", "a parameter", args[0]))
             }
+        },
+    );
+    core.define_native(
+        "%parameter-unbind!",
+        0,
+        Some(0),
+        "Gives the parameter that was last given a value the one from before.",
+        |core, _| {
+            core.unbind_parameter();
             Ok(Value::Void)
         },
     );
