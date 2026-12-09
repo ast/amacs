@@ -4,5 +4,6 @@
 //! Wayland, so it can be tested without a compositor. [`keys`] translates
 //! keyboard symbols. The window itself is in the binary.
 
+pub mod dnd;
 pub mod keys;
 pub mod render;

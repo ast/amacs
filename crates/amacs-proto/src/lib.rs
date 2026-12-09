@@ -52,6 +52,13 @@ pub enum InputEvent {
     /// Text pasted by the terminal or compositor, to be inserted verbatim.
     Paste(String),
     Mouse(MouseEvent),
+    /// Files from another program were dropped at a cell of the frame.
+    /// These are their paths.
+    Drop {
+        col: u16,
+        row: u16,
+        paths: Vec<String>,
+    },
 }
 
 /// Something done with the pointer, at a character cell of the frame.

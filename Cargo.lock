@@ -148,6 +148,7 @@ dependencies = [
  "pollster",
  "smithay-client-toolkit",
  "swash",
+ "url",
  "wayland-backend",
  "wayland-client",
  "wgpu",

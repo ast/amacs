@@ -51,6 +51,10 @@ pub enum NamedKey {
     /// Text was pasted. It is not a key that is pressed, but a mode binds
     /// it as one to take the text itself, with `last-paste`.
     Paste,
+    /// Files were dropped on the frame by another program. Not a key that
+    /// is pressed either: a mode binds it to take the paths, with
+    /// `last-drop`.
+    Drop,
 }
 
 /// Makes the key of a kind that has a given number.
@@ -96,6 +100,7 @@ impl NamedKey {
         (NamedKey::PageUp, "<prior>"),
         (NamedKey::PageDown, "<next>"),
         (NamedKey::Paste, "<paste>"),
+        (NamedKey::Drop, "<drop>"),
     ];
 }
 

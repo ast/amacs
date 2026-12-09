@@ -868,6 +868,8 @@ pub const API: &[ApiFn] = api! {
         |ed, _| Ok(ed.this_command().map(Value::sym).into());
     "last-key" (0, Some(0)) "The key that ran the command that is running, as a string such as \"a\", \"C-x\" or \"<paste>\"; for a command bound as a keymap's default, which key it was. #f before any key." =>
         |ed, _| Ok(ed.last_key().map(|key| key.to_string()).into());
+    "last-drop" (0, Some(0)) "The list of file names last dropped on a window by another program, which the command bound to <drop> takes from here." =>
+        |ed, _| Ok(Value::List(ed.last_drop().iter().map(Value::str).collect()));
     "last-paste" (0, Some(0)) "The text last pasted into a buffer whose keymap binds <paste>, which the command bound to it takes from here. #f before any." =>
         |ed, _| Ok(ed.last_paste().map(str::to_owned).into());
     "keymap-bindings" (1, Some(1)) "Every key sequence that a keymap binds: lists of the keys, as a string such as \"C-x C-f\", and the name of the command, in the order of the keys. A keymap has the name of its mode; the keys that hold everywhere are in global." =>

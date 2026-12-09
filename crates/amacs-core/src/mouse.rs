@@ -159,6 +159,31 @@ impl Editor {
         }
     }
 
+    /// Files dropped by another program: the window under them is
+    /// selected, and what its buffer binds to `<drop>` takes the paths
+    /// from `last-drop`.
+    pub(crate) fn handle_drop(&mut self, col: u16, row: u16, paths: Vec<String>) {
+        self.relayout();
+        self.mouse.press = None;
+        self.mouse.cell = (col, row);
+        self.mouse.mods = Mods::empty();
+        if paths.is_empty() || self.in_minibuffer() || self.key_prompt.is_some() {
+            return;
+        }
+        let Some((id, _, _)) = self.window_at(col, row) else {
+            return;
+        };
+        self.frame_mut().echo = None;
+        self.cancel_pending();
+        self.frame_mut().selected = id;
+        let key = Key::named(NamedKey::Drop);
+        if let Some(command) = self.key_binding(&[key]) {
+            self.last_drop = paths;
+            self.last_key = Some(key);
+            self.execute(&command);
+        }
+    }
+
     /// The button that is down, if what it was pressed on is still there:
     /// the window may be gone since, or show another buffer, or a prompt
     /// may have come up.

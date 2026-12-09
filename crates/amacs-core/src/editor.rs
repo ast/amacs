@@ -235,6 +235,8 @@ pub struct Editor {
     pub(crate) macros: crate::kmacro::Macros,
     /// The text last pasted into a buffer that binds `<paste>`.
     last_paste: Option<String>,
+    /// The paths last dropped on a window whose keymap binds `<drop>`.
+    pub(crate) last_drop: Vec<String>,
     /// What each window showed and how much of it, at the last layout, to
     /// tell when a size changes.
     window_sizes: HashMap<WindowId, (BufferId, usize, usize)>,
@@ -334,6 +336,7 @@ impl Editor {
             last_key: None,
             macros: crate::kmacro::Macros::default(),
             last_paste: None,
+            last_drop: Vec::new(),
             window_sizes: HashMap::new(),
             this_command: None,
             last_command: None,
@@ -648,6 +651,7 @@ impl Editor {
             }
             InputEvent::Paste(text) => self.handle_paste(&text),
             InputEvent::Mouse(event) => self.handle_mouse(event),
+            InputEvent::Drop { col, row, paths } => self.handle_drop(col, row, paths),
         }
     }
 
@@ -829,6 +833,11 @@ impl Editor {
     /// it, or the last one pressed.
     pub fn last_key(&self) -> Option<Key> {
         self.last_key
+    }
+
+    /// The paths last dropped on a window.
+    pub fn last_drop(&self) -> &[String] {
+        &self.last_drop
     }
 
     /// The text last pasted into a buffer that binds `<paste>`.

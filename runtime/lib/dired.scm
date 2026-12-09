@@ -1282,6 +1282,22 @@ shows something else is visited there."
           (%dired-visit (car paths))]
          [else (message "Nothing was moved")])))))
 
+;; Files that another program drops are copied into the directory under
+;; the pointer, after the question that moving them would get.
+(define-command (dired-drop-files)
+  "Copy the files that another program dropped into the directory that
+they were dropped over; a drop over a file goes to the directory it is in."
+  (let* ((paths (last-drop))
+         (target (%dired-drop-target))
+         (directory (and target (cadr target)))
+         (pairs (if directory (%dired-drop-pairs paths directory) '())))
+    (cond
+     [(null? pairs) (message "Nothing was copied")]
+     [(or (not (option 'dired-confirm-drop))
+          (y-or-n? (string-append "Copy " (%dired-describe (map car pairs))
+                                  " to " (abbreviate-file-name directory) "/?")))
+      (%dired-carry-out pairs %dired-copy "Copied" (buffer-name))])))
+
 ;;; Keys
 
 (for-each
@@ -1309,7 +1325,8 @@ shows something else is visited there."
    ("<mouse-2>" dired-mouse-open-other-window)
    ("C-<mouse-1>" dired-mouse-toggle-mark) ("S-<mouse-1>" dired-mouse-mark-range)
    ("<mouse-3>" dired-mouse-menu) ("<mouse-8>" dired-up-directory)
-   ("<motion-mouse-1>" dired-mouse-drag) ("<drag-mouse-1>" dired-mouse-drop)))
+   ("<motion-mouse-1>" dired-mouse-drag) ("<drag-mouse-1>" dired-mouse-drop)
+   ("<drop>" dired-drop-files)))
 
 (define-command (dired-jump)
   "Show the directory of this buffer's file, with point on the file. In

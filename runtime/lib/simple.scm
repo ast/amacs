@@ -739,9 +739,15 @@ next if point is at the end of one already."
   "Scroll the text of the next window downward by nearly a full window."
   (%simple-in-other-window 'scroll-down-command))
 
+(define-command (drop-files)
+  "Visit the files that another program dropped on a window, in that
+window; one that is a directory is listed."
+  (for-each find-file (last-drop)))
+
 (for-each
  (lambda (binding) (global-set-key (car binding) (cadr binding)))
- '(("C-x i" insert-file)
+ '(("<drop>" drop-files)
+   ("C-x i" insert-file)
    ("C-x n n" narrow-to-region) ("C-x n w" widen) ("C-x n d" narrow-to-defun)
    ("C-M-a" beginning-of-defun) ("C-M-e" end-of-defun) ("C-M-h" mark-defun)
    ("C-t" transpose-chars) ("M-t" transpose-words) ("C-x C-t" transpose-lines)

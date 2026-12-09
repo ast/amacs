@@ -18,7 +18,9 @@ The order within each section is a suggestion, most useful first.
 
 What I would take first, across the sections below:
 
-1. Dropping files from other programs into the editor (see "Mouse").
+1. Try dropping files from another program onto the window: it is
+   written and its parts are tested, but no drag from a real program was
+   done (see "Mouse").
 
 ## Extension surface
 
@@ -165,10 +167,11 @@ the ones that are still not there, the ones that need the core first.
 
 ## Mouse
 
-- [ ] Drag and drop with other programs: Wayland's data device, which
-      would also give a native clipboard in place of `wl-copy` and
-      `wl-paste`. Dropping in first (`<drop>` with a list of paths),
-      dragging out after. The client is on libwayland already.
+- [ ] Dropping files is in since 2026-12-09 (`<drop>`, the data device
+      in `amacs-gui`), tried only with tests: not with a real drag. Left:
+      dragging text or files out to other programs, dropping text, and a
+      native clipboard on the data device in place of `wl-copy` and
+      `wl-paste`.
 - [ ] The primary selection is set by the pointer only, not by a region
       made with the keys (Emacs does that after a pause, with a timer).
 - [ ] A menu at the pointer for `<mouse-3>`; the file manager uses the

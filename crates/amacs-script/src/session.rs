@@ -251,6 +251,7 @@ fn event_name(event: &InputEvent) -> &'static str {
         InputEvent::Resize { .. } => "resize",
         InputEvent::Paste(_) => "paste",
         InputEvent::Mouse(_) => "mouse",
+        InputEvent::Drop { .. } => "drop",
     }
 }
 

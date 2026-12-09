@@ -60,7 +60,8 @@ A keymap can have a default: `(define-key 'term-mode #t 'term-send-key)`
 runs the command for any single key that no active keymap binds, and
 `(last-key)` tells the command which key it was. Keys that the global map
 binds, such as `C-x C-f` and `M-x`, keep working; a mode that wants one of
-them binds it outright. A mode that binds `"<paste>"` gets pasted text
+them binds it outright. A mode that binds `"<drop>"` gets files dropped on its window by another
+program, as a list of names from `(last-drop)`. A mode that binds `"<paste>"` gets pasted text
 through `(last-paste)` instead of having it inserted. `(window-width)` and
 `(window-height)` are the size of the text area of a window.
 
@@ -833,7 +834,9 @@ marked files if it is one of them, to the directory it is let go over: a
 directory in a listing, or a listing itself, in this window or another.
 They are moved, or copied if Control is held when the button is let go,
 after a question that the `dired-confirm-drop` option turns off. A file
-let go over a window that shows something else is visited there.
+let go over a window that shows something else is visited there. Files
+dropped from other programs are copied, not moved, by `dired-drop-files`,
+after the same question.
 
 `Z` compresses or uncompresses the marked files, each where it is:
 `runtime/lib/archive.scm` is the code. A compressed file is uncompressed,

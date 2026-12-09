@@ -14,6 +14,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use amacs_client::{Connection, parse_position};
+use amacs_gui::dnd;
 use amacs_gui::keys;
 use amacs_gui::render::Fonts;
 use amacs_proto::{
@@ -23,12 +24,18 @@ use amacs_proto::{
 use anyhow::{Context, Result, anyhow, bail};
 use output::{Output, RendererKind};
 use smithay_client_toolkit::compositor::{CompositorHandler, CompositorState, FrameCallbackData};
+use smithay_client_toolkit::data_device_manager::DataDeviceManagerState;
+use smithay_client_toolkit::data_device_manager::data_device::{DataDevice, DataDeviceHandler};
+use smithay_client_toolkit::data_device_manager::data_offer::{DataOfferHandler, DragOffer};
 use smithay_client_toolkit::dispatch2::Dispatch2;
 use smithay_client_toolkit::output::{OutputHandler, OutputState};
 use smithay_client_toolkit::reexports::calloop::channel::{self, Channel};
 use smithay_client_toolkit::reexports::calloop::{EventLoop, LoopHandle};
 use smithay_client_toolkit::reexports::calloop_wayland_source::WaylandSource;
 use smithay_client_toolkit::reexports::client::globals::registry_queue_init;
+use smithay_client_toolkit::reexports::client::protocol::{
+    wl_data_device, wl_data_device_manager::DndAction,
+};
 use smithay_client_toolkit::reexports::client::protocol::{
     wl_keyboard, wl_output, wl_pointer, wl_seat, wl_surface,
 };
@@ -200,6 +207,15 @@ struct App {
     viewport: Option<WpViewport>,
     keyboard: Option<wl_keyboard::WlKeyboard>,
     pointer: Option<wl_pointer::WlPointer>,
+    /// Absent if the compositor has no data device manager.
+    data_device_manager: Option<DataDeviceManagerState>,
+    data_device: Option<DataDevice>,
+    /// Where a drag of files from another program is, in surface units.
+    drag_at: (f64, f64),
+    /// The drop that is being read, until it is.
+    dropping: Option<DragOffer>,
+    /// What a thread has read of a drop: where, and the list of addresses.
+    dropped: channel::Sender<(u16, u16, String)>,
     /// Scrolling by a touchpad that has not yet come to a whole line, in
     /// pixels of the surface.
     scroll_rest: f64,
@@ -236,6 +252,30 @@ struct App {
 }
 
 impl App {
+    /// The cell of the frame that a place of the surface, in surface units,
+    /// is in.
+    fn cell_at(&self, x: f64, y: f64) -> (u16, u16) {
+        let scale = f64::from(self.scale) / f64::from(SCALE_DENOMINATOR);
+        let (cell_w, cell_h) = self.output.cell_size();
+        let cell = |position: f64, size: u32, count: u16| {
+            let index = (position.max(0.0) * scale / f64::from(size.max(1))) as u32;
+            index.min(u32::from(count.saturating_sub(1))) as u16
+        };
+        (cell(x, cell_w, self.grid.0), cell(y, cell_h, self.grid.1))
+    }
+
+    /// Tells the server what was dropped, once it has been read.
+    fn finish_drop(&mut self, col: u16, row: u16, list: &str) {
+        if let Some(offer) = self.dropping.take() {
+            offer.finish();
+            offer.destroy();
+        }
+        let paths = dnd::paths(list);
+        if !paths.is_empty() {
+            self.send(InputEvent::Drop { col, row, paths });
+        }
+    }
+
     fn send(&mut self, event: InputEvent) {
         if write_msg(&mut self.server, &ClientMsg::Input(event)).is_err() {
             self.exit = Some((
@@ -488,6 +528,15 @@ fn run() -> Result<ExitCode> {
         })
         .map_err(|error| anyhow!("cannot watch the server connection: {error}"))?;
 
+    let (dropped, drops): (_, Channel<(u16, u16, String)>) = channel::channel();
+    loop_handle
+        .insert_source(drops, |event, (), app| {
+            if let channel::Event::Msg((col, row, list)) = event {
+                app.finish_drop(col, row, &list);
+            }
+        })
+        .map_err(|error| anyhow!("cannot watch what is dropped: {error}"))?;
+
     let mut app = App {
         output,
         registry_state: RegistryState::new(&globals),
@@ -498,6 +547,11 @@ fn run() -> Result<ExitCode> {
         viewport,
         keyboard: None,
         pointer: None,
+        data_device_manager: DataDeviceManagerState::bind(&globals, &qh).ok(),
+        data_device: None,
+        drag_at: (0.0, 0.0),
+        dropping: None,
+        dropped,
         scroll_rest: 0.0,
         press: None,
         dragging: None,
@@ -667,6 +721,11 @@ impl SeatHandler for App {
         if capability == Capability::Pointer && self.pointer.is_none() {
             self.pointer = self.seat_state.get_pointer(qh, &seat).ok();
         }
+        if self.data_device.is_none()
+            && let Some(manager) = &self.data_device_manager
+        {
+            self.data_device = Some(manager.get_data_device(qh, &seat));
+        }
     }
 
     fn remove_capability(
@@ -689,6 +748,116 @@ impl SeatHandler for App {
     }
 
     fn remove_seat(&mut self, _: &WaylandConnection, _: &QueueHandle<Self>, _: wl_seat::WlSeat) {}
+}
+
+impl DataDeviceHandler for App {
+    fn enter(
+        &mut self,
+        _: &WaylandConnection,
+        _: &QueueHandle<Self>,
+        device: &wl_data_device::WlDataDevice,
+        x: f64,
+        y: f64,
+        _: &wl_surface::WlSurface,
+    ) {
+        self.drag_at = (x, y);
+        self.accept_drag(device);
+    }
+
+    fn leave(
+        &mut self,
+        _: &WaylandConnection,
+        _: &QueueHandle<Self>,
+        _: &wl_data_device::WlDataDevice,
+    ) {
+    }
+
+    fn motion(
+        &mut self,
+        _: &WaylandConnection,
+        _: &QueueHandle<Self>,
+        _: &wl_data_device::WlDataDevice,
+        x: f64,
+        y: f64,
+    ) {
+        self.drag_at = (x, y);
+    }
+
+    fn selection(
+        &mut self,
+        _: &WaylandConnection,
+        _: &QueueHandle<Self>,
+        _: &wl_data_device::WlDataDevice,
+    ) {
+    }
+
+    fn drop_performed(
+        &mut self,
+        _: &WaylandConnection,
+        _: &QueueHandle<Self>,
+        _: &wl_data_device::WlDataDevice,
+    ) {
+        let Some(offer) = self
+            .data_device
+            .as_ref()
+            .and_then(|device| device.data().drag_offer())
+        else {
+            return;
+        };
+        let Ok(mut pipe) = offer.receive(dnd::URI_LIST.to_owned()) else {
+            return;
+        };
+        let (col, row) = self.cell_at(self.drag_at.0, self.drag_at.1);
+        self.dropping = Some(offer);
+        let sender = self.dropped.clone();
+        // The source writes the list when it likes; the event loop does
+        // not wait for it.
+        std::thread::spawn(move || {
+            use std::io::Read;
+            let mut list = String::new();
+            let _ = pipe.read_to_string(&mut list);
+            let _ = sender.send((col, row, list));
+        });
+    }
+}
+
+impl DataOfferHandler for App {
+    fn source_actions(
+        &mut self,
+        _: &WaylandConnection,
+        _: &QueueHandle<Self>,
+        _: &mut DragOffer,
+        _: DndAction,
+    ) {
+    }
+
+    fn selected_action(
+        &mut self,
+        _: &WaylandConnection,
+        _: &QueueHandle<Self>,
+        _: &mut DragOffer,
+        _: DndAction,
+    ) {
+    }
+}
+
+impl App {
+    /// Says that a drag of files is welcome here, and that they would be
+    /// copied.
+    fn accept_drag(&self, _: &wl_data_device::WlDataDevice) {
+        let Some(offer) = self
+            .data_device
+            .as_ref()
+            .and_then(|device| device.data().drag_offer())
+        else {
+            return;
+        };
+        let wanted = offer.with_mime_types(|types| types.iter().any(|t| t == dnd::URI_LIST));
+        offer.accept_mime_type(offer.serial, wanted.then(|| dnd::URI_LIST.to_owned()));
+        if wanted {
+            offer.set_actions(DndAction::Copy, DndAction::Copy);
+        }
+    }
 }
 
 /// How many lines one notch of a mouse wheel scrolls.

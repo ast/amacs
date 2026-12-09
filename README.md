@@ -175,7 +175,7 @@ The larger things that the editor cannot do yet:
 - On other hosts: language servers and formatters, and a password for
   `sudo`
 - `repeat`, and regular expressions in `C-s`
-- Drag and drop with other programs
+- Dragging to other programs
 - The mouse in a terminal
 - Interactive rebase in git
 - Fonts with letters of different widths
@@ -1631,7 +1631,11 @@ Buttons are keys, `<mouse-1>` to `<mouse-3>` and what is done with them
 held, so modes and the init file bind them as they bind other keys:
 `docs/extending.md` says how.
 
-Not there yet: the mouse in the terminal, dragging to and from other
+Files dragged from another program onto the window are visited, or, over a
+listing, copied into its directory: `<drop>` is the key that a mode binds to
+take them, with `(last-drop)`.
+
+Not there yet: the mouse in the terminal, dragging out to other
 programs, input methods and compose
 sequences, and a native clipboard without the helper programs.
 
