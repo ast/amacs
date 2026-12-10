@@ -6,13 +6,17 @@
 //! What the editor kills or selects is offered as a source that serves it
 //! until another program takes the selection over. What other programs
 //! copy or select is read as soon as the compositor says so and said to
-//! the server, which is how the editor has it for yanking. A selection of
+//! the server, which is how the editor has it for yanking. Both go
+//! through pipes that the event loop reads and writes
+//! ([`amacs_gui::transfer`]). A selection of
 //! the editor's own, from this window or another one of the same server,
 //! carries a type that says so and is not read back.
 
-use std::io::{Read, Write};
+use std::os::fd::OwnedFd;
+use std::sync::Arc;
 
 use amacs_gui::mime::{SECRET_HINT, TEXT_TYPES, text_type};
+use amacs_gui::transfer::{Bytes, Id};
 use amacs_proto::{ClientMsg, SELECTION_MAX};
 use smithay_client_toolkit::data_device_manager::WritePipe;
 use smithay_client_toolkit::data_device_manager::data_offer::SelectionOffer;
@@ -50,7 +54,11 @@ pub struct Selections {
     own_type: String,
     /// What the editor made the clipboard and the primary selection, for
     /// as long as they are that: the source, and the text that it serves.
-    held: [Option<(Source, String)>; 2],
+    held: [Option<(Source, Arc<str>)>; 2],
+    /// The reading of each selection that is under way. There is one at
+    /// most: a selection that changes again is read anew, and what was
+    /// being read of it is given up.
+    reading: [Option<Id>; 2],
     /// How many times each selection has changed, by another program or
     /// by a request of the server. A reading that ends after the selection
     /// changed again is of what is no longer there.
@@ -65,6 +73,7 @@ impl Selections {
         Self {
             own_type,
             held: [None, None],
+            reading: [None; 2],
             changes: [0; 2],
             done: [0; 2],
         }
@@ -72,12 +81,12 @@ impl Selections {
 
     /// The text that a source of the data control serves, if it is one of
     /// ours that still holds a selection.
-    pub fn text_of_control(&self, source: &ExtDataControlSourceV1) -> Option<&str> {
+    pub fn text_of_control(&self, source: &ExtDataControlSourceV1) -> Option<&Arc<str>> {
         self.held
             .iter()
             .flatten()
             .find_map(|(held, text)| match held {
-                Source::Control(ours) if ours.is(source) => Some(text.as_str()),
+                Source::Control(ours) if ours.is(source) => Some(text),
                 _ => None,
             })
     }
@@ -101,8 +110,8 @@ enum Source {
     Primary(PrimarySelectionSource),
 }
 
-/// What a thread read of a selection that another program made.
-pub struct Reading {
+/// What was read of a selection that another program made.
+struct Reading {
     which: Which,
     /// The count of changes of the selection when the reading began.
     change: u64,
@@ -115,7 +124,7 @@ pub(super) trait Offered {
     /// The types that it is offered as.
     fn types(&self) -> Vec<String>;
     /// Asks for it as one of them, and gives where it can be read from.
-    fn pipe(&self, mime: &str) -> Option<Box<dyn Read + Send>>;
+    fn pipe(&self, mime: &str) -> Option<OwnedFd>;
 }
 
 impl Offered for SelectionOffer {
@@ -123,9 +132,8 @@ impl Offered for SelectionOffer {
         self.with_mime_types(<[String]>::to_vec)
     }
 
-    fn pipe(&self, mime: &str) -> Option<Box<dyn Read + Send>> {
-        let pipe = self.receive(mime.to_owned()).ok()?;
-        Some(Box::new(pipe))
+    fn pipe(&self, mime: &str) -> Option<OwnedFd> {
+        Some(self.receive(mime.to_owned()).ok()?.into())
     }
 }
 
@@ -134,30 +142,20 @@ impl Offered for PrimarySelectionOffer {
         self.with_mime_types(<[String]>::to_vec)
     }
 
-    fn pipe(&self, mime: &str) -> Option<Box<dyn Read + Send>> {
-        let pipe = self.receive(mime.to_owned()).ok()?;
-        Some(Box::new(pipe))
+    fn pipe(&self, mime: &str) -> Option<OwnedFd> {
+        Some(self.receive(mime.to_owned()).ok()?.into())
     }
 }
 
-/// What a type asks for of a text of ours, written to the program that
-/// pastes.
-pub(super) fn serve(text: &str, mime: &str, pipe: impl Write + Send + 'static) {
-    let bytes = match mime {
-        SECRET_HINT => b"secret".to_vec(),
+/// What a type asks for of a text of ours, to be written to the program
+/// that pastes.
+pub(super) fn served(text: &Arc<str>, mime: &str) -> Bytes {
+    match mime {
+        SECRET_HINT => Bytes::Owned(b"secret".to_vec()),
         // The type that marks it as ours says so by being there.
-        mime if !TEXT_TYPES.contains(&mime) => Vec::new(),
-        _ => text.as_bytes().to_vec(),
-    };
-    write_out(bytes, pipe);
-}
-
-/// Writes bytes to a program that takes them, on a thread of its own:
-/// that program reads when it likes, and the event loop does not wait.
-pub(super) fn write_out(bytes: Vec<u8>, mut pipe: impl Write + Send + 'static) {
-    std::thread::spawn(move || {
-        let _ = pipe.write_all(&bytes);
-    });
+        mime if !TEXT_TYPES.contains(&mime) => Bytes::Owned(Vec::new()),
+        _ => Bytes::Text(text.clone()),
+    }
 }
 
 impl App {
@@ -175,6 +173,7 @@ impl App {
         // What is being read of the selection as it was is not what the
         // selection is from now on.
         self.selections.changes[which as usize] += 1;
+        self.stop_reading(which);
         self.selections.done[which as usize] = number;
         // To hold nothing is to let go of what is held: the selection is
         // then nobody's, if it was ours. What another program has made
@@ -195,7 +194,7 @@ impl App {
             }
             _ => self.set_through_device(which, types),
         };
-        self.selections.held[which as usize] = source.zip(text);
+        self.selections.held[which as usize] = source.zip(text.map(Arc::from));
     }
 
     /// The same through the data devices, which take it only on the
@@ -245,6 +244,7 @@ impl App {
     /// own, reads its text and says it to the server: `None` when it holds
     /// no text that can be taken.
     pub(super) fn read_selection(&mut self, which: Which, offer: Option<&dyn Offered>) {
+        self.stop_reading(which);
         let held = &mut self.selections;
         held.changes[which as usize] += 1;
         let change = held.changes[which as usize];
@@ -253,35 +253,40 @@ impl App {
             return;
         }
         let pipe = offer.and_then(|offer| offer.pipe(text_type(&types)?));
-        let sender = self.readings.clone();
-        let report = move |text| {
-            let _ = sender.send(Reading {
+        // The program writes when it likes, and the event loop does not
+        // wait for it. More than a selection may be is not taken, nor
+        // what is not text.
+        let done = Box::new(move |app: &mut App, bytes: Option<Vec<u8>>| {
+            app.selections.reading[which as usize] = None;
+            let text = bytes
+                .and_then(|bytes| String::from_utf8(bytes).ok())
+                .filter(|text| !text.is_empty());
+            app.finish_reading(Reading {
                 which,
                 change,
                 text,
             });
-        };
+        });
         let Some(pipe) = pipe else {
-            report(None);
+            done(self, None);
             return;
         };
-        // The program writes when it likes, and the event loop does not
-        // wait for it. More than a selection may be is not taken.
-        std::thread::spawn(move || {
-            let mut bytes = Vec::new();
-            let read = pipe.take(SELECTION_MAX as u64 + 1).read_to_end(&mut bytes);
-            let text = read
-                .ok()
-                .filter(|_| bytes.len() <= SELECTION_MAX)
-                .and_then(|_| String::from_utf8(bytes).ok())
-                .filter(|text| !text.is_empty());
-            report(text);
-        });
+        match self.transfers.read(pipe, SELECTION_MAX, done) {
+            Ok(id) => self.selections.reading[which as usize] = Some(id),
+            Err(done) => done(self, None),
+        }
+    }
+
+    /// Gives up what is being read of a selection.
+    fn stop_reading(&mut self, which: Which) {
+        if let Some(reading) = self.selections.reading[which as usize].take() {
+            self.transfers.cancel(reading);
+        }
     }
 
     /// Says to the server what was read of a selection, unless the
     /// selection has changed again since the reading began.
-    pub(super) fn finish_reading(&mut self, reading: Reading) {
+    fn finish_reading(&mut self, reading: Reading) {
         let Reading {
             which,
             change,
@@ -317,14 +322,17 @@ impl DataSourceHandler for App {
     ) {
         // A source of the data device is that of the clipboard or that
         // of a drag out of the window.
-        if let Some(bytes) = self.dragged(source, &mime) {
-            write_out(bytes, pipe);
+        let bytes = if let Some(bytes) = self.dragged(source, &mime) {
+            Bytes::Owned(bytes)
         } else if let Some((Source::Clipboard(ours), text)) =
             &self.selections.held[Which::Clipboard as usize]
             && ours.inner() == source
         {
-            serve(text, &mime, pipe);
-        }
+            served(text, &mime)
+        } else {
+            return;
+        };
+        self.transfers.write(pipe.into(), bytes);
     }
 
     fn cancelled(&mut self, _: &WaylandConnection, _: &QueueHandle<Self>, source: &WlDataSource) {
@@ -386,7 +394,8 @@ impl PrimarySelectionSourceHandler for App {
         if let Some((Source::Primary(ours), text)) = &self.selections.held[Which::Primary as usize]
             && ours.inner() == source
         {
-            serve(text, &mime, pipe);
+            let bytes = served(text, &mime);
+            self.transfers.write(pipe.into(), bytes);
         }
     }
 

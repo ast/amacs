@@ -20,6 +20,8 @@ wayland-backend.workspace = true
 wayland-client.workspace = true
 wgpu.workspace = true
 pollster.workspace = true
+# Makes the pipes of selections ones that do not wait.
+rustix.workspace = true
 
 [dev-dependencies]
 amacs-core.workspace = true

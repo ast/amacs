@@ -146,6 +146,7 @@ dependencies = [
  "cosmic-text",
  "png",
  "pollster",
+ "rustix",
  "smithay-client-toolkit",
  "swash",
  "url",

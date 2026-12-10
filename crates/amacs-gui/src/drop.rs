@@ -2,8 +2,6 @@
 //! text. The server is told which cell the drag is over, so that the
 //! editor can show where a drop would go, and then what was dropped.
 
-use std::io::Read;
-
 use amacs_gui::dnd;
 use amacs_proto::{DropKind, InputEvent, SELECTION_MAX};
 use smithay_client_toolkit::data_device_manager::data_device::DataDeviceHandler;
@@ -26,14 +24,20 @@ pub struct Drag {
     kind: Option<(DropKind, &'static str)>,
     /// The cell that the server was last told it is over.
     told: Option<(u16, u16)>,
+    /// What the two programs have agreed that a drop would do, which is
+    /// nothing until the compositor says so.
+    action: Option<DndAction>,
 }
 
 /// What was read of a drop, and the offer it came from, to be finished.
-pub struct Dropped {
+struct Dropped {
     cell: (u16, u16),
     kind: DropKind,
     text: String,
     offer: DragOffer,
+    /// Whether an action was agreed on, without which an offer is not
+    /// said to be finished.
+    agreed: bool,
 }
 
 impl App {
@@ -66,14 +70,17 @@ impl App {
     /// Tells the server what was dropped, once it has been read. A list of
     /// addresses of which none is a file here, as of a link from a browser,
     /// is dropped as the text that it is.
-    pub(super) fn finish_drop(&mut self, dropped: Dropped) {
+    fn finish_drop(&mut self, dropped: Dropped) {
         let Dropped {
             cell: (col, row),
             kind,
             text,
             offer,
+            agreed,
         } = dropped;
-        offer.finish();
+        if agreed {
+            offer.finish();
+        }
         offer.destroy();
         let (paths, text) = match kind {
             DropKind::Files => {
@@ -95,6 +102,10 @@ impl App {
         } else {
             self.send(InputEvent::DropHover(None));
         }
+        // Another drag may be over the window by now, of which the server
+        // has just been told that it ended: it is told again where it is.
+        self.drag.told = None;
+        self.drag_moved();
     }
 }
 
@@ -172,25 +183,33 @@ impl DataDeviceHandler for App {
         // arrives: it is not told that the drag is gone.
         self.drag.told = None;
         let cell = self.cell_at(self.drag.at.0, self.drag.at.1);
-        let sender = self.dropped.clone();
+        let agreed = self.drag.action.is_some_and(|action| !action.is_empty());
         // The program that it comes from writes when it likes; the event
         // loop does not wait for it. More than a selection may be is not
-        // taken.
-        std::thread::spawn(move || {
-            let mut bytes = Vec::new();
-            let read = pipe.take(SELECTION_MAX as u64 + 1).read_to_end(&mut bytes);
-            let text = read
-                .ok()
-                .filter(|_| bytes.len() <= SELECTION_MAX)
-                .and_then(|_| String::from_utf8(bytes).ok())
+        // taken. If it does not write in time, nothing was dropped, and
+        // the server ends what it showed for the drag.
+        let done = Box::new(move |app: &mut App, bytes: Option<Vec<u8>>| {
+            app.drop_read = None;
+            let text = bytes
+                .and_then(|bytes| String::from_utf8(bytes).ok())
                 .unwrap_or_default();
-            let _ = sender.send(Dropped {
+            app.finish_drop(Dropped {
                 cell,
                 kind,
                 text,
                 offer,
+                agreed,
             });
         });
+        // One drop is read at a time: the offer of an older one is gone
+        // when the next drag comes over the window.
+        if let Some(older) = self.drop_read.take() {
+            self.transfers.cancel(older);
+        }
+        match self.transfers.read(pipe.into(), SELECTION_MAX, done) {
+            Ok(id) => self.drop_read = Some(id),
+            Err(done) => done(self, None),
+        }
     }
 }
 
@@ -209,7 +228,8 @@ impl DataOfferHandler for App {
         _: &WaylandConnection,
         _: &QueueHandle<Self>,
         _: &mut DragOffer,
-        _: DndAction,
+        action: DndAction,
     ) {
+        self.drag.action = Some(action);
     }
 }

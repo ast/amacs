@@ -8,8 +8,7 @@
 //! for the window that the keys go to. What is done with what is read and
 //! what is served is the same for both, in [`crate::clipboard`].
 
-use std::io::Read;
-use std::os::fd::AsFd;
+use std::os::fd::{AsFd, OwnedFd};
 use std::sync::Mutex;
 
 use smithay_client_toolkit::dispatch2::Dispatch2;
@@ -26,7 +25,7 @@ use smithay_client_toolkit::reexports::protocols::ext::data_control::v1::client:
 };
 
 use super::App;
-use crate::clipboard::{Offered, Which, serve};
+use crate::clipboard::{Offered, Which, served};
 
 /// The compositor's data control, and the device of the seat once there is
 /// one.
@@ -77,12 +76,12 @@ impl Offered for ExtDataControlOfferV1 {
             .unwrap_or_default()
     }
 
-    fn pipe(&self, mime: &str) -> Option<Box<dyn Read + Send>> {
+    fn pipe(&self, mime: &str) -> Option<OwnedFd> {
         let (reader, writer) = std::io::pipe().ok()?;
         // The compositor hands the end to write to on to the program that
         // holds the selection; ours is closed when this returns.
         self.receive(mime.to_owned(), writer.as_fd());
-        Some(Box::new(reader))
+        Some(reader.into())
     }
 }
 
@@ -229,7 +228,8 @@ impl Dispatch2<ExtDataControlSourceV1, App> for NoData {
         match event {
             Event::Send { mime_type, fd } => {
                 if let Some(text) = app.selections.text_of_control(source) {
-                    serve(text, &mime_type, std::fs::File::from(fd));
+                    let bytes = served(text, &mime_type);
+                    app.transfers.write(fd, bytes);
                 }
             }
             Event::Cancelled => app.selections.forget_control(source),

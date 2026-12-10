@@ -15,21 +15,22 @@ use std::io::BufWriter;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use amacs_client::{Connection, parse_position};
 use amacs_gui::keys;
 use amacs_gui::mime;
 use amacs_gui::render::Fonts;
+use amacs_gui::transfer::{self, Transfers};
 use amacs_proto::{
     ClientMsg, FileSpec, FrameRequest, InputEvent, MouseEvent, ServerMsg, SubpixelOrder, read_msg,
     socket_path, write_msg,
 };
 use anyhow::{Context, Result, anyhow, bail};
-use clipboard::{Reading, Selections, Which};
+use clipboard::{Selections, Which};
 use data_control::DataControl;
 use drag_out::DragOut;
-use drop::{Drag, Dropped};
+use drop::Drag;
 use output::{Output, RendererKind};
 use smithay_client_toolkit::compositor::{CompositorHandler, CompositorState, FrameCallbackData};
 use smithay_client_toolkit::data_device_manager::DataDeviceManagerState;
@@ -228,14 +229,14 @@ struct App {
     input_serial: u32,
     /// What the editor made the clipboard and the primary selection.
     selections: Selections,
-    /// Where threads say what they read of another program's selection.
-    readings: channel::Sender<Reading>,
+    /// What is being read from other programs and written to them.
+    transfers: Transfers<App>,
     /// What another program drags over the window.
     drag: Drag,
     /// What goes out of the window with the pointer.
     drag_out: DragOut,
-    /// Where threads say what they read of a drop.
-    dropped: channel::Sender<Dropped>,
+    /// The reading of what was last dropped, while it is under way.
+    drop_read: Option<transfer::Id>,
     /// Scrolling by a touchpad that has not yet come to a whole line, in
     /// pixels of the surface.
     scroll_rest: f64,
@@ -586,24 +587,6 @@ fn run() -> Result<ExitCode> {
         })
         .map_err(|error| anyhow!("cannot watch the server connection: {error}"))?;
 
-    let (dropped, drops): (_, Channel<Dropped>) = channel::channel();
-    loop_handle
-        .insert_source(drops, |event, (), app| {
-            if let channel::Event::Msg(dropped) = event {
-                app.finish_drop(dropped);
-            }
-        })
-        .map_err(|error| anyhow!("cannot watch what is dropped: {error}"))?;
-
-    let (readings, read): (_, Channel<Reading>) = channel::channel();
-    loop_handle
-        .insert_source(read, |event, (), app| {
-            if let channel::Event::Msg(reading) = event {
-                app.finish_reading(reading);
-            }
-        })
-        .map_err(|error| anyhow!("cannot watch the selections: {error}"))?;
-
     let mut app = App {
         output,
         registry_state: RegistryState::new(&globals),
@@ -621,10 +604,10 @@ fn run() -> Result<ExitCode> {
         primary_device: None,
         input_serial: 0,
         selections: Selections::new(mime::own_type(&socket)),
-        readings,
+        transfers: Transfers::new(loop_handle.clone(), |app| &mut app.transfers),
         drag: Drag::default(),
         drag_out: DragOut::default(),
-        dropped,
+        drop_read: None,
         scroll_rest: 0.0,
         press: None,
         dragging: None,
@@ -653,6 +636,11 @@ fn run() -> Result<ExitCode> {
         event_loop
             .dispatch(Duration::from_secs(1), &mut app)
             .context("the Wayland connection failed")?;
+        // The loop turns once a second at least, which is often enough
+        // to give up what another program has left standing.
+        for done in app.transfers.take_expired(Instant::now()) {
+            done(&mut app, None);
+        }
     }
     let (message, status) = app.exit.take().unwrap_or((None, 0));
     if let Some(message) = message {
