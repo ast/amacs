@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use crate::{DrawOp, InputEvent};
 
 /// Changes whenever a message changes shape. Client and server must agree.
-pub const PROTOCOL_VERSION: u32 = 15;
+pub const PROTOCOL_VERSION: u32 = 16;
 
 /// The most bytes of text that the clipboard or the primary selection is
 /// given, taken from, or that a drop of text carries. A kill ring is not
@@ -93,11 +93,13 @@ pub enum ClientMsg {
     OwnsClipboard,
     /// Another program made this the clipboard, or the primary selection
     /// if `primary`: its text, or `None` if it holds no text that can be
-    /// taken. Not sent for what the editor itself put there. Heeded only
-    /// from a client that said [`ClientMsg::OwnsClipboard`]. `after` is
-    /// the number of the last [`ServerMsg::SetSelection`] for this
-    /// selection that the client had done when the other program did so, 0
-    /// if none: what was copied before the editor's own newest is not new.
+    /// taken. Not sent for what the editor itself put there and is still
+    /// there. Heeded only from a client that said
+    /// [`ClientMsg::OwnsClipboard`]. `after` is the number of the last
+    /// [`ServerMsg::SetSelection`] for this selection that the client had
+    /// done, or had seen done by another client, when the other program
+    /// did so, 0 if none: what was copied before the editor's own newest
+    /// is not new.
     Selection {
         primary: bool,
         text: Option<String>,
@@ -150,12 +152,16 @@ pub enum ServerMsg {
     /// The client has a frame: it must send input and apply draw operations.
     /// The font is what the user configured, for clients that draw text
     /// themselves. The size is in pixels. `gpu` says that the user would
-    /// have such a client draw with the GPU.
+    /// have such a client draw with the GPU. `server` is a number that this
+    /// server made for itself when it started, by which a client knows the
+    /// selections that the server's clients made from those of another
+    /// server.
     Attached {
         font_family: String,
         font_size: u16,
         subpixel: SubpixelOrder,
         gpu: bool,
+        server: u64,
     },
     /// The files were opened in an existing frame.
     Opened,
@@ -187,6 +193,16 @@ pub enum ServerMsg {
     /// which the client hands to another program if the pointer leaves
     /// the frame; `None` when it carries nothing any more.
     DragPayload(Option<DragPayload>),
+    /// Another client was sent the [`ServerMsg::SetSelection`] of this
+    /// number, for the clipboard or the primary selection: an older one
+    /// that this client sees offered again, as from the history of a
+    /// program that keeps one, is no longer what the editor has. Sent to
+    /// the clients that said [`ClientMsg::OwnsClipboard`] and were not
+    /// sent the request itself.
+    SelectionMade {
+        primary: bool,
+        number: u64,
+    },
 }
 
 /// What a drag out of the editor carries.

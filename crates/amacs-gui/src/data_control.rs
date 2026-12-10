@@ -83,6 +83,10 @@ impl Offered for ExtDataControlOfferV1 {
         self.receive(mime.to_owned(), writer.as_fd());
         Some(reader.into())
     }
+
+    fn kept(&self) -> Box<dyn Offered> {
+        Box::new(self.clone())
+    }
 }
 
 impl DataControl {
@@ -227,8 +231,8 @@ impl Dispatch2<ExtDataControlSourceV1, App> for NoData {
         use ext_data_control_source_v1::Event;
         match event {
             Event::Send { mime_type, fd } => {
-                if let Some(text) = app.selections.text_of_control(source) {
-                    let bytes = served(text, &mime_type);
+                if let Some(kept) = app.selections.kept_by_control(source) {
+                    let bytes = served(kept, &mime_type);
                     app.transfers.write(fd, bytes);
                 }
             }

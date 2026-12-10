@@ -66,6 +66,9 @@ struct Server {
     session: Session,
     conns: HashMap<ConnId, Conn>,
     clipboard: ClipboardLink,
+    /// A number of this server's own, made when it started, which its
+    /// clients put in the selections that they make for it.
+    id: u64,
     /// The client that is asked to set the clipboard: of those that keep
     /// it, the one that last had input, since a compositor lets a program
     /// set it only on the strength of input that it was given.
@@ -230,6 +233,9 @@ pub fn run(options: &Options) -> Result<ExitCode> {
         session,
         conns: HashMap::new(),
         clipboard,
+        // The standard library keys its hash tables with numbers that
+        // differ from one process to the next: one of them.
+        id: std::hash::BuildHasher::hash_one(&std::hash::RandomState::new(), 0_u8),
         clipboard_keeper: None,
         pointer: None,
     };
@@ -563,6 +569,7 @@ impl Server {
                 font_size,
                 subpixel,
                 gpu: editor.frame_gpu(),
+                server: self.id,
             }
         } else {
             ServerMsg::Opened
@@ -648,10 +655,27 @@ impl Server {
         self.tell_what_the_pointer_carries(self.pointer);
         // What the editor killed or selected goes to the client that
         // keeps the clipboard.
+        // The others that watch the selections are told its number, to
+        // know an older one of the editor's as old when they see it.
         for request in self.clipboard.take_requests().collect::<Vec<_>>() {
-            if let Some(keeper) = self.clipboard_keeper {
-                self.send(keeper, request);
+            let Some(keeper) = self.clipboard_keeper else {
+                continue;
+            };
+            if let ServerMsg::SetSelection {
+                primary, number, ..
+            } = request
+            {
+                let others: Vec<ConnId> = self
+                    .conns
+                    .iter()
+                    .filter(|(id, conn)| conn.owns_clipboard && **id != keeper)
+                    .map(|(id, _)| *id)
+                    .collect();
+                for other in others {
+                    self.send(other, ServerMsg::SelectionMade { primary, number });
+                }
             }
+            self.send(keeper, request);
         }
         // Finishing a client can release others' waiters only through the
         // editor, which reports that on the next round.

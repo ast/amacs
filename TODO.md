@@ -198,8 +198,10 @@ the ones that are still not there, the ones that need the core first.
       - A kill made with no window open is not given to a window that
         opens later, on purpose: what the clipboard holds by then may be
         newer, and nothing says which is.
-      - A program that offers a selection and never writes it leaves a
-        thread waiting for it for as long as the window is open.
+      - A selection of the editor's carries a token (server and request)
+        by which its windows know the newest of their own. What a program
+        that keeps the clipboard puts back was tried with two servers in
+        one sway, not with such a program.
       - With no window there is no system clipboard, also in `amacs` on a
         terminal and in a batch run. Pictures. Copies above 4 MiB.
 - [ ] A menu at the pointer for `<mouse-3>`; the file manager uses the

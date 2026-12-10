@@ -8,14 +8,19 @@
 //! copy or select is read as soon as the compositor says so and said to
 //! the server, which is how the editor has it for yanking. Both go
 //! through pipes that the event loop reads and writes
-//! ([`amacs_gui::transfer`]). A selection of
+//! ([`amacs_gui::transfer`]).
+//!
+//! A selection that an amacs made carries one more type, by which a token
+//! is read that says which request of which server made it. The newest of
 //! the editor's own, from this window or another one of the same server,
-//! carries a type that says so and is not read back.
+//! is not read back as a copy of another program. Any other is: the kill
+//! of another server, and an older kill of this one that a program with a
+//! history of the clipboard has put back.
 
 use std::os::fd::OwnedFd;
 use std::sync::Arc;
 
-use amacs_gui::mime::{SECRET_HINT, TEXT_TYPES, text_type};
+use amacs_gui::mime::{OWN_TYPE, SECRET_HINT, TEXT_TYPES, TOKEN_MAX, Token, text_type};
 use amacs_gui::transfer::{Bytes, Id};
 use amacs_proto::{ClientMsg, SELECTION_MAX};
 use smithay_client_toolkit::data_device_manager::WritePipe;
@@ -50,11 +55,11 @@ pub enum Which {
 
 /// What the window holds of the selections, and what it is reading of them.
 pub struct Selections {
-    /// The type that marks a selection as the editor's own.
-    own_type: String,
+    /// The number of the server, which the tokens of its selections have.
+    server: u64,
     /// What the editor made the clipboard and the primary selection, for
-    /// as long as they are that: the source, and the text that it serves.
-    held: [Option<(Source, Arc<str>)>; 2],
+    /// as long as they are that: the source, and what it serves.
+    held: [Option<(Source, Kept)>; 2],
     /// The reading of each selection that is under way. There is one at
     /// most: a selection that changes again is read anew, and what was
     /// being read of it is given up.
@@ -64,14 +69,27 @@ pub struct Selections {
     /// changed again is of what is no longer there.
     changes: [u64; 2],
     /// The number of the last request of the server that was done for
-    /// each selection, which the server is told with what is read after.
+    /// each selection, by this window or, as its token said, by another:
+    /// the server is told it with what is read after.
     done: [u64; 2],
+    /// The number of the newest request of the server for each selection
+    /// that this window knows of. A selection of the server's with an
+    /// older one is not what the editor has now.
+    newest: [u64; 2],
+}
+
+/// What a selection of ours serves: the text, which programs that paste
+/// share, and the token that says whose it is.
+pub struct Kept {
+    text: Arc<str>,
+    token: Token,
 }
 
 impl Selections {
-    pub fn new(own_type: String) -> Self {
+    pub fn new(server: u64) -> Self {
         Self {
-            own_type,
+            server,
+            newest: [0; 2],
             held: [None, None],
             reading: [None; 2],
             changes: [0; 2],
@@ -81,14 +99,36 @@ impl Selections {
 
     /// The text that a source of the data control serves, if it is one of
     /// ours that still holds a selection.
-    pub fn text_of_control(&self, source: &ExtDataControlSourceV1) -> Option<&Arc<str>> {
+    pub fn kept_by_control(&self, source: &ExtDataControlSourceV1) -> Option<&Kept> {
         self.held
             .iter()
             .flatten()
-            .find_map(|(held, text)| match held {
-                Source::Control(ours) if ours.is(source) => Some(text),
+            .find_map(|(held, kept)| match held {
+                Source::Control(ours) if ours.is(source) => Some(kept),
                 _ => None,
             })
+    }
+
+    /// Takes note that the server asked for a selection with this number.
+    fn made(&mut self, which: Which, number: u64) {
+        let newest = &mut self.newest[which as usize];
+        *newest = number.max(*newest);
+    }
+
+    /// Whether a token is that of the newest selection that the server of
+    /// this window asked for, which is then done.
+    fn is_our_newest(&mut self, which: Which, token: Option<Token>) -> bool {
+        let Some(token) = token.filter(|token| token.server == self.server) else {
+            return false;
+        };
+        // One with a number that this window has not been told of yet is
+        // newer than all that it has.
+        if token.number < self.newest[which as usize] {
+            return false;
+        }
+        self.newest[which as usize] = token.number;
+        self.done[which as usize] = token.number.max(self.done[which as usize]);
+        true
     }
 
     /// Lets go of a source of the data control that holds no selection any
@@ -125,6 +165,8 @@ pub(super) trait Offered {
     fn types(&self) -> Vec<String>;
     /// Asks for it as one of them, and gives where it can be read from.
     fn pipe(&self, mime: &str) -> Option<OwnedFd>;
+    /// The same offer, to ask it for more later.
+    fn kept(&self) -> Box<dyn Offered>;
 }
 
 impl Offered for SelectionOffer {
@@ -134,6 +176,10 @@ impl Offered for SelectionOffer {
 
     fn pipe(&self, mime: &str) -> Option<OwnedFd> {
         Some(self.receive(mime.to_owned()).ok()?.into())
+    }
+
+    fn kept(&self) -> Box<dyn Offered> {
+        Box::new(self.clone())
     }
 }
 
@@ -145,16 +191,20 @@ impl Offered for PrimarySelectionOffer {
     fn pipe(&self, mime: &str) -> Option<OwnedFd> {
         Some(self.receive(mime.to_owned()).ok()?.into())
     }
+
+    fn kept(&self) -> Box<dyn Offered> {
+        Box::new(self.clone())
+    }
 }
 
-/// What a type asks for of a text of ours, to be written to the program
-/// that pastes.
-pub(super) fn served(text: &Arc<str>, mime: &str) -> Bytes {
+/// What a type asks for of a selection of ours, to be written to the
+/// program that pastes.
+pub(super) fn served(kept: &Kept, mime: &str) -> Bytes {
     match mime {
         SECRET_HINT => Bytes::Owned(b"secret".to_vec()),
-        // The type that marks it as ours says so by being there.
+        OWN_TYPE => Bytes::Owned(kept.token.text().into_bytes()),
         mime if !TEXT_TYPES.contains(&mime) => Bytes::Owned(Vec::new()),
-        _ => Bytes::Text(text.clone()),
+        _ => Bytes::Text(kept.text.clone()),
     }
 }
 
@@ -175,6 +225,7 @@ impl App {
         self.selections.changes[which as usize] += 1;
         self.stop_reading(which);
         self.selections.done[which as usize] = number;
+        self.selection_made(which, number);
         // To hold nothing is to let go of what is held: the selection is
         // then nobody's, if it was ours. What another program has made
         // the selection meanwhile is not ours to take away.
@@ -185,7 +236,7 @@ impl App {
         let types = text.is_some().then(|| {
             TEXT_TYPES
                 .into_iter()
-                .chain([self.selections.own_type.as_str()])
+                .chain([OWN_TYPE])
                 .chain(secret.then_some(SECRET_HINT))
         });
         let source = match &self.data_control {
@@ -194,7 +245,20 @@ impl App {
             }
             _ => self.set_through_device(which, types),
         };
-        self.selections.held[which as usize] = source.zip(text.map(Arc::from));
+        let token = Token {
+            server: self.selections.server,
+            number,
+        };
+        self.selections.held[which as usize] = source.zip(text.map(|text| Kept {
+            text: text.into(),
+            token,
+        }));
+    }
+
+    /// Takes note that the server asked for a selection with this number,
+    /// of this window or of another.
+    pub(super) fn selection_made(&mut self, which: Which, number: u64) {
+        self.selections.made(which, number);
     }
 
     /// The same through the data devices, which take it only on the
@@ -241,17 +305,42 @@ impl App {
     }
 
     /// Takes note that a selection changed, and unless it is the editor's
-    /// own, reads its text and says it to the server: `None` when it holds
-    /// no text that can be taken.
+    /// own newest, reads its text and says it to the server: `None` when
+    /// it holds no text that can be taken.
     pub(super) fn read_selection(&mut self, which: Which, offer: Option<&dyn Offered>) {
         self.stop_reading(which);
         let held = &mut self.selections;
         held.changes[which as usize] += 1;
         let change = held.changes[which as usize];
         let types = offer.map(Offered::types).unwrap_or_default();
-        if types.contains(&held.own_type) {
+        // One that an amacs made says by its token whose it is. The text
+        // is asked for after that, if it is wanted: the offer is kept
+        // until then, and is not asked if the selection changes first.
+        let marked = types.iter().any(|offered| offered == OWN_TYPE);
+        if let Some(offer) = offer.filter(|_| marked)
+            && let Some(pipe) = offer.pipe(OWN_TYPE)
+        {
+            let offer = offer.kept();
+            let done = Box::new(move |app: &mut App, bytes: Option<Vec<u8>>| {
+                app.selections.reading[which as usize] = None;
+                let token = bytes.as_deref().and_then(Token::parse);
+                if !app.selections.is_our_newest(which, token) {
+                    app.read_text(which, change, Some(&*offer));
+                }
+            });
+            match self.transfers.read(pipe, TOKEN_MAX, done) {
+                Ok(id) => self.selections.reading[which as usize] = Some(id),
+                Err(done) => done(self, None),
+            }
             return;
         }
+        self.read_text(which, change, offer);
+    }
+
+    /// Reads the text of a selection that another program made, the
+    /// `change`th of that selection, and says it to the server.
+    fn read_text(&mut self, which: Which, change: u64, offer: Option<&dyn Offered>) {
+        let types = offer.map(Offered::types).unwrap_or_default();
         let pipe = offer.and_then(|offer| offer.pipe(text_type(&types)?));
         // The program writes when it likes, and the event loop does not
         // wait for it. More than a selection may be is not taken, nor
@@ -324,11 +413,11 @@ impl DataSourceHandler for App {
         // of a drag out of the window.
         let bytes = if let Some(bytes) = self.dragged(source, &mime) {
             Bytes::Owned(bytes)
-        } else if let Some((Source::Clipboard(ours), text)) =
+        } else if let Some((Source::Clipboard(ours), kept)) =
             &self.selections.held[Which::Clipboard as usize]
             && ours.inner() == source
         {
-            served(text, &mime)
+            served(kept, &mime)
         } else {
             return;
         };
@@ -391,10 +480,10 @@ impl PrimarySelectionSourceHandler for App {
         mime: String,
         pipe: WritePipe,
     ) {
-        if let Some((Source::Primary(ours), text)) = &self.selections.held[Which::Primary as usize]
+        if let Some((Source::Primary(ours), kept)) = &self.selections.held[Which::Primary as usize]
             && ours.inner() == source
         {
-            let bytes = served(text, &mime);
+            let bytes = served(kept, &mime);
             self.transfers.write(pipe.into(), bytes);
         }
     }
@@ -409,5 +498,46 @@ impl PrimarySelectionSourceHandler for App {
         if matches!(held, Some((Source::Primary(ours), _)) if ours.inner() == source) {
             *held = None;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_newest_selection_of_this_server_is_the_editor_s_own() {
+        let mut selections = Selections::new(7);
+        let token = |server, number| Some(Token { server, number });
+        let clipboard = Which::Clipboard;
+        // No token, as of a program that kept the type and not its data,
+        // and the token of another server.
+        assert!(!selections.is_our_newest(clipboard, None));
+        assert!(!selections.is_our_newest(clipboard, token(8, 1)));
+        assert_eq!(selections.done, [0, 0]);
+
+        // Another window did the third request, of which this one was
+        // told: it is ours, and what is read from now on is after it.
+        selections.made(clipboard, 3);
+        assert!(selections.is_our_newest(clipboard, token(7, 3)));
+        assert_eq!(selections.done, [3, 0]);
+        // A program that keeps the clipboard offers the same again.
+        assert!(selections.is_our_newest(clipboard, token(7, 3)));
+
+        // An older kill, put back from a history, is new to the editor.
+        assert!(!selections.is_our_newest(clipboard, token(7, 2)));
+        assert_eq!(selections.done, [3, 0]);
+
+        // One that this window sees before it is told of it.
+        assert!(selections.is_our_newest(clipboard, token(7, 5)));
+        assert_eq!((selections.done, selections.newest), ([5, 0], [5, 0]));
+        selections.made(clipboard, 4);
+        assert_eq!(selections.newest, [5, 0]);
+
+        // Each selection is counted by itself.
+        selections.made(Which::Primary, 6);
+        assert!(!selections.is_our_newest(Which::Primary, token(7, 5)));
+        assert!(selections.is_our_newest(Which::Primary, token(7, 6)));
+        assert_eq!(selections.done, [5, 6]);
     }
 }

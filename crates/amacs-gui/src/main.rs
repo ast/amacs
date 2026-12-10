@@ -19,7 +19,6 @@ use std::time::{Duration, Instant};
 
 use amacs_client::{Connection, parse_position};
 use amacs_gui::keys;
-use amacs_gui::mime;
 use amacs_gui::render::Fonts;
 use amacs_gui::transfer::{self, Transfers};
 use amacs_proto::{
@@ -449,6 +448,14 @@ impl App {
                 };
                 self.set_selection(which, text, secret, number);
             }
+            FromServer::Message(ServerMsg::SelectionMade { primary, number }) => {
+                let which = if primary {
+                    Which::Primary
+                } else {
+                    Which::Clipboard
+                };
+                self.selection_made(which, number);
+            }
             FromServer::Message(ServerMsg::DragPayload(payload)) => {
                 self.drag_out.carried = payload;
             }
@@ -492,13 +499,14 @@ fn run() -> Result<ExitCode> {
             rows: INITIAL_GRID.1,
         },
     })?;
-    let (family, font_size, subpixel, gpu) = match connection.receive()? {
+    let (family, font_size, subpixel, gpu, server) = match connection.receive()? {
         ServerMsg::Attached {
             font_family,
             font_size,
             subpixel,
             gpu,
-        } => (font_family, font_size, subpixel, gpu),
+            server,
+        } => (font_family, font_size, subpixel, gpu, server),
         ServerMsg::Exit { message, status } => {
             if let Some(message) = message {
                 eprintln!("{message}");
@@ -603,7 +611,7 @@ fn run() -> Result<ExitCode> {
         primary_manager: PrimarySelectionManagerState::bind(&globals, &qh).ok(),
         primary_device: None,
         input_serial: 0,
-        selections: Selections::new(mime::own_type(&socket)),
+        selections: Selections::new(server),
         transfers: Transfers::new(loop_handle.clone(), |app| &mut app.transfers),
         drag: Drag::default(),
         drag_out: DragOut::default(),

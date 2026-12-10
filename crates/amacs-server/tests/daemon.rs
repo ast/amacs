@@ -255,6 +255,18 @@ fn programs_get_errors_in_parts_and_what_the_code_wrote() {
 }
 
 #[test]
+fn the_frames_of_a_server_are_told_its_number_and_those_of_another_server_another() {
+    let frame = FrameRequest::New { cols: 40, rows: 10 };
+    let number = |server: &Server| match Client::connect(server).edit(&[], false, frame) {
+        ServerMsg::Attached { server, .. } => server,
+        other => panic!("unexpected reply: {other:?}"),
+    };
+    let (one, other) = (Server::start(), Server::start());
+    assert_eq!(number(&one), number(&one));
+    assert_ne!(number(&one), number(&other));
+}
+
+#[test]
 fn a_frame_is_told_whether_to_draw_with_the_gpu() {
     let server = Server::start();
     let frame = FrameRequest::New { cols: 40, rows: 10 };
@@ -1035,17 +1047,29 @@ fn of_two_clients_that_keep_the_clipboard_the_one_that_last_had_input_is_asked()
     second.type_text("word");
     let replies = second.keys_and_replies("M-DEL");
     assert!(
-        matches!(replies.as_slice(), [ServerMsg::SetSelection { .. }]),
+        matches!(
+            replies.as_slice(),
+            [ServerMsg::SetSelection { number: 1, .. }]
+        ),
         "{replies:?}"
     );
+    // The first is not sent the kill of the second, only its number: an
+    // older selection of the editor's that it sees is then an old one.
+    let made = |number| ServerMsg::SelectionMade {
+        primary: false,
+        number,
+    };
+    assert_eq!(first.keys_and_replies("C-a"), [made(1)]);
     first.type_text("more");
     let replies = first.keys_and_replies("M-DEL");
     assert!(
-        matches!(replies.as_slice(), [ServerMsg::SetSelection { .. }]),
+        matches!(
+            replies.as_slice(),
+            [ServerMsg::SetSelection { number: 2, .. }]
+        ),
         "{replies:?}"
     );
-    // The second was sent nothing of the first one's kill.
-    assert!(second.keys_and_replies("C-a").is_empty());
+    assert_eq!(second.keys_and_replies("C-a"), [made(2)]);
 
     // The one that is asked goes away: the other is asked from then on,
     // also for what is killed in a frame that keeps no clipboard.
