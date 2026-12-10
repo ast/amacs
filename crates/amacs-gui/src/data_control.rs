@@ -105,6 +105,19 @@ impl DataControl {
         self.device.is_some()
     }
 
+    /// Lets go of the device of the seat and of what it offered: the seat
+    /// is gone, or the compositor says that the device is no longer ours.
+    pub fn leave(&mut self) {
+        if let Some(device) = self.device.take() {
+            device.destroy();
+        }
+        for offer in &mut self.offers {
+            if let Some(offer) = offer.take() {
+                offer.destroy();
+            }
+        }
+    }
+
     /// Takes the device of a seat, if there is none yet.
     pub fn seat(&mut self, seat: &WlSeat, qh: &QueueHandle<App>) {
         if self.device.is_none() {
@@ -179,10 +192,8 @@ impl Dispatch2<ExtDataControlDeviceV1, App> for NoData {
             Event::PrimarySelection { id } => (Which::Primary, id),
             // The seat is gone, or the device is no longer ours.
             Event::Finished => {
-                if let Some(control) = &mut app.data_control
-                    && let Some(device) = control.device.take()
-                {
-                    device.destroy();
+                if let Some(control) = &mut app.data_control {
+                    control.leave();
                 }
                 return;
             }

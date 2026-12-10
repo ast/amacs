@@ -366,6 +366,15 @@ impl App {
         }
     }
 
+    /// Lets go of the selections that the window holds and of what it is
+    /// reading of them: the seat that they were of is gone.
+    pub(super) fn leave_selections(&mut self) {
+        for which in [Which::Clipboard, Which::Primary] {
+            self.stop_reading(which);
+            self.selections.held[which as usize] = None;
+        }
+    }
+
     /// Gives up what is being read of a selection.
     fn stop_reading(&mut self, which: Which) {
         if let Some(reading) = self.selections.reading[which as usize].take() {

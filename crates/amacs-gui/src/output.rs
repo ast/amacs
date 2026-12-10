@@ -121,8 +121,26 @@ impl Output {
         self.renderer.grid_size(width, height)
     }
 
+    /// A size that the GPU cannot make a picture of is drawn by the CPU,
+    /// from then on.
     pub fn resize(&mut self, width: u32, height: u32) {
+        if let Drawing::Gpu(gpu) = self.renderer.backend()
+            && !gpu.fits(width, height)
+        {
+            self.draw_on_cpu(&format!(
+                "a picture of {width} by {height} is more than the GPU makes"
+            ));
+        }
         self.renderer.resize(width, height);
+    }
+
+    /// Lets go of the GPU. The CPU draws the whole picture next: the
+    /// frame is kept by the renderer, not by the GPU.
+    fn draw_on_cpu(&mut self, why: &str) {
+        eprintln!("amacs-gui: drawing on the CPU from now on: {why}");
+        self.renderer
+            .replace_backend(Drawing::Cpu(Software::default()));
+        self.renderer.set_subpixel(self.subpixel);
     }
 
     pub fn set_font_size(&mut self, font_px: f32) {
@@ -152,10 +170,7 @@ impl Output {
             if let Drawing::Gpu(gpu) = self.renderer.backend()
                 && let Some(why) = gpu.failure()
             {
-                eprintln!("amacs-gui: drawing on the CPU from now on: {why}");
-                self.renderer
-                    .replace_backend(Drawing::Cpu(Software::default()));
-                self.renderer.set_subpixel(self.subpixel);
+                self.draw_on_cpu(&why);
                 damage = self.renderer.paint();
                 break;
             }
@@ -169,11 +184,25 @@ impl Output {
         let Drawing::Cpu(software) = self.renderer.backend() else {
             return Ok(true);
         };
+        // What was painted and cannot be shown is painted again the next
+        // time, all of it: the renderer has it down as shown.
         let size = self.renderer.size();
-        let presenter = match &mut self.presenter {
-            Some(presenter) => presenter,
-            None => self.presenter.insert(ShmPresenter::new(shm, size)?),
-        };
-        Ok(presenter.present(surface, size, software.pixels(), damage))
+        if self.presenter.is_none() {
+            match ShmPresenter::new(shm, size) {
+                Ok(presenter) => self.presenter = Some(presenter),
+                Err(error) => {
+                    self.renderer.repaint_all();
+                    return Err(error);
+                }
+            }
+        }
+        let shown = self
+            .presenter
+            .as_mut()
+            .is_some_and(|presenter| presenter.present(surface, size, software.pixels(), damage));
+        if !shown {
+            self.renderer.repaint_all();
+        }
+        Ok(shown)
     }
 }

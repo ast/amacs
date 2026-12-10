@@ -211,6 +211,10 @@ struct App {
     window: Window,
     /// Present if the compositor supports fractional scaling.
     viewport: Option<WpViewport>,
+    /// The seat whose keyboard, pointer and selections the window uses:
+    /// the first that the compositor has. One seat's keys do not go with
+    /// another's clipboard.
+    seat: Option<wl_seat::WlSeat>,
     keyboard: Option<wl_keyboard::WlKeyboard>,
     pointer: Option<wl_pointer::WlPointer>,
     /// What keeps and watches the selections where the compositor has it.
@@ -272,11 +276,31 @@ struct App {
 }
 
 impl App {
-    /// Takes what a seat has for the selections and for drags, if it was
-    /// not taken of a seat before. A seat has it whether or not it has a
-    /// keyboard or a pointer. With it the window can keep the selections,
-    /// which the server is told once.
-    fn take_seat(&mut self, qh: &QueueHandle<Self>, seat: &wl_seat::WlSeat) {
+    /// Takes a seat as the window's if it has none, and what the seat has
+    /// for the selections and for drags, and its keyboard and pointer. A
+    /// seat has the first whether or not it has the others. With it the
+    /// window can keep the selections, which the server is told once.
+    /// Returns whether the seat is the window's.
+    fn take_seat(&mut self, qh: &QueueHandle<Self>, seat: &wl_seat::WlSeat) -> bool {
+        if self.seat.get_or_insert_with(|| seat.clone()) != seat {
+            return false;
+        }
+        let info = self.seat_state.info(seat);
+        if info.as_ref().is_some_and(|info| info.has_keyboard) && self.keyboard.is_none() {
+            // Held keys repeat at the compositor's rate through this callback.
+            let repeat = Box::new(
+                |app: &mut App, _: &wl_keyboard::WlKeyboard, event: KeyEvent| {
+                    app.key(&event);
+                },
+            );
+            self.keyboard = self
+                .seat_state
+                .get_keyboard_with_repeat(qh, seat, None, self.loop_handle.clone(), repeat)
+                .ok();
+        }
+        if info.as_ref().is_some_and(|info| info.has_pointer) && self.pointer.is_none() {
+            self.pointer = self.seat_state.get_pointer(qh, seat).ok();
+        }
         let kept = self.control_watches() || self.data_device.is_some();
         if let Some(control) = &mut self.data_control {
             control.seat(seat, qh);
@@ -294,6 +318,30 @@ impl App {
         if !kept && (self.control_watches() || self.data_device.is_some()) {
             self.send_msg(ClientMsg::OwnsClipboard);
         }
+        true
+    }
+
+    /// Lets go of all that was taken of the window's seat, which is gone.
+    fn leave_seat(&mut self) {
+        self.seat = None;
+        if let Some(keyboard) = self.keyboard.take() {
+            keyboard.release();
+        }
+        if let Some(pointer) = self.pointer.take() {
+            pointer.release();
+        }
+        self.leave_selections();
+        if let Some(control) = &mut self.data_control {
+            control.leave();
+        }
+        self.data_device = None;
+        self.primary_device = None;
+        // What its pointer and its drags were doing is over.
+        self.press = None;
+        self.dragging = None;
+        self.drag = Drag::default();
+        self.drag_out = DragOut::default();
+        self.modifiers = Modifiers::default();
     }
 
     /// The cell of the frame that a place of the surface, in surface units,
@@ -603,6 +651,7 @@ fn run() -> Result<ExitCode> {
         shm,
         window,
         viewport,
+        seat: None,
         keyboard: None,
         pointer: None,
         data_control: DataControl::bind(&globals, &qh),
@@ -781,23 +830,9 @@ impl SeatHandler for App {
         _: &WaylandConnection,
         qh: &QueueHandle<Self>,
         seat: wl_seat::WlSeat,
-        capability: Capability,
+        _: Capability,
     ) {
-        if capability == Capability::Keyboard && self.keyboard.is_none() {
-            // Held keys repeat at the compositor's rate through this callback.
-            let repeat = Box::new(
-                |app: &mut App, _: &wl_keyboard::WlKeyboard, event: KeyEvent| {
-                    app.key(&event);
-                },
-            );
-            self.keyboard = self
-                .seat_state
-                .get_keyboard_with_repeat(qh, &seat, None, self.loop_handle.clone(), repeat)
-                .ok();
-        }
-        if capability == Capability::Pointer && self.pointer.is_none() {
-            self.pointer = self.seat_state.get_pointer(qh, &seat).ok();
-        }
+        // Which looks at what the seat has now.
         self.take_seat(qh, &seat);
     }
 
@@ -805,9 +840,12 @@ impl SeatHandler for App {
         &mut self,
         _: &WaylandConnection,
         _: &QueueHandle<Self>,
-        _: wl_seat::WlSeat,
+        seat: wl_seat::WlSeat,
         capability: Capability,
     ) {
+        if self.seat.as_ref() != Some(&seat) {
+            return;
+        }
         if capability == Capability::Keyboard
             && let Some(keyboard) = self.keyboard.take()
         {
@@ -820,7 +858,23 @@ impl SeatHandler for App {
         }
     }
 
-    fn remove_seat(&mut self, _: &WaylandConnection, _: &QueueHandle<Self>, _: wl_seat::WlSeat) {}
+    fn remove_seat(
+        &mut self,
+        _: &WaylandConnection,
+        qh: &QueueHandle<Self>,
+        seat: wl_seat::WlSeat,
+    ) {
+        if self.seat.as_ref() != Some(&seat) {
+            return;
+        }
+        // The window goes on with another seat, if there is one.
+        self.leave_seat();
+        for other in self.seat_state.seats().collect::<Vec<_>>() {
+            if other != seat && self.take_seat(qh, &other) {
+                break;
+            }
+        }
+    }
 }
 
 /// How many lines one notch of a mouse wheel scrolls.

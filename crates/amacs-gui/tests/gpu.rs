@@ -392,3 +392,23 @@ fn the_gpu_draws_subpixels_as_the_cpu_does() {
     pair.keys("C-x 2");
     pair.check("two panes per subpixel");
 }
+
+#[test]
+fn a_picture_larger_than_the_gpu_makes_is_said_not_to_fit() {
+    let gpu = match Gpu::offscreen() {
+        Ok(gpu) => gpu,
+        Err(error) => {
+            eprintln!("skipped: {error:#}");
+            return;
+        }
+    };
+    assert!(gpu.fits(1920, 1080));
+    // No GPU makes a texture of a million pixels a side.
+    assert!(!gpu.fits(1_000_000, 10));
+    assert!(!gpu.fits(10, 1_000_000));
+    // And the device was asked for as much as the GPU has: what a device
+    // is given unasked, 8192 a side, is less than a wide screen at a
+    // scale of two.
+    assert!(gpu.fits(8192, 8192));
+    assert_eq!(gpu.failure(), None);
+}

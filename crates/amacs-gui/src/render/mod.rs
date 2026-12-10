@@ -156,6 +156,12 @@ impl<B: Backend> Renderer<B> {
         self.scene.set_stale();
     }
 
+    /// Takes the picture as not shown: the next paint draws everything.
+    /// For when what was painted did not get to the screen.
+    pub fn repaint_all(&mut self) {
+        self.scene.set_stale();
+    }
+
     /// Draws text for a screen whose pixels have their parts in this order,
     /// or in shades of grey for `None`.
     pub fn with_subpixel(mut self, order: SubpixelOrder) -> Self {

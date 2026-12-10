@@ -588,8 +588,15 @@ impl Gpu {
         } else {
             wgpu::Features::empty()
         };
+        // A picture as large as this GPU can make, which may be more than
+        // a device is given unasked: a window on a large screen is one.
+        let required_limits = wgpu::Limits {
+            max_texture_dimension_2d: adapter.limits().max_texture_dimension_2d,
+            ..wgpu::Limits::default()
+        };
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             required_features,
+            required_limits,
             ..wgpu::DeviceDescriptor::default()
         }))
         .context("the GPU cannot be used")?;
@@ -837,6 +844,12 @@ impl Gpu {
     /// What went wrong with the GPU since it was set up, if anything did.
     /// What it has drawn since is not to be trusted, and it is not to be
     /// drawn with any more.
+    /// Whether a picture of this size is one that the GPU can make. A
+    /// larger one is not drawn right: whoever draws uses the CPU for it.
+    pub fn fits(&self, width: u32, height: u32) -> bool {
+        width <= self.max_side && height <= self.max_side
+    }
+
     pub fn failure(&self) -> Option<String> {
         self.failure
             .lock()
@@ -1213,8 +1226,9 @@ fn push(out: &mut Vec<f32>, rect: [f32; 4], uv: [f32; 4], color: [f32; 4], kind:
 
 impl Backend for Gpu {
     fn resize(&mut self, width: u32, height: u32) {
-        // A window larger than the GPU's largest texture is drawn up to
-        // there: asking for more is an error that ends the program.
+        // A size beyond the GPU's largest texture is not asked for, which
+        // would be an error that ends the program. Who draws looks at
+        // `fits` first and does not come here with one.
         let (width, height) = (width.min(self.max_side), height.min(self.max_side));
         self.width = width;
         self.height = height;
