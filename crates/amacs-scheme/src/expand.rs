@@ -10,6 +10,8 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
+use crate::builtins::float_bits;
+use crate::builtins::numbers::same_ratio;
 use crate::compile::Scope;
 use crate::error::Error;
 use crate::module::Module;
@@ -324,13 +326,19 @@ impl Macro {
             ),
             (Datum::Bool(a), Datum::Bool(b)) => a == b,
             (Datum::Int(a), Datum::Int(b)) => a == b,
-            (Datum::Float(a), Datum::Float(b)) => a == b,
+            // Numbers as `equal?` has them: the two zeros are two, and
+            // what is not a number is one.
+            (Datum::Float(a), Datum::Float(b)) => float_bits(*a) == float_bits(*b),
             (Datum::Char(a), Datum::Char(b)) => a == b,
             (Datum::Str(a), Datum::Str(b)) => a == b,
             (Datum::Keyword(a), Datum::Keyword(b)) => a == b,
             (Datum::Bytevector(a), Datum::Bytevector(b)) => a == b,
-            (Datum::Exact(a), Datum::Exact(b)) => a == b,
-            (Datum::Complex(a, b), Datum::Complex(c, d)) => a == c && b == d,
+            // Not by the library's `==`, which calls itself once for each
+            // term that two fractions near each other share.
+            (Datum::Exact(a), Datum::Exact(b)) => same_ratio(a, b),
+            (Datum::Complex(a, b), Datum::Complex(c, d)) => {
+                float_bits(*a) == float_bits(*c) && float_bits(*b) == float_bits(*d)
+            }
             _ => false,
         }
     }

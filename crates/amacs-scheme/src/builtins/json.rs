@@ -12,6 +12,7 @@
 use std::fmt::Write;
 
 use super::text;
+use crate::deep;
 use crate::error::Error;
 use crate::value::{Object, Value};
 use crate::vm::Core;
@@ -40,7 +41,7 @@ pub(crate) fn install(core: &mut Core) {
          symbol null as null, #t and #f as true and false.",
         |core, args| {
             let mut out = String::new();
-            to_json(core, args[0], &mut out)?;
+            to_json(core, args[0], &mut out, 0)?;
             Ok(core.string(out))
         },
     );
@@ -77,7 +78,20 @@ fn from_json(core: &mut Core, value: &serde_json::Value) -> Value {
     }
 }
 
-fn to_json(core: &Core, value: Value, out: &mut String) -> Result<(), Error> {
+/// How deep arrays and objects may be within each other. Data that holds
+/// itself has no end, and is stopped here as well.
+const DEPTH_MAX: usize = 1000;
+
+fn to_json(core: &Core, value: Value, out: &mut String, depth: usize) -> Result<(), Error> {
+    if depth > DEPTH_MAX {
+        return Err(Error::new(format!(
+            "json-encode: the data is nested more than {DEPTH_MAX} deep, or holds itself"
+        )));
+    }
+    deep(|| to_json_here(core, value, out, depth))
+}
+
+fn to_json_here(core: &Core, value: Value, out: &mut String, depth: usize) -> Result<(), Error> {
     match value {
         Value::Bool(true) => out.push_str("true"),
         Value::Bool(false) => out.push_str("false"),
@@ -103,11 +117,11 @@ fn to_json(core: &Core, value: Value, out: &mut String) -> Result<(), Error> {
                     if i > 0 {
                         out.push(',');
                     }
-                    to_json(core, *item, out)?;
+                    to_json(core, *item, out, depth + 1)?;
                 }
                 out.push(']');
             }
-            Some(Object::Pair(_, _)) => emit_object(core, value, out)?,
+            Some(Object::Pair(_, _)) => emit_object(core, value, out, depth)?,
             _ => return Err(cannot_encode(core, value)),
         },
         _ => return Err(cannot_encode(core, value)),
@@ -115,7 +129,7 @@ fn to_json(core: &Core, value: Value, out: &mut String) -> Result<(), Error> {
     Ok(())
 }
 
-fn emit_object(core: &Core, value: Value, out: &mut String) -> Result<(), Error> {
+fn emit_object(core: &Core, value: Value, out: &mut String, depth: usize) -> Result<(), Error> {
     let entries = core
         .list_to_vec(value)
         .ok_or_else(|| Error::new("json-encode: an object must be a proper list of pairs"))?;
@@ -137,7 +151,7 @@ fn emit_object(core: &Core, value: Value, out: &mut String) -> Result<(), Error>
             }
         }
         out.push(':');
-        to_json(core, field, out)?;
+        to_json(core, field, out, depth + 1)?;
     }
     out.push('}');
     Ok(())

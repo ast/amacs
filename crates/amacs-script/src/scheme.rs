@@ -40,8 +40,25 @@ impl Foreign for ForeignMarker {
     }
 }
 
+/// How deep lists and vectors may be within each other in what the editor
+/// is given. Data that holds itself has no end, and is stopped here too.
+const DEPTH_MAX: usize = 1000;
+
 /// A Scheme value as the editor sees it.
 fn from_scheme(core: &Core, value: Scheme) -> Result<Value, Error> {
+    from_scheme_at(core, value, 0)
+}
+
+fn from_scheme_at(core: &Core, value: Scheme, depth: usize) -> Result<Value, Error> {
+    if depth > DEPTH_MAX {
+        return Err(Error::new(format!(
+            "the editor cannot use data that is nested more than {DEPTH_MAX} deep, or that holds itself"
+        )));
+    }
+    amacs_scheme::deep(|| from_scheme_here(core, value, depth))
+}
+
+fn from_scheme_here(core: &Core, value: Scheme, depth: usize) -> Result<Value, Error> {
     Ok(match value {
         Scheme::Void => Value::Void,
         Scheme::Nil => Value::List(Vec::new()),
@@ -68,14 +85,14 @@ fn from_scheme(core: &Core, value: Scheme) -> Result<Value, Error> {
                 Value::List(
                     items
                         .into_iter()
-                        .map(|item| from_scheme(core, item))
+                        .map(|item| from_scheme_at(core, item, depth + 1))
                         .collect::<Result<_, _>>()?,
                 )
             }
             Some(Object::Vector(items)) => Value::List(
                 items
                     .iter()
-                    .map(|item| from_scheme(core, *item))
+                    .map(|item| from_scheme_at(core, *item, depth + 1))
                     .collect::<Result<_, _>>()?,
             ),
             _ if core.is_procedure(value) => Value::Func(ScriptFn(Rc::new(core.root(value)))),

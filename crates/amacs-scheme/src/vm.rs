@@ -12,7 +12,7 @@ use crate::codegen::{Intrinsics, generate};
 use crate::compile::{Compiler, Keywords, SPECIAL_FORMS, Special};
 use crate::error::{Error, Report, TraceFrame};
 use crate::expand::{Macro, Names};
-use crate::fiber::{Cleanup, Fiber, FiberState, Frame, Handler, Takes};
+use crate::fiber::{Cleanup, FIBERS_MAX, Fiber, FiberState, Frame, Handler, Takes};
 use crate::heap::Heap;
 use crate::module::Module;
 use crate::reader::read_next;
@@ -1448,6 +1448,15 @@ impl Vm {
                     )
                     .with_irritants(vec![coroutine]));
                 };
+                if self.fiber.depth >= FIBERS_MAX {
+                    // It was taken out to run: it waits again.
+                    let state = child.state;
+                    self.retire(child, state);
+                    return Err(Error::new(format!(
+                        "coroutine-resume: more than {FIBERS_MAX} coroutines wait for each other"
+                    )));
+                }
+                child.depth = self.fiber.depth + 1;
                 self.fiber.stack.truncate(slot);
                 let started = child.state == FiberState::Suspended;
                 child.state = FiberState::Running;

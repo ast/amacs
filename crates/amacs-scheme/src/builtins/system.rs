@@ -309,7 +309,7 @@ pub(super) fn install(core: &mut Core) {
     let controls = [
         (
             "apply",
-            1,
+            2,
             None,
             Control::Apply,
             "(apply procedure arg ... list) Calls the procedure with the args and the items of the list as arguments.",

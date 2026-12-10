@@ -11,7 +11,9 @@ mod text;
 
 use crate::deep;
 use crate::error::Error;
-use crate::value::{KeyRef, Object, Symbol, Value};
+use std::collections::HashSet;
+
+use crate::value::{Handle, KeyRef, Object, Symbol, Value};
 use crate::vm::Core;
 
 pub(crate) type Outcome = Result<Value, Error>;
@@ -177,33 +179,79 @@ pub(crate) fn eqv_in(core: &Core, a: Value, b: Value) -> bool {
     }
 }
 
-/// `equal?`: the same structure with the same contents.
-pub(crate) fn equal(core: &Core, mut a: Value, mut b: Value) -> bool {
-    loop {
-        if eqv_in(core, a, b) {
-            return true;
+/// `equal?`: the same structure with the same contents. It ends also for
+/// data that holds itself: two such are equal if no walk through both
+/// finds a difference.
+pub(crate) fn equal(core: &Core, a: Value, b: Value) -> bool {
+    Equal {
+        core,
+        steps: 0,
+        met: None,
+    }
+    .same(a, b)
+}
+
+/// How many pairs and vectors `equal?` compares before it begins to keep
+/// those that it has met. Data that does not hold itself is seldom larger,
+/// and pays nothing for the data that does.
+const EQUAL_UNKEPT: usize = 100_000;
+
+struct Equal<'a> {
+    core: &'a Core,
+    steps: usize,
+    /// The objects that were set side by side, once there have been many.
+    /// Two that are met again are in a circle, and are the same as far as
+    /// that walk can tell.
+    met: Option<HashSet<(Handle, Handle)>>,
+}
+
+impl Equal<'_> {
+    /// Whether two objects with parts were side by side before.
+    fn met_before(&mut self, a: Value, b: Value) -> bool {
+        self.steps += 1;
+        if self.steps < EQUAL_UNKEPT {
+            return false;
         }
-        let (Some(left), Some(right)) = (core.object(a), core.object(b)) else {
+        let (Value::Obj(a), Value::Obj(b)) = (a, b) else {
             return false;
         };
-        match (left, right) {
-            (Object::Str(left), Object::Str(right)) => return left == right,
-            (Object::Bytevector(left), Object::Bytevector(right)) => return left == right,
-            (Object::Pair(car_a, cdr_a), Object::Pair(car_b, cdr_b)) => {
-                if !deep(|| equal(core, *car_a, *car_b)) {
-                    return false;
+        !self.met.get_or_insert_with(HashSet::new).insert((a, b))
+    }
+
+    fn same(&mut self, mut a: Value, mut b: Value) -> bool {
+        let core = self.core;
+        loop {
+            if eqv_in(core, a, b) {
+                return true;
+            }
+            let (Some(left), Some(right)) = (core.object(a), core.object(b)) else {
+                return false;
+            };
+            match (left, right) {
+                (Object::Str(left), Object::Str(right)) => return left == right,
+                (Object::Bytevector(left), Object::Bytevector(right)) => return left == right,
+                (Object::Pair(car_a, cdr_a), Object::Pair(car_b, cdr_b)) => {
+                    if self.met_before(a, b) {
+                        return true;
+                    }
+                    if !deep(|| self.same(*car_a, *car_b)) {
+                        return false;
+                    }
+                    a = *cdr_a;
+                    b = *cdr_b;
                 }
-                a = *cdr_a;
-                b = *cdr_b;
+                (Object::Vector(left), Object::Vector(right)) => {
+                    if self.met_before(a, b) {
+                        return true;
+                    }
+                    return left.len() == right.len()
+                        && left
+                            .iter()
+                            .zip(right)
+                            .all(|(a, b)| deep(|| self.same(*a, *b)));
+                }
+                _ => return false,
             }
-            (Object::Vector(left), Object::Vector(right)) => {
-                return left.len() == right.len()
-                    && left
-                        .iter()
-                        .zip(right)
-                        .all(|(a, b)| deep(|| equal(core, *a, *b)));
-            }
-            _ => return false,
         }
     }
 }

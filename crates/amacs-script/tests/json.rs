@@ -87,3 +87,23 @@ fn it_round_trips_a_request() {
         "0"
     );
 }
+
+#[test]
+fn data_that_holds_itself_is_an_error_to_the_editor() {
+    let mut h = h();
+    // Every argument of a primitive of the editor is looked into.
+    let result = h.eval(
+        "(define v (vector 0)) (vector-set! v 0 v)
+         (guard (e (#t (error-object-message e))) (insert v))",
+    );
+    assert!(result.contains("nested more than 1000 deep"), "{result}");
+    let result = h.eval(
+        "(define a (list 1)) (set-car! a a)
+         (guard (e (#t (error-object-message e))) (insert a))",
+    );
+    assert!(result.contains("nested more than 1000 deep"), "{result}");
+    assert!(
+        h.eval("(guard (e (#t 'caught)) (json-encode v))")
+            .contains("caught")
+    );
+}

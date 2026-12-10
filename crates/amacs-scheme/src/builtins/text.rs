@@ -548,7 +548,7 @@ pub(super) fn install(core: &mut Core) {
             "(string-pad-left string n [char]) (string-pad-right string n [char]) The string made n chars long, by padding or cutting on that side.",
             move |core, args| {
                 let chars: Vec<char> = text(core, name, args[0])?.chars().collect();
-                let width = index(core, name, args[1])?;
+                let width = room(core, name, args[1], size_of::<char>())?;
                 let fill = args.get(2).map_or(Ok(' '), |arg| character(core, name, *arg))?;
                 let padding = std::iter::repeat_n(fill, width.saturating_sub(chars.len()));
                 let padded: String = if left {

@@ -38,8 +38,9 @@ pub use vm::{Carried, Core, Outcome, Rooted, Vm};
 pub(crate) const PRELUDE: &str = include_str!("prelude.scm");
 
 /// Runs something that may recurse deeply, on more stack if what is left is
-/// little. Source code and data can be nested without limit.
-pub(crate) fn deep<R>(run: impl FnOnce() -> R) -> R {
+/// little. Source code and data can be nested without limit. For the
+/// program that embeds the interpreter too, where it walks into data.
+pub fn deep<R>(run: impl FnOnce() -> R) -> R {
     stacker::maybe_grow(128 * 1024, 2 * 1024 * 1024, run)
 }
 

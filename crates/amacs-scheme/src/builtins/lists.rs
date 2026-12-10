@@ -25,11 +25,17 @@ fn member(
     same: fn(&Core, Value, Value) -> bool,
 ) -> Outcome {
     let mut rest = args[1];
+    let mut left = core.heap.len();
     while let Some((car, cdr)) = core.as_pair(rest) {
         if same(core, args[0], car) {
             return Ok(rest);
         }
         rest = cdr;
+        // More pairs than there are objects: the list goes round.
+        let Some(fewer) = left.checked_sub(1) else {
+            break;
+        };
+        left = fewer;
     }
     match rest {
         Value::Nil => Ok(Value::Bool(false)),
@@ -37,14 +43,47 @@ fn member(
     }
 }
 
+/// How many steps along a list a count asks for, when the list may go
+/// round: the same place is reached by the steps that are left over after
+/// whole turns. A list that ends is not as long as the count if the count
+/// is more than the objects there are, and the walk finds that out within
+/// that many steps.
+fn turns(core: &Core, list: Value, count: usize) -> usize {
+    let most = core.heap.len();
+    if count <= most {
+        return count;
+    }
+    // Where the circle starts and how long it is, by walking: a list that
+    // ends is found too short by the caller.
+    let mut seen = std::collections::HashMap::new();
+    let mut rest = list;
+    let mut at = 0;
+    while let Value::Obj(handle) = rest
+        && let Some((_, cdr)) = core.as_pair(rest)
+    {
+        if let Some(first) = seen.insert(handle, at) {
+            let circle = at - first;
+            return first + (count - first) % circle;
+        }
+        rest = cdr;
+        at += 1;
+    }
+    at + 1
+}
+
 fn assoc(core: &Core, who: &str, args: &[Value], same: fn(&Core, Value, Value) -> bool) -> Outcome {
     let mut rest = args[1];
+    let mut left = core.heap.len();
     while let Some((entry, cdr)) = core.as_pair(rest) {
         let (key, _) = pair(core, who, entry)?;
         if same(core, args[0], key) {
             return Ok(entry);
         }
         rest = cdr;
+        let Some(fewer) = left.checked_sub(1) else {
+            break;
+        };
+        left = fewer;
     }
     match rest {
         Value::Nil => Ok(Value::Bool(false)),
@@ -298,7 +337,10 @@ pub(super) fn install(core: &mut Core) {
         "(list-tail list k) The list without its first k items.",
         |core, args| {
             let mut rest = args[0];
-            for _ in 0..index(core, "list-tail", args[1])? {
+            // A list has no more pairs than there are objects, unless it
+            // goes round, and then one turn says as much as many.
+            let count = index(core, "list-tail", args[1])?;
+            for _ in 0..turns(core, args[0], count) {
                 rest = pair(core, "list-tail", rest)
                     .map_err(|_| Error::new("list-tail: the list is too short"))?
                     .1;
@@ -313,7 +355,8 @@ pub(super) fn install(core: &mut Core) {
         "(list-ref list k) Item number k, counting from zero.",
         |core, args| {
             let mut rest = args[0];
-            for _ in 0..index(core, "list-ref", args[1])? {
+            let count = index(core, "list-ref", args[1])?;
+            for _ in 0..turns(core, args[0], count) {
                 rest = core
                     .as_pair(rest)
                     .ok_or_else(|| Error::new("list-ref: the list is too short"))?
@@ -333,10 +376,15 @@ pub(super) fn install(core: &mut Core) {
         |core, args| {
             let mut rest = args[0];
             pair(core, "last-pair", rest)?;
+            let mut left = core.heap.len();
             while let Some((_, cdr)) = core.as_pair(rest)
                 && core.as_pair(cdr).is_some()
             {
                 rest = cdr;
+                let Some(fewer) = left.checked_sub(1) else {
+                    return Err(wrong(core, "last-pair", "a list that ends", args[0]));
+                };
+                left = fewer;
             }
             Ok(rest)
         },

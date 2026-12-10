@@ -103,7 +103,15 @@ pub struct Fiber {
     /// For code that waits for the host, those of the fibers that resumed
     /// it are here too.
     pub bindings: Vec<(Value, Value)>,
+    /// How many fibers wait for this one, each for the next: the length
+    /// of the chain of parents.
+    pub depth: usize,
 }
+
+/// How many coroutines may wait for each other at most. The limit on
+/// calls is for one fiber, and coroutines that each resume a new one
+/// would else go on until the memory ends.
+pub const FIBERS_MAX: usize = 10_000;
 
 impl Fiber {
     pub fn new() -> Self {
@@ -116,10 +124,20 @@ impl Fiber {
             object: None,
             binding_base: 0,
             bindings: Vec::new(),
+            depth: 0,
         }
     }
 
+    /// Marks what this fiber and those that wait for it hold.
     pub fn mark(&self, marker: &mut Marker) {
+        let mut fiber = Some(self);
+        while let Some(this) = fiber {
+            this.mark_own(marker);
+            fiber = this.parent.as_deref();
+        }
+    }
+
+    fn mark_own(&self, marker: &mut Marker) {
         marker.values(&self.stack);
         for frame in &self.frames {
             marker.handle(frame.closure);
@@ -135,8 +153,16 @@ impl Fiber {
             marker.value(*parameter);
             marker.value(*value);
         }
-        if let Some(parent) = &self.parent {
-            parent.mark(marker);
+    }
+}
+
+impl Drop for Fiber {
+    /// Lets go of the fibers that wait for this one in a loop: a long
+    /// chain of them dropped each by the one before is a call for each.
+    fn drop(&mut self) {
+        let mut parent = self.parent.take();
+        while let Some(mut fiber) = parent {
+            parent = fiber.parent.take();
         }
     }
 }
