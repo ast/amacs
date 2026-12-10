@@ -12,10 +12,12 @@
 
 (define (dynamic-wind before thunk after)
   "Calls before, thunk and after, in that order, and returns what thunk
-returned. After is called also if thunk is left by an error or an escape."
+returned. After is called also if thunk is left by an error or an escape:
+when it is left, and not when something is raised that a handler of
+with-exception-handler may still return from."
   (before)
-  (let ((results (%call-with-catch
-                  (lambda (raised) (after) (raise raised))
+  (let ((results (%call-with-wind
+                  after
                   (lambda () (%values->list (thunk))))))
     (after)
     (apply values results)))
@@ -30,11 +32,9 @@ returned. After is called also if thunk is left by an error or an escape."
 return at once, with the arguments it was given. It only works while this
 call is in progress; coroutines cover the other uses of continuations."
   (let ((tag (list 'escape)))
-    (%call-with-catch
-     (lambda (raised)
-       (if (and (%escape? raised) (eq? (%escape-tag raised) tag))
-           (apply values (%escape-value raised))
-           (raise raised)))
+    (%call-with-escape
+     tag
+     (lambda (raised) (apply values (%escape-value raised)))
      (lambda ()
        (receiver (lambda results (raise (%make-escape tag results))))))))
 

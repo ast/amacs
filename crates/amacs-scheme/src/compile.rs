@@ -1934,17 +1934,10 @@ impl<'a> Compiler<'a> {
                     let raised = compiler.expr(&variable, inner)?;
                     Ok(compiler.call_global("raise", vec![raised], span))
                 };
+                // An escape is on its way somewhere else and does not come
+                // here: the catch takes errors only.
                 let unhandled = raise_again(compiler)?;
-                let passing = raise_again(compiler)?;
-                let clauses = compiler.cond(clauses, inner, form, Some(unhandled))?;
-                // An escape is on its way somewhere else: not for the clauses.
-                let raised = compiler.expr(&variable, inner)?;
-                let is_escape = compiler.call_global("%escape?", vec![raised], span);
-                Ok(Expr::If(
-                    Box::new(is_escape),
-                    Box::new(passing),
-                    Box::new(clauses),
-                ))
+                compiler.cond(clauses, inner, form, Some(unhandled))
             },
         )?;
         let thunk = self.thunk(body, env, span)?;

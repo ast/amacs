@@ -14,19 +14,12 @@ pub enum Cleanup {
     None,
     /// The call was the body of a handler form: take its handler off.
     PopHandler,
-    /// The call was a handler running.
-    RestoreHandlers(Box<Restore>),
-}
-
-/// What to do when a handler returns.
-#[derive(Debug, Clone)]
-pub struct Restore {
-    /// The handlers that were set aside while it ran, to put back. Its
-    /// value is then the value of the `raise-continuable` that called it.
-    pub handlers: Vec<Handler>,
-    /// What was raised, if that cannot be continued from: it goes on to
-    /// the next handler instead.
-    pub reraise: Option<Value>,
+    /// The call was a handler that was given what cannot be continued
+    /// from: when it returns, that goes on to the handlers outside it.
+    Reraise(Value),
+    /// The call was what a `dynamic-wind` does on the way out of
+    /// something raised, which goes on leaving when the call returns.
+    Leave(Value),
 }
 
 /// A call in progress.
@@ -42,19 +35,44 @@ pub struct Frame {
     pub cleanup: Cleanup,
 }
 
-/// Something that takes an error.
+/// What a call that catches takes of what is raised.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Takes {
+    /// Everything but escapes, as `guard` does.
+    Errors,
+    /// The escape with this tag, as the call of `call/cc` that made the
+    /// escape procedure does.
+    Escape(Value),
+}
+
+/// Something that is in force while a call is in progress, and that what
+/// is raised meets on its way out, innermost first.
 #[derive(Debug, Clone)]
 pub enum Handler {
-    /// Unwind to a call and call a procedure with the error there.
+    /// Unwind to a call and call a procedure with what was raised there.
     Catch {
         /// Number of frames to keep.
         frames: usize,
         /// Where on the stack the result goes.
         slot: usize,
         handler: Value,
+        takes: Takes,
     },
     /// Call a procedure with the error where it was raised.
     Procedure(Value),
+    /// A procedure of `with-exception-handler` is running, the one at
+    /// this place in the list. It and the handlers after it are not for
+    /// the errors of its own code, which go to those before it. Nothing
+    /// is unwound while it runs: what the code that raised had set up is
+    /// still there, for it to return to or to leave.
+    Running(usize),
+    /// The body of a `dynamic-wind`: when the call is left by something
+    /// raised, `after` is called on the way. It takes nothing.
+    Wind {
+        frames: usize,
+        slot: usize,
+        after: Value,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -105,11 +123,8 @@ impl Fiber {
         marker.values(&self.stack);
         for frame in &self.frames {
             marker.handle(frame.closure);
-            if let Cleanup::RestoreHandlers(restore) = &frame.cleanup {
-                mark_handlers(&restore.handlers, marker);
-                if let Some(payload) = restore.reraise {
-                    marker.value(payload);
-                }
+            if let Cleanup::Reraise(payload) | Cleanup::Leave(payload) = &frame.cleanup {
+                marker.value(*payload);
             }
         }
         mark_handlers(&self.handlers, marker);
@@ -135,7 +150,16 @@ impl Default for Fiber {
 fn mark_handlers(handlers: &[Handler], marker: &mut Marker) {
     for handler in handlers {
         match handler {
-            Handler::Catch { handler, .. } | Handler::Procedure(handler) => marker.value(*handler),
+            Handler::Catch { handler, takes, .. } => {
+                marker.value(*handler);
+                if let Takes::Escape(tag) = takes {
+                    marker.value(*tag);
+                }
+            }
+            Handler::Procedure(handler) | Handler::Wind { after: handler, .. } => {
+                marker.value(*handler);
+            }
+            Handler::Running(_) => {}
         }
     }
 }

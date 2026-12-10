@@ -375,7 +375,21 @@ pub(super) fn install(core: &mut Core) {
             2,
             Some(2),
             Control::CallWithCatch,
-            "(%call-with-catch handler thunk) Calls thunk; if something is raised, leaves it and calls handler with what was raised.",
+            "(%call-with-catch handler thunk) Calls thunk; if something is raised that is no escape, leaves it and calls handler with what was raised.",
+        ),
+        (
+            "%call-with-escape",
+            3,
+            Some(3),
+            Control::CallWithEscape,
+            "(%call-with-escape tag handler thunk) Calls thunk; if the escape with that tag is raised, leaves it and calls handler with the escape.",
+        ),
+        (
+            "%call-with-wind",
+            2,
+            Some(2),
+            Control::CallWithWind,
+            "(%call-with-wind after thunk) Calls thunk; if something raised leaves it, calls after on the way out. Not if it returns.",
         ),
         (
             "with-exception-handler",

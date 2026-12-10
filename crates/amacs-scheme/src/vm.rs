@@ -12,7 +12,7 @@ use crate::codegen::{Intrinsics, generate};
 use crate::compile::{Compiler, Keywords, SPECIAL_FORMS, Special};
 use crate::error::{Error, Report, TraceFrame};
 use crate::expand::{Macro, Names};
-use crate::fiber::{Cleanup, Fiber, FiberState, Frame, Handler, Restore};
+use crate::fiber::{Cleanup, Fiber, FiberState, Frame, Handler, Takes};
 use crate::heap::Heap;
 use crate::module::Module;
 use crate::reader::read_next;
@@ -931,17 +931,99 @@ impl Vm {
     /// Finds the handler for something raised and arranges for it to be
     /// called.
     fn raise(&mut self, payload: Value, continuable: bool) -> Result<(), Error> {
-        let is_escape = matches!(self.core.object(payload), Some(Object::Escape(..)));
+        self.raise_on(payload, continuable, false)
+    }
+
+    /// The same for what is raised anew and, with `leaving`, for what is
+    /// on its way out of the code already. That has been by the handlers
+    /// that are called where the error is: only a call that catches it
+    /// is looked for, in this fiber.
+    fn raise_on(
+        &mut self,
+        payload: Value,
+        continuable: bool,
+        mut leaving: bool,
+    ) -> Result<(), Error> {
+        let escape = match self.core.object(payload) {
+            Some(Object::Escape(tag, _)) => Some(*tag),
+            _ => None,
+        };
         loop {
-            // An escape passes by the handlers that are only told of errors.
-            let found = self
-                .fiber
-                .handlers
+            // Who takes it, from the innermost out. An escape passes by
+            // all but the call that it is for. An error raised by a
+            // handler that is running passes by that handler and those
+            // inside it.
+            let handlers = &self.fiber.handlers;
+            let mut found = None;
+            let mut index = handlers.len();
+            while index > 0 {
+                index -= 1;
+                match &handlers[index] {
+                    Handler::Catch { takes, .. } => {
+                        let taken = match (takes, escape) {
+                            (Takes::Errors, None) => true,
+                            (Takes::Escape(tag), Some(raised)) => *tag == raised,
+                            _ => false,
+                        };
+                        if taken {
+                            found = Some(index);
+                            break;
+                        }
+                    }
+                    Handler::Procedure(_) if escape.is_none() && !leaving => {
+                        found = Some(index);
+                        break;
+                    }
+                    Handler::Running(place) if escape.is_none() && !leaving => {
+                        index = (*place).min(index);
+                    }
+                    _ => {}
+                }
+            }
+            let call1 = Value::Obj(self.core.call1);
+            if let Some(index) = found
+                && let Handler::Procedure(handler) = handlers[index]
+            {
+                // It is called where the error is, with nothing left:
+                // if it returns, the code that raised goes on, and what
+                // `dynamic-wind` does on the way out is not done before
+                // the code is in fact left.
+                self.fiber.handlers.push(Handler::Running(index));
+                self.fiber.stack.extend([call1, handler, payload]);
+                let base = self.fiber.stack.len() - 2;
+                let cleanup = if continuable {
+                    Cleanup::PopHandler
+                } else {
+                    Cleanup::Reraise(payload)
+                };
+                self.push_frame(self.core.call1, base, cleanup)?;
+                return Ok(());
+            }
+            // The code is left, as far as the call that catches, or all
+            // of it. The innermost `dynamic-wind` on the way is left
+            // first: its `after` is called where its body was, and then
+            // what was raised goes on from there.
+            let kept = found.map_or(0, |index| index + 1);
+            let wind = handlers[kept..]
                 .iter()
-                .rposition(|handler| match handler {
-                    Handler::Catch { .. } => true,
-                    Handler::Procedure(_) => !is_escape,
-                });
+                .rposition(|handler| matches!(handler, Handler::Wind { .. }))
+                .map(|index| kept + index);
+            if let Some(index) = wind
+                && let Handler::Wind {
+                    frames,
+                    slot,
+                    after,
+                } = handlers[index]
+            {
+                self.fiber.handlers.truncate(index);
+                self.fiber.frames.truncate(frames);
+                self.fiber.stack.truncate(slot);
+                self.fiber
+                    .stack
+                    .extend([Value::Obj(self.core.call0), after]);
+                self.push_frame(self.core.call0, slot + 1, Cleanup::Leave(payload))?;
+                return Ok(());
+            }
             let Some(index) = found else {
                 // Nobody in this fiber: on to the one that resumed it.
                 let Some(parent) = self.fiber.parent.take() else {
@@ -950,33 +1032,22 @@ impl Vm {
                 let done = std::mem::replace(&mut self.fiber, *parent);
                 self.core.unbind_from(done.binding_base);
                 self.retire(done, FiberState::Done);
+                leaving = false;
                 continue;
             };
-            let call1 = Value::Obj(self.core.call1);
-            match self.fiber.handlers[index].clone() {
-                Handler::Catch {
-                    frames,
-                    slot,
-                    handler,
-                } => {
-                    self.fiber.handlers.truncate(index);
-                    self.fiber.frames.truncate(frames);
-                    self.fiber.stack.truncate(slot);
-                    self.fiber.stack.extend([call1, handler, payload]);
-                    let base = self.fiber.stack.len() - 2;
-                    self.push_frame(self.core.call1, base, Cleanup::None)?;
-                }
-                Handler::Procedure(handler) => {
-                    // It runs with the handlers outside it in force.
-                    let handlers = self.fiber.handlers.split_off(index);
-                    self.fiber.stack.extend([call1, handler, payload]);
-                    let base = self.fiber.stack.len() - 2;
-                    let cleanup = Cleanup::RestoreHandlers(Box::new(Restore {
-                        handlers,
-                        reraise: (!continuable).then_some(payload),
-                    }));
-                    self.push_frame(self.core.call1, base, cleanup)?;
-                }
+            if let Handler::Catch {
+                frames,
+                slot,
+                handler,
+                ..
+            } = handlers[index]
+            {
+                self.fiber.handlers.truncate(index);
+                self.fiber.frames.truncate(frames);
+                self.fiber.stack.truncate(slot);
+                self.fiber.stack.extend([call1, handler, payload]);
+                let base = self.fiber.stack.len() - 2;
+                self.push_frame(self.core.call1, base, Cleanup::None)?;
             }
             return Ok(());
         }
@@ -1250,19 +1321,41 @@ impl Vm {
                 self.raise(payload, false)?;
                 Ok(Flow::Frame)
             }
-            Control::CallWithCatch | Control::WithExceptionHandler => {
-                let (handler, thunk) = (arg(self, 0), arg(self, 1));
-                self.fiber
-                    .handlers
-                    .push(if control == Control::CallWithCatch {
+            Control::CallWithCatch
+            | Control::CallWithEscape
+            | Control::CallWithWind
+            | Control::WithExceptionHandler => {
+                let frames = self.fiber.frames.len();
+                let (handler, thunk) = match control {
+                    Control::CallWithCatch => (
                         Handler::Catch {
-                            frames: self.fiber.frames.len(),
+                            frames,
                             slot,
-                            handler,
-                        }
-                    } else {
-                        Handler::Procedure(handler)
-                    });
+                            handler: arg(self, 0),
+                            takes: Takes::Errors,
+                        },
+                        arg(self, 1),
+                    ),
+                    Control::CallWithEscape => (
+                        Handler::Catch {
+                            frames,
+                            slot,
+                            handler: arg(self, 1),
+                            takes: Takes::Escape(arg(self, 0)),
+                        },
+                        arg(self, 2),
+                    ),
+                    Control::CallWithWind => (
+                        Handler::Wind {
+                            frames,
+                            slot,
+                            after: arg(self, 0),
+                        },
+                        arg(self, 1),
+                    ),
+                    _ => (Handler::Procedure(arg(self, 0)), arg(self, 1)),
+                };
+                self.fiber.handlers.push(handler);
                 self.call_guarded(slot, thunk, Cleanup::PopHandler)
             }
             Control::Suspend => {
@@ -1350,15 +1443,16 @@ impl Vm {
             Cleanup::PopHandler => {
                 self.fiber.handlers.pop();
             }
-            Cleanup::RestoreHandlers(restore) => match restore.reraise {
-                None => self.fiber.handlers.extend(restore.handlers),
-                // The handler did not deal with the error by leaving, so
-                // the error goes on to the handlers outside it.
-                Some(payload) => {
-                    self.raise(payload, false)?;
-                    return Ok(None);
-                }
-            },
+            // The handler did not deal with the error by leaving, so
+            // the error goes on to the handlers outside it.
+            Cleanup::Reraise(payload) => {
+                self.raise(payload, false)?;
+                return Ok(None);
+            }
+            Cleanup::Leave(payload) => {
+                self.raise_on(payload, false, true)?;
+                return Ok(None);
+            }
         }
         if !self.fiber.frames.is_empty() {
             self.fiber.stack.push(result);

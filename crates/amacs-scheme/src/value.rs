@@ -119,6 +119,10 @@ pub enum Control {
     /// Hand control to the program that embeds the interpreter.
     Suspend,
     CallWithCatch,
+    /// Call a thunk and catch the escape with a tag.
+    CallWithEscape,
+    /// Call a thunk as the body of a `dynamic-wind`.
+    CallWithWind,
     WithExceptionHandler,
 }
 

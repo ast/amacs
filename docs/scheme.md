@@ -59,6 +59,15 @@ The dialect is R7RS-small with these differences:
 - `call/cc` gives an escape procedure: it works while the call that made it
   is in progress. Coroutines (`make-coroutine`, `coroutine-resume`, `yield`)
   cover what full continuations are otherwise used for.
+- A handler of `with-exception-handler` is called where the error is, with
+  nothing left yet: after `raise-continuable` the code goes on with what
+  the handler returned, also inside `dynamic-wind`, `parameterize` and
+  `call/cc`. What `dynamic-wind` does on the way out is done when the code
+  is in fact left: by an escape, by `guard`, or by an error that nobody
+  takes. A handler that returns from what `raise` or `error` raised does
+  not end it: the error goes on to the handlers outside. A `guard` none of
+  whose clauses apply raises again with `raise`, after its body is left,
+  so that cannot be continued from.
 - Strings cannot be changed in place, and positions in them count chars.
 - Ports read strings, bytevectors and files, and write to strings and
   bytevectors; a file is read whole when its port is opened, and there are

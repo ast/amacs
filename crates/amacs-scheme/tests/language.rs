@@ -2365,3 +2365,145 @@ fn long_fractions_are_in_lowest_terms_and_do_not_take_long() {
     )]);
     assert!(start.elapsed() < std::time::Duration::from_secs(5));
 }
+
+#[test]
+fn what_is_raised_leaves_nothing_before_a_handler_has_dealt_with_it() {
+    check(&[
+        // A handler that returns lets the code go on inside dynamic-wind,
+        // whose way out is taken once, at the end.
+        (
+            "(let ((log '()))
+               (define (note x) (set! log (cons x log)))
+               (let ((v (with-exception-handler
+                         (lambda (e) (note 'handler) 10)
+                         (lambda ()
+                           (dynamic-wind (lambda () (note 'before))
+                                         (lambda () (+ 1 (raise-continuable 'oops)))
+                                         (lambda () (note 'after)))))))
+                 (list v (reverse log))))",
+            "(11 (before handler after))",
+        ),
+        // The handler runs where the error is: the parameter has the
+        // value of that place, and the code goes on with it.
+        (
+            "(define p (make-parameter 1))
+             (list (with-exception-handler
+                    (lambda (e) (* 10 (p)))
+                    (lambda () (parameterize ((p 2)) (+ (raise-continuable 'x) (p)))))
+                   (p))",
+            "(22 1)",
+        ),
+        (
+            "(with-exception-handler (lambda (e) 42)
+               (lambda () (call/cc (lambda (k) (+ 1 (raise-continuable 'x))))))",
+            "43",
+        ),
+        (
+            "(with-exception-handler (lambda (e) 1)
+               (lambda () (+ (raise-continuable 'a) (raise-continuable 'b))))",
+            "2",
+        ),
+        // A handler that leaves takes the way out of what is between.
+        (
+            "(let ((log '()))
+               (list (call/cc
+                      (lambda (k)
+                        (with-exception-handler
+                         (lambda (e) (k 'left))
+                         (lambda ()
+                           (dynamic-wind (lambda () #f)
+                                         (lambda () (raise 'x))
+                                         (lambda () (set! log (cons 'after log))))))))
+                     log))",
+            "(left (after))",
+        ),
+        // It may leave to a place inside the code that raised.
+        (
+            "(define inner #f)
+             (with-exception-handler
+              (lambda (e) (inner 5))
+              (lambda () (+ 1 (call/cc (lambda (k) (set! inner k) (raise 'x))))))",
+            "6",
+        ),
+        // One that returns from what cannot be continued: the error goes
+        // on, and the way out is taken after the handler has run.
+        (
+            "(let ((log '()))
+               (guard (e (#t (list e (reverse log))))
+                 (with-exception-handler
+                  (lambda (e) (set! log (cons 'handler log)))
+                  (lambda ()
+                    (dynamic-wind (lambda () #f)
+                                  (lambda () (raise 'x))
+                                  (lambda () (set! log (cons 'after log))))))))",
+            "(x (handler after))",
+        ),
+        // The innermost way out first.
+        (
+            "(let ((log '()))
+               (define (wind name thunk)
+                 (dynamic-wind (lambda () (set! log (cons (list 'in name) log)))
+                               thunk
+                               (lambda () (set! log (cons (list 'out name) log)))))
+               (guard (e (#t (list e (reverse log))))
+                 (wind 'a (lambda () (wind 'b (lambda () (error \"no\")))))))",
+            "(#<error \"no\"> ((in a) (in b) (out b) (out a)))",
+        ),
+        // An error of a handler's own code is for the handlers outside it.
+        (
+            "(with-exception-handler
+              (lambda (e) (if (eq? e 'second) 100 0))
+              (lambda ()
+                (with-exception-handler
+                 (lambda (e) (+ 1 (raise-continuable 'second)))
+                 (lambda () (+ 1000 (raise-continuable 'first))))))",
+            "1101",
+        ),
+        // What is raised on the way out takes the place of what was.
+        (
+            "(guard (e (#t e))
+               (dynamic-wind (lambda () #f) (lambda () (raise 'a)) (lambda () (raise 'b))))",
+            "b",
+        ),
+        // An escape is not an error for guard, and takes the way out.
+        (
+            "(let ((log '()))
+               (list (call/cc
+                      (lambda (k)
+                        (guard (e (#t 'caught))
+                          (dynamic-wind (lambda () #f)
+                                        (lambda () (k 'escaped))
+                                        (lambda () (set! log (cons 'after log)))))))
+                     log))",
+            "(escaped (after))",
+        ),
+        // Out of a coroutine, to who resumed it.
+        (
+            "(let* ((log '())
+                    (c (make-coroutine
+                        (lambda ()
+                          (dynamic-wind (lambda () #f)
+                                        (lambda () (yield 1) (error \"in there\"))
+                                        (lambda () (set! log (cons 'after log))))))))
+               (coroutine-resume c)
+               (list (guard (e (#t 'caught)) (coroutine-resume c)) log))",
+            "(caught (after))",
+        ),
+    ]);
+    // And when nobody takes it at all.
+    let mut vm = Vm::new();
+    let result = run_in(
+        &mut vm,
+        "(define log '())
+         (dynamic-wind (lambda () #f)
+                       (lambda () (dynamic-wind (lambda () #f)
+                                                (lambda () (error \"nobody\"))
+                                                (lambda () (set! log (cons 'inner log)))))
+                       (lambda () (set! log (cons 'outer log))))",
+    );
+    assert!(
+        result.starts_with("error") && result.contains("nobody"),
+        "{result}"
+    );
+    assert_eq!(run_in(&mut vm, "log"), "(outer inner)");
+}
