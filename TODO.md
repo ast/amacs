@@ -202,8 +202,11 @@ the ones that are still not there, the ones that need the core first.
         by which its windows know the newest of their own. What a program
         that keeps the clipboard puts back was tried with two servers in
         one sway, not with such a program.
-      - With no window there is no system clipboard, also in `amacs` on a
-        terminal and in a batch run. Pictures. Copies above 4 MiB.
+      - A terminal frame gives kills to its terminal (OSC 52) and is not
+        told what other programs copy. Tried in a pseudo-terminal, where
+        the sequence was seen, and not in a real terminal with a
+        clipboard behind it.
+      - Pictures. Copies above 4 MiB.
 - [ ] A menu at the pointer for `<mouse-3>`; the file manager uses the
       menu of keys under the echo area.
 - [ ] Mouse in the terminal frontend (only the Wayland client sends it).

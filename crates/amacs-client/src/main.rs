@@ -394,6 +394,15 @@ fn run_frame(connection: Connection) -> Result<ExitCode> {
     } = connection;
     let mut tty = Tty::new().context("cannot set up the terminal")?;
 
+    // A terminal takes the clipboard from the program that runs in it:
+    // this frame keeps it for the editor, as a window does, when it is
+    // the one that had input last. It cannot say what other programs
+    // copy, which a terminal tells only by pasting.
+    if amacs_tty::takes_selections() {
+        write_msg(&mut writer, &ClientMsg::OwnsClipboard)
+            .context("lost the connection to the server")?;
+    }
+
     // Input goes to the server from its own thread. It ends with the
     // process, or when the server stops listening.
     std::thread::spawn(move || {
@@ -407,6 +416,9 @@ fn run_frame(connection: Connection) -> Result<ExitCode> {
     loop {
         match read_msg::<_, ServerMsg>(&mut reader) {
             Ok(Some(ServerMsg::Draw(ops))) => tty.apply(&ops)?,
+            Ok(Some(ServerMsg::SetSelection { primary, text, .. })) => {
+                tty.set_selection(primary, text.as_deref())?;
+            }
             Ok(Some(ServerMsg::Exit { message, status })) => {
                 // Restore the terminal before printing to it.
                 drop(tty);

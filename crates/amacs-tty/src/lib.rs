@@ -83,6 +83,65 @@ pub fn read_event() -> io::Result<InputEvent> {
     }
 }
 
+/// How long the selection that a terminal is given may be, as the bytes
+/// that are sent for it: what xterm takes, and what Emacs sends at most.
+/// Terminals cut off or drop a longer one.
+pub const SELECTION_MAX: usize = 100_000;
+
+/// Bytes as the 64 chars that a terminal is sent its selection in.
+fn base64(bytes: &[u8]) -> Vec<u8> {
+    const CHARS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = Vec::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let group = chunk
+            .iter()
+            .enumerate()
+            .fold(0_u32, |group, (index, byte)| {
+                group | u32::from(*byte) << (16 - 8 * index)
+            });
+        for index in 0..4 {
+            // Three bytes are four chars; where bytes are missing at the
+            // end, the chars that would be of them alone are `=`.
+            out.push(if index <= chunk.len() {
+                CHARS[(group >> (18 - 6 * index) & 63) as usize]
+            } else {
+                b'='
+            });
+        }
+    }
+    out
+}
+
+/// What a terminal is sent to make a text the clipboard, or the primary
+/// selection if `primary`, or with no text to make it hold nothing: the
+/// escape sequence OSC 52, which terminals take from the program that
+/// runs in them, through ssh too. `None` if the text is longer than a
+/// terminal takes.
+pub fn selection_sequence(primary: bool, text: Option<&str>) -> Option<Vec<u8>> {
+    let which = if primary { b'p' } else { b'c' };
+    let mut sequence = vec![0x1b, b']', b'5', b'2', b';', which, b';'];
+    match text {
+        Some(text) => {
+            let encoded = base64(text.as_bytes());
+            if encoded.len() > SELECTION_MAX {
+                return None;
+            }
+            sequence.extend(encoded);
+        }
+        // What is no base64 at all empties the selection.
+        None => sequence.push(b'!'),
+    }
+    sequence.push(0x07);
+    Some(sequence)
+}
+
+/// Whether the terminal, as the environment names it, is one that can be
+/// sent a selection: one that does not know the sequence ignores it, but
+/// the console of Linux and a terminal that knows no sequences print it.
+pub fn takes_selections() -> bool {
+    std::env::var("TERM").is_ok_and(|term| !matches!(term.as_str(), "" | "linux" | "dumb"))
+}
+
 /// Size of the terminal in cells, as (columns, rows). Works before and
 /// after the terminal is taken over.
 pub fn terminal_size() -> io::Result<(u16, u16)> {
@@ -144,6 +203,19 @@ impl Tty {
             enhanced_keys,
             in_update: false,
         })
+    }
+
+    /// Makes a text the clipboard of the system that the terminal is a
+    /// window of, or its primary selection, or with no text makes it
+    /// hold nothing. Returns whether the terminal was sent it: a text
+    /// longer than a terminal takes is not sent.
+    pub fn set_selection(&mut self, primary: bool, text: Option<&str>) -> io::Result<bool> {
+        let Some(sequence) = selection_sequence(primary, text) else {
+            return Ok(false);
+        };
+        self.out.write_all(&sequence)?;
+        self.out.flush()?;
+        Ok(true)
     }
 
     /// Size of the terminal in cells, as (columns, rows).
@@ -312,6 +384,52 @@ mod tests {
         assert_eq!(
             background_color_sequence(Color::rgb(0xfb, 0xf7, 0xf0)),
             "\x1b]11;#fbf7f0\x1b\\"
+        );
+    }
+
+    #[test]
+    fn bytes_are_sent_as_base64() {
+        for (bytes, encoded) in [
+            ("", ""),
+            ("f", "Zg=="),
+            ("fo", "Zm8="),
+            ("foo", "Zm9v"),
+            ("foob", "Zm9vYg=="),
+            ("fooba", "Zm9vYmE="),
+            ("foobar", "Zm9vYmFy"),
+            ("åäö", "w6XDpMO2"),
+        ] {
+            assert_eq!(base64(bytes.as_bytes()), encoded.as_bytes(), "{bytes:?}");
+        }
+        assert_eq!(base64(&[0xfb, 0xff, 0xfe]), b"+//+");
+    }
+
+    #[test]
+    fn a_selection_is_an_escape_sequence_of_its_own() {
+        assert_eq!(
+            selection_sequence(false, Some("foo")).unwrap(),
+            b"\x1b]52;c;Zm9v\x07"
+        );
+        assert_eq!(
+            selection_sequence(true, Some("foo")).unwrap(),
+            b"\x1b]52;p;Zm9v\x07"
+        );
+        // Nothing in it is taken for the end of the sequence.
+        let sequence = selection_sequence(false, Some("\x07\x1b\\ bell")).unwrap();
+        assert_eq!(sequence.iter().filter(|byte| **byte == 0x07).count(), 1);
+        assert_eq!(sequence.iter().filter(|byte| **byte == 0x1b).count(), 1);
+        // To hold nothing, and the empty text, which is something.
+        assert_eq!(selection_sequence(false, None).unwrap(), b"\x1b]52;c;!\x07");
+        assert_eq!(
+            selection_sequence(false, Some("")).unwrap(),
+            b"\x1b]52;c;\x07"
+        );
+        // As long as a terminal takes, and one byte more.
+        let longest = "x".repeat(SELECTION_MAX / 4 * 3);
+        assert!(selection_sequence(false, Some(&longest)).is_some());
+        assert_eq!(
+            selection_sequence(false, Some(&format!("{longest}x"))),
+            None
         );
     }
 }

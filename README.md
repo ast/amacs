@@ -1621,9 +1621,23 @@ A kill or a copy goes to the clipboard, and what another program copies goes
 on the kill ring as soon as it is copied: `C-y` yanks it, and a kill after
 it does not lose it, since `M-y` still finds it. A password that the editor
 copies from the password store is marked as password managers mark theirs,
-so that programs with a history of the clipboard leave it out. Without a
-window there is no system clipboard and kills stay on the kill ring. A kill
-of more than 4 MiB stays there too.
+so that programs with a history of the clipboard leave it out. A kill
+of more than 4 MiB stays on the kill ring only.
+
+A frame in a terminal, and `amacs` by itself in one, gives what is killed
+to the terminal, which makes it the clipboard of the system that it is a
+window of: by the escape sequence OSC 52, as Emacs does, which works
+through ssh too. The frame that last had input is the one that is given a
+kill, so a kill made in the terminal goes to the terminal and one made in
+the window to the window. A terminal does not say what other programs
+copy: that comes in by the terminal's own paste, or through a window if
+one is open. Most terminals take the sequence (foot, kitty, alacritty,
+wezterm, ghostty, xterm with `allowWindowOps`), tmux with `set-clipboard
+on`; one that does not know it ignores it, and nothing is sent to the
+console of Linux. A terminal takes some 75 000 bytes of text at most: a
+longer kill is not sent, and a password cannot be marked as one there.
+With no window and no terminal frame there is no system clipboard and
+kills stay on the kill ring.
 
 The region is the primary selection, which the middle button pastes where
 it is pressed: at once when it is made with the pointer, and after a moment

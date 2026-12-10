@@ -1035,6 +1035,57 @@ fn a_client_that_keeps_the_clipboard_is_told_what_is_killed_and_tells_what_is_co
 }
 
 #[test]
+fn a_kill_that_a_terminal_put_on_the_clipboard_is_not_a_copy_when_a_window_says_it() {
+    // A frame in a terminal keeps the clipboard and never says what is on
+    // it. A window beside it sees the terminal's program put the kill
+    // there, as the copy of another program, and says so.
+    let server = Server::start();
+    let mut window = Client::attach(&server, 40, 8, &[], false);
+    let mut terminal = Client::attach(&server, 40, 8, &[], false);
+    window.send(ClientMsg::OwnsClipboard);
+    terminal.send(ClientMsg::OwnsClipboard);
+    window.sync();
+    terminal.type_text("one two");
+    let replies = terminal.keys_and_replies("M-DEL");
+    assert!(
+        matches!(
+            replies.as_slice(),
+            [ServerMsg::SetSelection { number: 1, .. }]
+        ),
+        "{replies:?}"
+    );
+    let made = |number| ServerMsg::SelectionMade {
+        primary: false,
+        number,
+    };
+    window.send(ClientMsg::Selection {
+        primary: false,
+        text: Some("two".to_owned()),
+        after: 1,
+    });
+    // With no keys: a command in between would end the kill.
+    assert_eq!(window.keys_and_replies(""), [made(1)]);
+    assert_eq!(
+        window.eval("(kill-ring-entries)"),
+        Ok("(\"two\")".to_owned())
+    );
+    // And the kill that follows adds to it, as if nothing had been said.
+    let replies = terminal.keys_and_replies("M-DEL");
+    assert!(
+        matches!(
+            replies.as_slice(),
+            [ServerMsg::SetSelection { number: 2, .. }]
+        ),
+        "{replies:?}"
+    );
+    assert_eq!(window.keys_and_replies(""), [made(2)]);
+    assert_eq!(
+        window.eval("(kill-ring-entries)"),
+        Ok("(\"one two\")".to_owned())
+    );
+}
+
+#[test]
 fn of_two_clients_that_keep_the_clipboard_the_one_that_last_had_input_is_asked() {
     let server = Server::start();
     let mut first = Client::attach(&server, 40, 8, &[], false);
