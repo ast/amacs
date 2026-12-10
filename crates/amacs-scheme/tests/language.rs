@@ -605,7 +605,7 @@ fn escapes() {
     );
     assert_eq!(
         run("(define saved #f) (call/cc (lambda (k) (set! saved k))) (saved 1)"),
-        "error: an escape procedure was called after the call that made it had returned"
+        "error: test.scm:1:57: an escape procedure was called after the call that made it had returned"
     );
 }
 

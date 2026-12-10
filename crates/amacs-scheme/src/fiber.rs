@@ -12,7 +12,11 @@ use crate::value::{Handle, Value};
 #[derive(Debug, Clone)]
 pub enum Cleanup {
     None,
-    /// The call was the body of a handler form: take its handler off.
+    /// The call put something on the list of handlers that is there for
+    /// as long as it runs: the body of a form that handles or of a
+    /// `dynamic-wind`, or a handler called where the error is, with the
+    /// mark that says it runs. Take that off. It is the last on the list:
+    /// what the call itself put there, it took off the same way.
     PopHandler,
     /// The call was a handler that was given what cannot be continued
     /// from: when it returns, that goes on to the handlers outside it.

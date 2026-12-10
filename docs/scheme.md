@@ -52,14 +52,11 @@ The dialect is R7RS-small with these differences:
   `make-rectangular` and `make-polar`; of the others only `zero?` does,
   and `atan` only with one argument. `(sqrt -4)` is `+2.0i`, and `(log -1)`
   is `+3.141592653589793i`. The editor does not take complex numbers.
-- A port that reads a file reads it whole when it is opened, and only a
-  file that is one, not a device or a pipe. A textual port is of text in
-  UTF-8: a file that is not that is an error, and is read with
-  `open-binary-input-file`. Closing the port that `current-output-port`
-  holds at first, the output of the session, closes nothing.
 - `call/cc` gives an escape procedure: it works while the call that made it
-  is in progress. Coroutines (`make-coroutine`, `coroutine-resume`, `yield`)
-  cover what full continuations are otherwise used for.
+  is in progress, and is an error where it is called after that.
+  Coroutines (`make-coroutine`, `coroutine-resume`, `yield`) cover what
+  full continuations are otherwise used for. At most 10 000 coroutines can
+  wait for each other, each having resumed the next.
 - A handler of `with-exception-handler` is called where the error is, with
   nothing left yet: after `raise-continuable` the code goes on with what
   the handler returned, also inside `dynamic-wind`, `parameterize` and
@@ -68,7 +65,12 @@ The dialect is R7RS-small with these differences:
   takes. A handler that returns from what `raise` or `error` raised does
   not end it: the error goes on to the handlers outside. A `guard` none of
   whose clauses apply raises again with `raise`, after its body is left,
-  so that cannot be continued from.
+  so that cannot be continued from. What nothing in a coroutine takes
+  ends the coroutine and is raised anew by its `coroutine-resume`, as
+  what cannot be continued from: a handler outside a coroutine cannot go
+  back into it. A parameter that code in a coroutine gave a value with
+  `parameterize` has that value while the coroutine runs, and not for
+  the code that resumed it while the coroutine waits.
 - Strings cannot be changed in place, and positions in them count chars.
 - A vector, a bytevector or a list that is written in the code is one
   object for all the times that the code runs: changed in place, it stays
@@ -84,8 +86,12 @@ The dialect is R7RS-small with these differences:
   `#:Width`, for the names that a `module` form after it keeps to itself,
   and for what follows a form that waits.
 - Ports read strings, bytevectors and files, and write to strings and
-  bytevectors; a file is read whole when its port is opened, and there are
-  no ports that write files (the editor has `write-file`). `display` and
+  bytevectors; there are no ports that write files (the editor has
+  `write-file`). A file is read whole when its port is opened, and only a
+  file that is one, not a device or a pipe. A textual port is of text in
+  UTF-8: a file that is not that is an error, and is read with
+  `open-binary-input-file`. Closing the port that `current-output-port`
+  holds at first, the output of the session, closes nothing. `display` and
   its like write, unless given a port or `current-output-port` is made
   another, to a buffer that the host takes; in the editor it ends up in
   `*Messages*`. `with-output-to-string` collects it instead.
@@ -207,7 +213,9 @@ Procedures written in Rust get the interpreter's state and their arguments,
 and cannot call back into Scheme. That keeps every call stack inside the
 machine, where it can be shown in a trace, suspended, and interrupted:
 `Vm::interrupt_handle` gives a flag that stops running code from another
-thread, and `Vm::fuel` bounds how long code may run.
+thread, and `Vm::fuel` bounds how long code may run: when it is used up the
+code is interrupted once, and what it does on its way out, as the afters of
+`dynamic-wind`, runs without a limit.
 
 ## Speed
 

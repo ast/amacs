@@ -3,9 +3,11 @@
 //! Source text is read into syntax with positions, macros are expanded and
 //! names resolved, and the result is compiled to instructions for a stack
 //! machine. The dialect is close to R7RS-small, with these differences:
-//! numbers are 64-bit integers and floats; there are coroutines and escape
-//! procedures rather than full continuations; strings cannot be changed in
-//! place.
+//! there are coroutines and escape procedures rather than full
+//! continuations; strings cannot be changed in place; complex numbers are
+//! of floats only; and in place of libraries there are modules, which keep
+//! names to a file, and parameters with keywords. `docs/scheme.md` says
+//! the rest.
 //!
 //! Made to be changed while it runs: a new definition of a name is seen by
 //! every caller at once, every procedure knows its name, documentation,

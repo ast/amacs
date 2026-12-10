@@ -532,7 +532,8 @@ pub enum Outcome {
 enum Flow {
     /// The value is on the stack; the running code goes on.
     Value,
-    /// Another call is now the innermost.
+    /// What runs next is not what follows the call: another call is the
+    /// innermost, or another fiber runs, with its value on its stack.
     Frame,
     Suspended(Outcome),
 }
@@ -541,11 +542,15 @@ pub struct Vm {
     pub core: Core,
     fiber: Fiber,
     interrupt: Arc<AtomicBool>,
-    /// How many calls can be in progress at once.
+    /// How many calls can be in progress at once, in one fiber.
     pub max_depth: usize,
     /// How many more calls may be made before the code is interrupted, if
     /// there is a limit. For running code that may not end.
     pub fuel: Option<u64>,
+    /// The last thing raised that is no error object, and the calls that
+    /// were in progress where it was raised: such a thing cannot say that
+    /// itself when nobody handles it and the calls are gone.
+    raised: Option<(Value, Vec<TraceFrame>)>,
 }
 
 impl Default for Vm {
@@ -664,6 +669,7 @@ impl Vm {
             fiber: Fiber::new(),
             max_depth: 200_000,
             fuel: None,
+            raised: None,
         };
         crate::builtins::install(&mut vm.core);
         for (index, (_, name, count)) in Intrinsic::ALL.iter().enumerate() {
@@ -821,6 +827,7 @@ impl Vm {
     fn start(&mut self, procedure: Value, args: &[Value]) -> Result<Outcome, Error> {
         // What code that ended badly left the parameters with.
         self.core.unbind_from(0);
+        self.raised = None;
         self.fiber = Fiber::new();
         self.fiber.stack.push(procedure);
         self.fiber.stack.extend_from_slice(args);
@@ -850,7 +857,12 @@ impl Vm {
     // Garbage collection
 
     fn collect(&mut self) {
-        let Self { core, fiber, .. } = self;
+        let Self {
+            core,
+            fiber,
+            raised,
+            ..
+        } = self;
         let Core {
             heap,
             globals,
@@ -863,6 +875,9 @@ impl Vm {
         } = core;
         heap.collect(|marker| {
             fiber.mark(marker);
+            if let Some((payload, _)) = raised {
+                marker.value(*payload);
+            }
             for (parameter, value) in bindings.iter() {
                 marker.value(*parameter);
                 marker.value(*value);
@@ -913,12 +928,11 @@ impl Vm {
         // stopped has left the request standing: it is the interruption
         // that goes out, which no handler of errors takes, and not the
         // procedure's own word for it.
+        // Nothing is collected here: what the error holds is in no place
+        // that the collector knows.
         let error = match error.payload {
-            None if self.interrupt.load(Ordering::Relaxed) => match self.attend() {
-                Err(interrupted) => interrupted,
-                Ok(()) => error,
-            },
-            _ => error,
+            None => self.interruption().unwrap_or(error),
+            Some(_) => error,
         };
         let payload = match error.payload {
             Some(payload) => payload,
@@ -955,12 +969,31 @@ impl Vm {
             _ => {
                 let mut error =
                     Error::new(format!("uncaught exception: {}", self.core.write(payload)));
-                error.trace = self.trace();
+                error.trace = match &self.raised {
+                    Some((raised, trace)) if *raised == payload => trace.clone(),
+                    _ => self.trace(),
+                };
                 error
             }
         };
         error.payload = Some(payload);
         error
+    }
+
+    /// Whether a call waits for the escape with this tag, in the running
+    /// fiber or in those that wait for it.
+    fn awaited(&self, tag: Value) -> bool {
+        let mut fiber = Some(&self.fiber);
+        while let Some(this) = fiber {
+            let waits = this.handlers.iter().any(|handler| {
+                matches!(handler, Handler::Catch { takes: Takes::Escape(theirs), .. } if *theirs == tag)
+            });
+            if waits {
+                return true;
+            }
+            fiber = this.parent.as_deref();
+        }
+        false
     }
 
     /// Finds the handler for something raised and arranges for it to be
@@ -979,6 +1012,7 @@ impl Vm {
         continuable: bool,
         mut leaving: bool,
     ) -> Result<(), Error> {
+        let mut continuable = continuable;
         let escape = match self.core.object(payload) {
             Some(Object::Escape(tag, _)) => Some(*tag),
             _ => None,
@@ -1031,7 +1065,7 @@ impl Vm {
                 } else {
                     Cleanup::Reraise(payload)
                 };
-                self.push_frame(self.core.call1, base, cleanup)?;
+                self.push_own_frame(self.core.call1, base, cleanup);
                 return Ok(());
             }
             // The code is left, as far as the call that catches, or all
@@ -1056,18 +1090,19 @@ impl Vm {
                 self.fiber
                     .stack
                     .extend([Value::Obj(self.core.call0), after]);
-                self.push_frame(self.core.call0, slot + 1, Cleanup::Leave(payload))?;
+                self.push_own_frame(self.core.call0, slot + 1, Cleanup::Leave(payload));
                 return Ok(());
             }
             let Some(index) = found else {
                 // Nobody in this fiber: on to the one that resumed it.
-                let Some(parent) = self.fiber.parent.take() else {
+                // The coroutine is ended by it, and the code that resumed
+                // it cannot be gone back into: there it is raised anew, as
+                // what cannot be continued from.
+                if !self.end_fiber() {
                     return Err(self.unhandled(payload));
-                };
-                let done = std::mem::replace(&mut self.fiber, *parent);
-                self.core.unbind_from(done.binding_base);
-                self.retire(done, FiberState::Done);
+                }
                 leaving = false;
+                continuable = false;
                 continue;
             };
             if let Handler::Catch {
@@ -1082,10 +1117,23 @@ impl Vm {
                 self.fiber.stack.truncate(slot);
                 self.fiber.stack.extend([call1, handler, payload]);
                 let base = self.fiber.stack.len() - 2;
-                self.push_frame(self.core.call1, base, Cleanup::None)?;
+                self.push_own_frame(self.core.call1, base, Cleanup::None);
             }
             return Ok(());
         }
+    }
+
+    /// Ends the running fiber, if it is a coroutine: the one that resumed
+    /// it runs again, without the values that the coroutine gave
+    /// parameters. False for the fiber that nothing resumed.
+    fn end_fiber(&mut self) -> bool {
+        let Some(parent) = self.fiber.parent.take() else {
+            return false;
+        };
+        let done = std::mem::replace(&mut self.fiber, *parent);
+        self.core.unbind_from(done.binding_base);
+        self.retire(done, FiberState::Done);
+        true
     }
 
     /// Puts a fiber that has stopped running back into its coroutine.
@@ -1106,13 +1154,23 @@ impl Vm {
     /// Starts a call of a closure whose arguments are on the stack from
     /// `base`.
     fn push_frame(&mut self, closure: Handle, base: usize, cleanup: Cleanup) -> Result<(), Error> {
+        if self.fiber.frames.len() >= self.max_depth {
+            return Err(too_deep());
+        }
+        self.push_own_frame(closure, base, cleanup);
+        Ok(())
+    }
+
+    /// The same for a call that the machine itself makes to deal with
+    /// something raised: of a handler, or of what a `dynamic-wind` does on
+    /// the way out. The limit on calls does not count it. An error that
+    /// says that there are too many calls is raised at the limit, and
+    /// must come to its handlers all the same; what they call is counted.
+    fn push_own_frame(&mut self, closure: Handle, base: usize, cleanup: Cleanup) {
         let Object::Closure(Closure { proto, .. }) = self.core.heap.get(closure) else {
             unreachable!("only closures get frames");
         };
         let proto = proto.clone();
-        if self.fiber.frames.len() >= self.max_depth {
-            return Err(too_deep());
-        }
         self.fiber
             .stack
             .resize(base + usize::from(proto.locals), Value::Unbound);
@@ -1123,7 +1181,6 @@ impl Vm {
             base,
             cleanup,
         });
-        Ok(())
     }
 
     /// Whether nothing waits to be seen to before the next call: garbage
@@ -1144,18 +1201,30 @@ impl Vm {
         }
         if let Some(fuel) = &mut self.fuel {
             if *fuel == 0 {
+                // Stopped once: what the code does on its way out, as the
+                // afters of `dynamic-wind`, runs without a limit.
                 self.interrupt.store(true, Ordering::Relaxed);
+                self.fuel = None;
+            } else {
+                *fuel -= 1;
             }
-            *fuel = fuel.saturating_sub(1);
         }
-        if self.interrupt.load(Ordering::Relaxed) {
-            self.interrupt.store(false, Ordering::Relaxed);
-            let tag = Value::Sym(self.core.interrupt_tag);
-            let mut error = Error::new("interrupted");
-            error.payload = Some(self.core.alloc(Object::Escape(tag, Value::Void)));
-            return Err(error);
+        match self.interruption() {
+            Some(interrupted) => Err(interrupted),
+            None => Ok(()),
         }
-        Ok(())
+    }
+
+    /// Takes the request to stop the code, if there is one: what is to be
+    /// raised for it.
+    fn interruption(&mut self) -> Option<Error> {
+        if !self.interrupt.swap(false, Ordering::Relaxed) {
+            return None;
+        }
+        let tag = Value::Sym(self.core.interrupt_tag);
+        let mut error = Error::new("interrupted");
+        error.payload = Some(self.core.alloc(Object::Escape(tag, Value::Void)));
+        Some(error)
     }
 
     /// Calls the procedure that is on the stack under `nargs` arguments.
@@ -1334,6 +1403,31 @@ impl Vm {
             }
             Control::Raise | Control::RaiseContinuable => {
                 let payload = arg(self, 0);
+                match self.core.object(payload) {
+                    Some(Object::Escape(tag, _)) => {
+                        // Nothing is left for an escape that no call
+                        // waits for: it is an error here, where the
+                        // escape procedure was called. Not one with a
+                        // symbol for its tag: such are the host's, made
+                        // to leave all of the code, as when the user
+                        // dismisses a question that the code waits on.
+                        if !matches!(tag, Value::Sym(_)) && !self.awaited(*tag) {
+                            let mut error = Error::new(
+                                "an escape procedure was called after the call that made it had returned",
+                            );
+                            // The place is that of its call, not the one
+                            // in the procedure itself, where it raises.
+                            error.span = self.fiber.frames.iter().rev().nth(1).and_then(|caller| {
+                                caller.proto.span_at(caller.pc.saturating_sub(1))
+                            });
+                            return Err(error);
+                        }
+                    }
+                    Some(Object::Error(_)) => {}
+                    // What is no error has no place of its own to say
+                    // where it was raised.
+                    _ => self.raised = Some((payload, self.trace())),
+                }
                 self.fiber.stack.truncate(slot);
                 self.raise(payload, control == Control::RaiseContinuable)?;
                 Ok(Flow::Frame)
@@ -1502,15 +1596,11 @@ impl Vm {
             self.fiber.stack.push(result);
             return Ok(None);
         }
-        match self.fiber.parent.take() {
-            Some(parent) => {
-                let done = std::mem::replace(&mut self.fiber, *parent);
-                self.core.unbind_from(done.binding_base);
-                self.retire(done, FiberState::Done);
-                self.fiber.stack.push(result);
-                Ok(None)
-            }
-            None => Ok(Some(Outcome::Done(result))),
+        if self.end_fiber() {
+            self.fiber.stack.push(result);
+            Ok(None)
+        } else {
+            Ok(Some(Outcome::Done(result)))
         }
     }
 
@@ -1540,7 +1630,12 @@ impl Vm {
     #[allow(clippy::too_many_lines)]
     fn execute(&mut self) -> Result<Outcome, Error> {
         'frame: loop {
-            let frame = self.fiber.frames.last().expect("a call is in progress");
+            let Some(frame) = self.fiber.frames.last() else {
+                // No call of code: the host called a procedure of the
+                // machine itself, such as the one that resumes a
+                // coroutine, and what that came to is the result.
+                return Ok(Outcome::Done(self.fiber.stack.pop().unwrap_or(Value::Void)));
+            };
             let proto = frame.proto.clone();
             let base = frame.base;
             let mut closure = frame.closure;

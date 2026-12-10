@@ -6,10 +6,9 @@ use amacs_scheme::{Outcome, Value, Vm};
 
 /// Tests that pass. Raise it when more do.
 const PASSING: i64 = 1200;
-/// Tests that fail, and forms that cannot be run at all (each may hold
-/// several tests). Lower them when fewer do.
-const FAILING: usize = 35;
-const BROKEN_FORMS: usize = 1;
+/// Tests that fail. Lower it when fewer do. No form is such that it cannot
+/// be run at all.
+const FAILING: usize = 36;
 
 #[test]
 fn r7rs_suite() {
@@ -55,9 +54,5 @@ fn r7rs_suite() {
         "more tests fail than before: {}",
         failures.len()
     );
-    assert!(
-        broken.len() <= BROKEN_FORMS,
-        "more forms are broken than before: {}",
-        broken.len()
-    );
+    assert!(broken.is_empty(), "forms cannot be run: {broken:?}");
 }

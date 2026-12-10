@@ -1,7 +1,7 @@
 //! The interpreter as the program that embeds it sees it.
 
 mod common;
-use common::run_in;
+use common::{run, run_in};
 
 use std::sync::atomic::Ordering;
 
@@ -462,4 +462,142 @@ fn a_mistake_in_a_file_does_not_stop_the_forms_before_it() {
         "error: test.scm:1:14: car: expected a pair, got 1"
     );
     assert_eq!(run_in(&mut vm, "(list (bound? 'd) (bound? 'e))"), "(#t #f)");
+}
+
+#[test]
+fn what_leaves_a_coroutine_is_raised_anew_where_it_was_resumed() {
+    // A handler outside the coroutine cannot go back into it: what it
+    // returns is not the coroutine's result.
+    let program = |body: &str| {
+        format!(
+            "(define c (make-coroutine (lambda () {body})))
+             (define seen '())
+             (define result
+               (guard (e (#t (list 'guard e)))
+                 (with-exception-handler
+                   (lambda (e) (set! seen (cons e seen)) 42)
+                   (lambda () (coroutine-resume c)))))
+             (list result seen (coroutine-state c))"
+        )
+    };
+    assert_eq!(
+        run(&program("(+ 1 (raise-continuable 'x))")),
+        "((guard x) (x) done)"
+    );
+    // The same with a dynamic-wind on the way.
+    assert_eq!(
+        run(&program(
+            "(dynamic-wind (lambda () #f) (lambda () (+ 1 (raise-continuable 'x))) (lambda () #f))"
+        )),
+        "((guard x) (x) done)"
+    );
+    // A handler inside it can.
+    assert_eq!(
+        run("(coroutine-resume (make-coroutine (lambda ()
+               (with-exception-handler (lambda (e) 42)
+                 (lambda () (+ 1 (raise-continuable 'x)))))))"),
+        "43"
+    );
+}
+
+#[test]
+fn an_escape_that_no_call_waits_for_is_an_error_where_it_is_called() {
+    assert_eq!(
+        run("(define k #f) (call/cc (lambda (c) (set! k c)))
+             (define log '())
+             (define c (make-coroutine (lambda ()
+               (yield 1)
+               (yield (guard (e (#t 'caught))
+                        (dynamic-wind (lambda () #f) (lambda () (k 1))
+                                      (lambda () (set! log (cons 'after log))))))
+               'end)))
+             (coroutine-resume c)
+             (list (coroutine-resume c) (coroutine-resume c) log (coroutine-state c))"),
+        "(caught end (after) done)"
+    );
+    assert!(
+        run("(define k #f) (call/cc (lambda (c) (set! k c))) (k 1)")
+            .contains("an escape procedure was called after the call that made it had returned")
+    );
+    // One that a call waits for goes through coroutines to it.
+    assert_eq!(
+        run("(call/cc (lambda (k)
+               (coroutine-resume (make-coroutine (lambda () (k 'out))))
+               'not))"),
+        "out"
+    );
+}
+
+#[test]
+fn what_is_no_error_and_uncaught_says_where_it_was_raised() {
+    let mut vm = Vm::new();
+    let report = vm
+        .eval(
+            "(define (g) (raise 'sym))\n(define (f) (+ 1 (unwind-protect (g) #f)))\n(f)",
+            "test.scm",
+        )
+        .expect_err("nobody catches it");
+    let text = report.to_string();
+    assert!(text.contains("uncaught exception: sym"), "{text}");
+    assert!(report.summary().starts_with("test.scm:1:"), "{text}");
+    assert!(text.contains(" g"), "{text}");
+    // Through a coroutine too.
+    let report = vm
+        .eval(
+            "(define (g) (raise 'sym))\n(coroutine-resume (make-coroutine (lambda () (+ 1 (g)))))",
+            "other.scm",
+        )
+        .expect_err("nobody catches it");
+    assert!(report.summary().starts_with("other.scm:1:"), "{report}");
+}
+
+#[test]
+fn the_host_can_call_the_procedures_that_change_what_runs() {
+    let mut vm = Vm::new();
+    let Ok(Outcome::Done(coroutine)) =
+        vm.eval("(make-coroutine (lambda () (yield 1) 2))", "test.scm")
+    else {
+        panic!("it makes a coroutine");
+    };
+    let coroutine = vm.core.root(coroutine);
+    let Ok(Outcome::Done(resume)) = vm.eval("coroutine-resume", "test.scm") else {
+        panic!("it is defined");
+    };
+    for expected in ["1", "2"] {
+        match vm.call(resume, &[coroutine.value()]) {
+            Ok(Outcome::Done(value)) => assert_eq!(vm.core.write(value), expected),
+            other => panic!("{other:?}"),
+        }
+    }
+    let Ok(Outcome::Done(suspend)) = vm.eval("%suspend", "test.scm") else {
+        panic!("it is defined");
+    };
+    let Ok(Outcome::Suspended { fiber, value }) = vm.call(suspend, &[Value::Int(5)]) else {
+        panic!("it suspends");
+    };
+    assert_eq!(value, Value::Int(5));
+    match vm.resume(&fiber, Value::Int(6)) {
+        Ok(Outcome::Done(value)) => assert_eq!(value, Value::Int(6)),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn what_dynamic_wind_does_on_the_way_out_runs_when_the_fuel_is_gone() {
+    let mut vm = Vm::new();
+    vm.eval(
+        "(define log '()) (define (spin n) (if (= n 0) 0 (+ 1 (spin (- n 1)))))",
+        "test.scm",
+    )
+    .unwrap();
+    vm.fuel = Some(500);
+    assert!(
+        vm.eval(
+            "(dynamic-wind (lambda () #f) (lambda () (spin 100000))
+                           (lambda () (spin 1000) (set! log (cons 'after log))))",
+            "test.scm"
+        )
+        .is_err()
+    );
+    assert_eq!(run_in(&mut vm, "log"), "(after)");
 }

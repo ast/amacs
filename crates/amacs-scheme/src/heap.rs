@@ -2,9 +2,10 @@
 //! can no longer be reached.
 //!
 //! Objects are slots in a vector and a [`Handle`] is an index, so there is
-//! no unsafe code here. Collection is mark and sweep. It only happens when
-//! the machine asks for it between instructions, so code written in Rust
-//! can hold handles in local variables without telling anyone.
+//! no unsafe code here. Collection is mark and sweep. Allocating never
+//! collects: the machine does, before a call when it is time, and the
+//! program that embeds it between runs. So a procedure written in Rust can
+//! hold handles in local variables without telling anyone.
 
 use std::rc::Rc;
 

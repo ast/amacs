@@ -144,3 +144,23 @@ fn numbers_in_patterns_are_matched_as_equal_does() {
         "(third third other zero other nan)"
     );
 }
+
+#[test]
+fn too_many_calls_under_a_handler_come_to_the_guard_and_the_afters() {
+    assert_eq!(
+        run("(define log '())
+             (define result
+               (guard (e (#t 'caught))
+                 (dynamic-wind
+                   (lambda () #f)
+                   (lambda ()
+                     (with-exception-handler
+                       (lambda (e) 'handled)
+                       (lambda () (let loop ((n 0)) (+ 1 (loop (+ n 1)))))))
+                   (lambda () (set! log (cons 'after log))))))
+             (list result log
+                   ;; And the machine is whole after it.
+                   (with-exception-handler (lambda (e) 10) (lambda () (+ 1 (raise-continuable 'x)))))"),
+        "(caught (after) 11)"
+    );
+}
