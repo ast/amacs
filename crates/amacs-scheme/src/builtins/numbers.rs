@@ -417,18 +417,107 @@ impl Op {
 // result to lowest terms by a greatest common divisor that takes a pass
 // over the longer number for each of its bits, however short the other is.
 
-/// The greatest common divisor, which is not negative. The longer number
-/// is divided by the shorter first, so that the library's way, which
-/// takes a pass over a number for each of its bits, has two short ones.
+/// The greatest common divisor, which is not negative.
+///
+/// This is Lehmer's way of Euclid's algorithm (Knuth, volume 2, 4.5.2,
+/// algorithm L). The quotients of the divisions are nearly always small,
+/// and the top bits of two numbers say what they are. So the steps are
+/// worked out with the top 126 bits of each, in machine arithmetic, for
+/// as long as those are sure of the quotient, and then all of them are
+/// done to the long numbers at once, which makes them some 60 bits
+/// shorter in two passes. The library's way takes a pass for each bit.
 pub(crate) fn gcd(a: &BigInt, b: &BigInt) -> BigInt {
-    if a.is_zero() {
-        return b.abs();
+    /// What the factors of a step stay below, to be of 64 bits.
+    const FACTOR: i128 = 1 << 62;
+    let (mut a, mut b) = (a.abs(), b.abs());
+    if a < b {
+        std::mem::swap(&mut a, &mut b);
     }
-    if b.is_zero() {
-        return a.abs();
+    // Here and after each step, a is not less than b and neither is
+    // negative.
+    while b.bits() > 64 {
+        let shift = a.bits().saturating_sub(126);
+        let top = |value: &BigInt| (value >> shift).to_i128().unwrap_or(0);
+        let (mut x, mut y) = (top(&a), top(&b));
+        // After the steps so far a would be p a + q b, and b would be
+        // r a + s b. The true quotient of the next step is between the
+        // two that are worked out; when they differ the top bits do not
+        // say what it is.
+        let (mut p, mut q, mut r, mut s) = (1_i128, 0_i128, 0_i128, 1_i128);
+        while y + r != 0 && y + s != 0 {
+            let quotient = (x + p) / (y + r);
+            if quotient != (x + q) / (y + s) {
+                break;
+            }
+            let (next_r, next_s) = (p - quotient * r, q - quotient * s);
+            if next_r.abs() >= FACTOR || next_s.abs() >= FACTOR {
+                break;
+            }
+            (p, r) = (r, next_r);
+            (q, s) = (s, next_s);
+            (x, y) = (y, x - quotient * y);
+        }
+        let stepped = (q != 0)
+            .then(|| {
+                let factors = [p, q, r, s].map(|factor| i64::try_from(factor).ok());
+                let [Some(p), Some(q), Some(r), Some(s)] = factors else {
+                    return None;
+                };
+                let (next_a, next_b) = (&a * p + &b * q, &a * r + &b * s);
+                // Which the algorithm sees to. A step that broke it
+                // would give a wrong divisor, so it is not taken.
+                (!next_b.is_negative() && next_a >= next_b).then_some((next_a, next_b))
+            })
+            .flatten();
+        (a, b) = match stepped {
+            Some(next) => next,
+            // The top bits were sure of no step, as when a is far longer
+            // than b or a quotient is large: one step with all the bits.
+            None => {
+                let rest = &a % &b;
+                (b, rest)
+            }
+        };
     }
-    let (long, short) = if a.bits() >= b.bits() { (a, b) } else { (b, a) };
-    short.gcd(&(long % short))
+    let Some(mut x) = b.to_u64().filter(|small| *small != 0) else {
+        return a;
+    };
+    let mut y = (&a % &b).to_u64().unwrap_or(0);
+    while y != 0 {
+        (x, y) = (y, x % y);
+    }
+    BigInt::from(x)
+}
+
+/// The sum of two fractions, or the first less the second, in lowest
+/// terms. The common divisors are looked for among the bottoms and not
+/// in the sum of the products, which is twice as long (Knuth, volume 2,
+/// 4.5.1).
+fn add_ratios(x: &BigRational, y: &BigRational, subtract: bool) -> BigRational {
+    let common = gcd(x.denom(), y.denom());
+    let (x_bottom, y_bottom) = (x.denom() / &common, y.denom() / &common);
+    let (left, right) = (x.numer() * &y_bottom, y.numer() * &x_bottom);
+    let top = if subtract { left - right } else { left + right };
+    if common.is_one() {
+        return BigRational::new_raw(top, x_bottom * y_bottom);
+    }
+    let rest = gcd(&top, &common);
+    BigRational::new_raw(top / &rest, x_bottom * (y.denom() / &rest))
+}
+
+/// The product of two fractions in lowest terms: only a top and the
+/// bottom of the other can have a common divisor.
+fn multiply_ratios(x: &BigRational, y: &BigRational) -> BigRational {
+    let (first, second) = (gcd(x.numer(), y.denom()), gcd(y.numer(), x.denom()));
+    BigRational::new_raw(
+        (x.numer() / &first) * (y.numer() / &second),
+        (x.denom() / &second) * (y.denom() / &first),
+    )
+}
+
+/// One fraction divided by another that is not zero, in lowest terms.
+fn divide_ratios(x: &BigRational, y: &BigRational) -> BigRational {
+    multiply_ratios(x, &over(y.denom().clone(), y.numer().clone()))
 }
 
 /// A fraction of a top and a bottom that have no common divisor, the
@@ -537,9 +626,9 @@ fn arithmetic(op: Op, a: &Num, b: &Num) -> Result<Num, Error> {
         Some((x, y)) => sized(
             op.name(),
             match op {
-                Op::Add => x + y,
-                Op::Sub => x - y,
-                Op::Mul => x * y,
+                Op::Add => add_ratios(&x, &y, false),
+                Op::Sub => add_ratios(&x, &y, true),
+                Op::Mul => multiply_ratios(&x, &y),
             },
         ),
         None => {
@@ -599,8 +688,13 @@ fn divide(a: &Num, b: &Num) -> Result<Num, Error> {
         }
         _ => {}
     }
+    // By an exact zero nothing is divided, a float neither: the zero is
+    // zero and not a small number that was rounded to it, as the float
+    // 0.0 may be, by which a float gives an infinity.
+    if b.is_exact() && b.signum() == Ordering::Equal {
+        return Err(Error::new("/: division by zero"));
+    }
     match both_exact(a, b) {
-        Some((_, y)) if y.is_zero() => Err(Error::new("/: division by zero")),
         // An integer that another divides evenly, without the way through
         // a fraction, for the reason that `arithmetic` gives.
         Some((x, y)) if x.is_integer() && y.is_integer() => {
@@ -628,7 +722,7 @@ fn divide(a: &Num, b: &Num) -> Result<Num, Error> {
                 over(x.numer() / &common * y.denom(), y.numer() / &common),
             )
         }
-        Some((x, y)) => sized("/", x / y),
+        Some((x, y)) => sized("/", divide_ratios(&x, &y)),
         None => Ok(Num::Float(a.float() / b.float())),
     }
 }
@@ -802,6 +896,51 @@ fn exact_sqrt(value: &BigRational) -> Option<BigRational> {
     let (denom, rest_denom) = integer_sqrt(value.denom());
     // The roots of two numbers with no common divisor have none either.
     (rest.is_zero() && rest_denom.is_zero()).then(|| BigRational::new_raw(numer, denom))
+}
+
+/// An exact number to the power of an exact integer.
+fn exact_power(base: &BigRational, power: &BigInt) -> Result<Num, Error> {
+    if power.is_zero() {
+        return Ok(Num::Int(1));
+    }
+    if base.is_zero() {
+        if power.is_negative() {
+            return Err(Error::new("expt: zero to a negative power"));
+        }
+        return Ok(Num::Int(0));
+    }
+    // That the result is too large is known before it is worked out,
+    // which would take long: a number of so many bits is two to the power
+    // of one bit less at least. One and minus one stay as small as they
+    // are.
+    let magnitude = power.magnitude().to_u64().unwrap_or(u64::MAX);
+    let bits = base.numer().bits().max(base.denom().bits());
+    if (bits - 1).saturating_mul(magnitude) > EXACT_BITS {
+        return Err(Error::new(format!(
+            "expt: the result is too large for an exact number, which has {EXACT_BITS} bits at most"
+        )));
+    }
+    let result: BigRational = Pow::pow(base, power);
+    sized("expt", result)
+}
+
+/// The exact root of that degree of an exact number that is not
+/// negative, where there is one: the number of which the base is that
+/// power.
+fn exact_root(value: &BigRational, degree: &BigInt) -> Option<BigRational> {
+    if value.is_negative() {
+        return None;
+    }
+    let degree = degree.to_u32().filter(|degree| *degree > 0)?;
+    let root = |part: &BigInt| {
+        let root = part.nth_root(degree);
+        (Pow::pow(&root, degree) == *part).then_some(root)
+    };
+    // The roots of two numbers with no common divisor have none either.
+    Some(BigRational::new_raw(
+        root(value.numer())?,
+        root(value.denom())?,
+    ))
 }
 
 /// Integer division of exact integers, as the procedures of that name do
@@ -1462,7 +1601,7 @@ pub(super) fn install(core: &mut Core) {
                 other => other.ratio().expect("exact"),
             };
             let (x, y) = (exact(&x), exact(&y).abs());
-            let simplest = simplest_between(&(&x - &y), &(&x + &y));
+            let simplest = simplest_between(&add_ratios(&x, &y, true), &add_ratios(&x, &y, false));
             Ok(if inexact {
                 Value::Float(ratio_float(&simplest))
             } else {
@@ -1471,22 +1610,23 @@ pub(super) fn install(core: &mut Core) {
         },
     );
 
-    /// A function of one number: of a real one and of a complex one, what
-    /// it is of an exact zero if that is exact, and whether real numbers
-    /// beyond -1 and 1 are outside of where it is real.
+    /// A function of one number: of a real one and of a complex one, the
+    /// exact number of which it is an exact number and that number, and
+    /// whether real numbers beyond -1 and 1 are outside of where it is
+    /// real. Each has one such point among the fractions and no more.
     struct Function {
         name: &'static str,
         real: fn(f64) -> f64,
         complex: fn(C) -> C,
-        of_zero: Option<i64>,
+        exact: (i64, i64),
         within_one: bool,
         doc: &'static str,
     }
-    let function = |name, real, complex, of_zero, within_one, doc| Function {
+    let function = |name, real, complex, exact, within_one, doc| Function {
         name,
         real,
         complex,
-        of_zero,
+        exact,
         within_one,
         doc,
     };
@@ -1495,56 +1635,56 @@ pub(super) fn install(core: &mut Core) {
             "exp",
             f64::exp,
             C::exp,
-            Some(1),
+            (0, 1),
             false,
-            "(exp x) e to the power of x.",
+            "(exp x) e to the power of x. Of an exact 0 it is an exact 1.",
         ),
         function(
             "sin",
             f64::sin,
             C::sin,
-            Some(0),
+            (0, 0),
             false,
-            "(sin x) The sine of x radians.",
+            "(sin x) The sine of x radians. Of an exact 0 it is an exact 0.",
         ),
         function(
             "cos",
             f64::cos,
             C::cos,
-            None,
+            (0, 1),
             false,
-            "(cos x) The cosine of x radians.",
+            "(cos x) The cosine of x radians. Of an exact 0 it is an exact 1.",
         ),
         function(
             "tan",
             f64::tan,
             C::tan,
-            Some(0),
+            (0, 0),
             false,
-            "(tan x) The tangent of x radians.",
+            "(tan x) The tangent of x radians. Of an exact 0 it is an exact 0.",
         ),
         function(
             "asin",
             f64::asin,
             C::asin,
-            Some(0),
+            (0, 0),
             true,
-            "(asin x) The angle whose sine is x.",
+            "(asin x) The angle whose sine is x. Of an exact 0 it is an exact 0.",
         ),
         function(
             "acos",
             f64::acos,
             C::acos,
-            None,
+            (1, 0),
             true,
-            "(acos x) The angle whose cosine is x.",
+            "(acos x) The angle whose cosine is x. Of an exact 1 it is an exact 0.",
         ),
     ];
     for Function {
         name,
         real: of_real,
         complex: of_complex,
-        of_zero,
+        exact: (point, result),
         within_one,
         doc,
     } in functions
@@ -1557,12 +1697,9 @@ pub(super) fn install(core: &mut Core) {
                 return Ok(complex_value(core, of_complex(z)));
             }
             let number = num(core, name, args[0])?;
-            // Exact zero gives exact results where they are exact.
-            if let Some(exact) = of_zero
-                && number.is_exact()
-                && number.signum() == Ordering::Equal
-            {
-                return Ok(Value::Int(exact));
+            // An exact result where there is one.
+            if matches!(number, Num::Int(value) if value == point) {
+                return Ok(Value::Int(result));
             }
             Ok(Value::Float(of_real(number.float())))
         });
@@ -1571,8 +1708,20 @@ pub(super) fn install(core: &mut Core) {
         "log",
         1,
         Some(2),
-        "(log x [base]) The logarithm of x, natural unless a base is given.",
+        "(log x [base]) The logarithm of x, natural unless a base is given. Of an exact 1 it is an exact 0, and of an exact 0 an error; of 0.0 it is -inf.0.",
         |core, args| {
+            match args {
+                [Value::Int(0)] | [Value::Int(0), _] => {
+                    return Err(Error::new("log: zero has no logarithm"));
+                }
+                [Value::Int(1)] => return Ok(Value::Int(0)),
+                // To the base 1 there is none of any number.
+                [Value::Int(1), base] if *base != Value::Int(1) && *base != Value::Int(0) => {
+                    complex_arg(core, "log", *base)?;
+                    return Ok(Value::Int(0));
+                }
+                _ => {}
+            }
             // An exact number too large or too small for a float is taken
             // apart first: the logarithm of a fraction is that of its top
             // less that of its bottom.
@@ -1616,8 +1765,21 @@ pub(super) fn install(core: &mut Core) {
         "atan",
         1,
         Some(2),
-        "(atan y [x]) The angle whose tangent is y, or y/x.",
+        "(atan y [x]) The angle whose tangent is y, or of the point x y, which says in which quarter it is. Of an exact 0 it is an exact 0, as it is of an exact 0 and an exact x above 0. Of two exact zeros it is an error.",
         |core, args| {
+            match args {
+                [Value::Int(0)] => return Ok(Value::Int(0)),
+                [Value::Int(0), Value::Int(0)] => {
+                    return Err(Error::new("atan: the point 0 0 has no angle"));
+                }
+                [Value::Int(0), x]
+                    if num(core, "atan", *x)
+                        .is_ok_and(|x| x.is_exact() && x.signum() == Ordering::Greater) =>
+                {
+                    return Ok(Value::Int(0));
+                }
+                _ => {}
+            }
             if args.len() == 1 && is_complex(core, args[0]) {
                 let z = complex_arg(core, "atan", args[0])?;
                 return Ok(complex_value(core, z.atan()));
@@ -1693,30 +1855,40 @@ pub(super) fn install(core: &mut Core) {
             }
             let (base, power) = (num(core, "expt", args[0])?, num(core, "expt", args[1])?);
             if let (Some(base), Some(power)) = (base.ratio(), power.integer()) {
-                if power.is_zero() {
-                    return Ok(Value::Int(1));
+                return Ok(exact_power(&base, &power)?.value(core));
+            }
+            // An exact fraction as the power is a root and then a power,
+            // which are exact where the base has such a root: 8 to the
+            // power of 2/3 is 4.
+            if let (Some(base), Num::Exact(power)) = (base.ratio(), &power) {
+                if let Some(root) = exact_root(&base, power.denom()) {
+                    return Ok(exact_power(&root, power.numer())?.value(core));
                 }
-                if base.is_zero() {
-                    if power.is_negative() {
-                        return Err(Error::new("expt: zero to a negative power"));
-                    }
-                    return Ok(Value::Int(0));
+                // The square root of a negative number is imaginary, and
+                // so is an odd power of it, as the top of a fraction over
+                // two is: the root to that power, times i or minus i.
+                if base.is_negative()
+                    && *power.denom() == BigInt::from(2)
+                    && let Some(times) = power.numer().to_i32()
+                {
+                    let root = match exact_sqrt(&-&base) {
+                        Some(root) => ratio_float(&root),
+                        None => Num::Exact(-base).float().sqrt(),
+                    };
+                    let sign = if times.rem_euclid(4) == 1 { 1.0 } else { -1.0 };
+                    return Ok(complex_value(core, C(0.0, sign * root.powi(times))));
                 }
-                // That the result is too large is known before it is worked
-                // out, which would take long: a number of so many bits is
-                // two to the power of one bit less at least. One and minus
-                // one stay as small as they are.
-                let magnitude = power.magnitude().to_u64().unwrap_or(u64::MAX);
-                let bits = base.numer().bits().max(base.denom().bits());
-                if (bits - 1).saturating_mul(magnitude) > EXACT_BITS {
-                    return Err(Error::new(format!(
-                        "expt: the result is too large for an exact number, which has {EXACT_BITS} bits at most"
-                    )));
-                }
-                let result: BigRational = Pow::pow(&base, &power);
-                return Ok(sized("expt", result)?.value(core));
             }
             let (x, y) = (base.float(), power.float());
+            if y == 0.5 {
+                // The square root, which is rounded as it should be and
+                // has no real part for a negative number.
+                return Ok(if x < 0.0 {
+                    complex_value(core, C(0.0, (-x).sqrt()))
+                } else {
+                    Value::Float(x.sqrt())
+                });
+            }
             if x < 0.0 && x.is_finite() && y.is_finite() && y.fract() != 0.0 {
                 // A negative number to a fractional power is complex.
                 return Ok(complex_value(core, C(x, 0.0).pow(C(y, 0.0))));
@@ -1897,4 +2069,79 @@ pub(super) fn install(core: &mut Core) {
             Ok(Value::Int((random % bound as u64) as i64))
         },
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Numbers that look random and are the same in every run.
+    struct Noise(u64);
+
+    impl Noise {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0
+        }
+
+        /// An integer of so many bits at most, now and then with long
+        /// runs of zeros or ones, where carries and borrows go far.
+        fn integer(&mut self, bits: u64) -> BigInt {
+            let mut value = BigInt::zero();
+            for _ in 0..bits.div_ceil(64) {
+                let word = match self.next() % 8 {
+                    0 => 0,
+                    1 => u64::MAX,
+                    _ => self.next(),
+                };
+                value = (value << 64) + word;
+            }
+            value >> (self.next() % 64)
+        }
+    }
+
+    #[test]
+    fn the_greatest_common_divisor_is_what_the_library_says() {
+        let mut noise = Noise(0x2545_f491_4f6c_dd1d);
+        for round in 0..3000 {
+            let (bits_a, bits_b) = (noise.next() % 700, noise.next() % 700);
+            let (a, b) = (noise.integer(bits_a), noise.integer(bits_b));
+            // Often with a common divisor that is long itself.
+            let bits = noise.next() % 300;
+            let common = if round % 2 == 0 {
+                noise.integer(bits)
+            } else {
+                BigInt::one()
+            };
+            let (a, b) = (a * &common, b * &common);
+            let (a, b) = match round % 4 {
+                0 => (-a, b),
+                1 => (a, -b),
+                _ => (a, b),
+            };
+            assert_eq!(gcd(&a, &b), a.gcd(&b), "gcd of {a} and {b}");
+        }
+        // The edges of the machine word.
+        let word = BigInt::from(u64::MAX);
+        for a in [
+            &word - 1,
+            word.clone(),
+            &word + 1,
+            &word * &word,
+            &word << 1,
+        ] {
+            for b in [
+                BigInt::zero(),
+                BigInt::one(),
+                word.clone(),
+                &word + 1,
+                &word + 2,
+            ] {
+                assert_eq!(gcd(&a, &b), a.gcd(&b), "gcd of {a} and {b}");
+                assert_eq!(gcd(&b, &a), a.gcd(&b), "gcd of {b} and {a}");
+            }
+        }
+    }
 }

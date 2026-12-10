@@ -125,11 +125,24 @@ pub(crate) fn range(
     Ok((start, end))
 }
 
+/// The bits of a float as `eqv?` and hash tables tell floats apart: 0.0
+/// and -0.0 are two, and what is not a number is one, whichever of its
+/// many bit patterns it has. No program can tell those apart, and a
+/// table could not find the key again that it was given.
+#[inline]
+pub(crate) fn float_bits(value: f64) -> u64 {
+    if value.is_nan() {
+        f64::NAN.to_bits()
+    } else {
+        value.to_bits()
+    }
+}
+
 /// `eqv?`: the same object, or the same number or char.
 #[inline]
 pub(crate) fn eqv(a: Value, b: Value) -> bool {
     match (a, b) {
-        (Value::Float(a), Value::Float(b)) => a.to_bits() == b.to_bits(),
+        (Value::Float(a), Value::Float(b)) => float_bits(a) == float_bits(b),
         _ => a == b,
     }
 }
@@ -149,7 +162,7 @@ pub(crate) fn eqv_in(core: &Core, a: Value, b: Value) -> bool {
     match (core.object(a), core.object(b)) {
         (Some(Object::Exact(x)), Some(Object::Exact(y))) => numbers::same_ratio(x, y),
         (Some(Object::Complex(a, b)), Some(Object::Complex(c, d))) => {
-            a.to_bits() == c.to_bits() && b.to_bits() == d.to_bits()
+            float_bits(*a) == float_bits(*c) && float_bits(*b) == float_bits(*d)
         }
         (Some(Object::Foreign(x)), Some(Object::Foreign(y))) => x.same(y.as_ref()),
         _ => false,
@@ -195,13 +208,13 @@ pub(crate) fn key(core: &Core, value: Value) -> KeyRef<'_> {
         Value::Eof => KeyRef::Eof,
         Value::Bool(value) => KeyRef::Bool(value),
         Value::Int(value) => KeyRef::Int(value),
-        Value::Float(value) => KeyRef::Float(value.to_bits()),
+        Value::Float(value) => KeyRef::Float(float_bits(value)),
         Value::Char(c) => KeyRef::Char(c),
         Value::Sym(symbol) => KeyRef::Sym(symbol),
         Value::Obj(handle) => match core.heap.get(handle) {
             Object::Str(text) => KeyRef::Str(text),
             Object::Exact(value) => KeyRef::Exact(value.numer(), value.denom()),
-            Object::Complex(re, im) => KeyRef::Complex(re.to_bits(), im.to_bits()),
+            Object::Complex(re, im) => KeyRef::Complex(float_bits(*re), float_bits(*im)),
             _ => KeyRef::Obj(handle),
         },
     }

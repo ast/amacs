@@ -29,9 +29,17 @@ The dialect is R7RS-small with these differences:
   for `make-vector` and its like that is more than can be made at once, so
   that a mistake does not take all memory. Arithmetic with integers is
   quick up to that size. With two fractions whose tops and bottoms are both
-  long it is not: each result is brought to lowest terms, which takes time
-  that grows with the square of the length, half a second at a hundred
-  thousand bits, and is not interrupted. An exact number that the editor
+  long it is slower: each result is brought to lowest terms, which takes
+  time that grows with the square of the length, some 40 ms at a hundred
+  thousand bits and two seconds near the limit, and is not interrupted.
+  Nothing is divided by an exact zero, a float neither: `(/ 1.5 0)` is an
+  error, as `(log 0)` and `(atan 0 0)` are, while `(/ 1.5 0.0)` is
+  `+inf.0`, because a float zero may be a small number that was rounded.
+  A result is exact where the argument is exact and the result is known
+  to be: `(cos 0)` is `1`, `(log 1)` is `0`, `(sqrt 4)` is `2` and
+  `(expt 8 2/3)` is `4`, while `(cos 0.0)` is `1.0`. What is not a number
+  is one value to `eqv?`, `equal?` and hash tables, whichever way it came
+  about, though `=` says of no two that they are equal. An exact number that the editor
   is given, as an argument to one of its procedures, is the nearest float
   if it is not an integer of 64 bits. Floats are written in base ten only.
   A complex number is a pair of floats, written

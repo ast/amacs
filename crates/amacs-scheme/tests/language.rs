@@ -1598,7 +1598,7 @@ fn division_with_remainders_of_every_kind_of_integer() {
         ("(remainder +inf.0 2)", "expected integers"),
     ]);
     // A float zero divides as floats do.
-    check(&[("(/ 1.0 0)", "+inf.0"), ("(/ 1+2i 0.0)", "+inf.0+inf.0i")]);
+    check(&[("(/ 1.0 0.0)", "+inf.0"), ("(/ 1+2i 0.0)", "+inf.0+inf.0i")]);
 }
 
 #[test]
@@ -2244,4 +2244,124 @@ fn a_long_bytevector_is_written_in_part_and_a_port_is_what_is_flushed() {
             "an output port",
         ),
     ]);
+}
+
+#[test]
+fn nothing_is_divided_by_an_exact_zero_and_exact_points_give_exact_numbers() {
+    check_errors(&[
+        ("(/ 1.5 0)", "division by zero"),
+        ("(/ 0.0 0)", "division by zero"),
+        ("(/ 1 2.0 0)", "division by zero"),
+        ("(/ +i 0)", "division by zero"),
+        ("(log 0)", "zero has no logarithm"),
+        ("(log 0 2)", "zero has no logarithm"),
+        ("(atan 0 0)", "has no angle"),
+        ("(expt 0 -1/2)", "zero to a negative power"),
+    ]);
+    check(&[
+        // The float zero is a number that may have been rounded to it.
+        (
+            "(list (/ 1.5 0.0) (/ -1.5 0.0) (log 0.0))",
+            "(+inf.0 -inf.0 -inf.0)",
+        ),
+        ("(nan? (/ 0.0 0.0))", "#t"),
+        (
+            "(list (exp 0) (sin 0) (cos 0) (tan 0) (asin 0) (acos 1) (atan 0) (atan 0 5) (log 1) (log 1 10))",
+            "(1 0 1 0 0 0 0 0 0 0)",
+        ),
+        // Not of a float, and not where the result is no fraction.
+        (
+            "(list (exp 0.0) (cos 0.0) (acos 1.0) (atan 0.0) (log 1.0) (atan 0 -1) (atan 0.0 0))",
+            "(1.0 1.0 0.0 0.0 0.0 3.141592653589793 0.0)",
+        ),
+        (
+            "(list (exact? (cos 1)) (exact? (exp 1)) (exact? (log 2)))",
+            "(#f #f #f)",
+        ),
+        // A power that is a fraction is exact where the root is.
+        (
+            "(list (expt 4 1/2) (expt 8 2/3) (expt 4/9 3/2) (expt 8 -1/3) (expt 1 1/7) (expt 0 1/2) (expt 32 1/5))",
+            "(2 4 8/27 1/2 1 0 2)",
+        ),
+        ("(expt 2 1/2)", "1.4142135623730951"),
+        (
+            "(list (expt -1 1/2) (expt -4 1/2) (expt -4 3/2) (expt -4.0 0.5))",
+            "(+1.0i +2.0i -8.0i +2.0i)",
+        ),
+        ("(expt -4 -1/2)", "-0.5i"),
+        ("(expt 2.0 0.5)", "1.4142135623730951"),
+    ]);
+}
+
+#[test]
+fn what_is_not_a_number_is_one_value_to_eqv_and_one_key() {
+    check(&[
+        (
+            "(let ((a +nan.0) (b (/ 0. 0.)) (c (- +inf.0 +inf.0)) (d (sqrt -nan.0)))
+               (list (eqv? a b) (eqv? a c) (eqv? b c) (eqv? a d) (equal? (list a) (list c)) (and (memv b (list 1 c)) #t)))",
+            "(#t #t #t #t #t #t)",
+        ),
+        // It is still equal to no number, itself among them.
+        ("(list (= +nan.0 +nan.0) (eqv? 0.0 -0.0) (eqv? +nan.0 0.0))", "(#f #f #f)"),
+        (
+            "(let ((table (make-hash-table)))
+               (hash-table-set! table (/ 0. 0.) 'first)
+               (hash-table-set! table (- +inf.0 +inf.0) 'second)
+               (list (hash-table-count table) (hash-table-ref table +nan.0 #f)))",
+            "(1 second)",
+        ),
+        (
+            "(eqv? (make-rectangular +nan.0 1.0) (make-rectangular (- +inf.0 +inf.0) 1.0))",
+            "#t",
+        ),
+    ]);
+}
+
+#[test]
+fn long_fractions_are_in_lowest_terms_and_do_not_take_long() {
+    check(&[
+        // Consecutive Fibonacci numbers go through the most steps that a
+        // greatest common divisor can take, each with the quotient 1.
+        (
+            "(define (fib n) (let loop ((a 0) (b 1) (n n)) (if (= n 0) a (loop b (+ a b) (- n 1)))))
+             (list (gcd (fib 3000) (fib 3001)) (= (gcd (fib 3000) (fib 2000)) (fib 1000)))",
+            "(1 #t)",
+        ),
+        (
+            "(let* ((p (expt 3 5000)) (q (+ (expt 2 7000) 1)) (g (* 6 (expt 7 900))))
+               (list (= (gcd (* p g) (* q g)) (* g (gcd p q)))
+                     (= (gcd (- (* p g)) (* q g -1) 0) (* g (gcd p q)))
+                     (= (gcd (* p g) g) g)
+                     (gcd (expt 2 5000) (expt 3 4000))
+                     (= (gcd (expt 2 5000) (expt 6 70)) (expt 2 70))))",
+            "(#t #t #t 1 #t)",
+        ),
+        // Sums, differences, products and quotients of fractions whose
+        // bottoms share a divisor, against the same worked out the long
+        // way with integers.
+        (
+            "(let* ((g (expt 7 300)) (a (+ (expt 3 2000) 2)) (b (* g (+ (expt 2 3000) 1)))
+                    (c (- (expt 5 1500) 4)) (d (* g (+ (expt 2 2900) 3)))
+                    (x (/ a b)) (y (/ c d)))
+               (define (same? z n m) (and (= (* (numerator z) m) (* (denominator z) n))
+                                          (= 1 (gcd (numerator z) (denominator z)))
+                                          (positive? (denominator z))))
+               (list (same? (+ x y) (+ (* a d) (* c b)) (* b d))
+                     (same? (- x y) (- (* a d) (* c b)) (* b d))
+                     (same? (* x y) (* a c) (* b d))
+                     (same? (/ x y) (* a d) (* b c))
+                     (same? (/ x (- y)) (- (* a d)) (* b c))
+                     (- x x) (/ x x) (+ x (- 1 x))))",
+            "(#t #t #t #t #t 0 1 1)",
+        ),
+    ]);
+    // A sum of two fractions of a hundred thousand bits each, which took
+    // near half a second.
+    let start = std::time::Instant::now();
+    check(&[(
+        "(let* ((x (/ (+ (expt 3 63000) 1) (+ (expt 2 100000) 1))) (y (/ (+ (expt 5 43000) 2) (+ (expt 2 99999) 3))))
+           (integer? (+ x y)))",
+        "#f",
+    )]);
+    assert!(start.elapsed() < std::time::Duration::from_secs(5));
 }
