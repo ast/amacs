@@ -1,14 +1,20 @@
 //! Values as text.
 
+use std::collections::HashSet;
 use std::fmt::Write;
 
 use crate::deep;
+use crate::error::Error;
 use crate::state::Core;
-use crate::value::{Object, Value};
+use crate::value::{Handle, Object, Value};
 
-/// How many items are written before the rest is left out. Data can be
-/// circular.
+/// How many items are written, for people to look at, before the rest is
+/// left out. Data can be circular.
 const LIMIT: usize = 100_000;
+
+/// How long the text may get that a program is given of a value. Data
+/// that shares its parts many times over is short and its text is not.
+const WRITTEN_MAX: usize = 1 << 30;
 
 /// A float the way Scheme writes it.
 pub fn float_string(value: f64) -> String {
@@ -120,9 +126,39 @@ struct Printer<'a> {
     /// Whether strings and chars are written as they are read.
     readable: bool,
     left: usize,
+    /// For text that a program is given, where nothing is left out: the
+    /// objects with parts that the printer is inside of. One that is met
+    /// again there holds itself.
+    path: Option<HashSet<Handle>>,
+    /// Why the text is not whole, if it is not.
+    failed: Option<&'static str>,
 }
 
 impl Printer<'_> {
+    /// Goes into an object with parts. False if the printer is in it
+    /// already, or the text is too long: nothing more is written then.
+    fn enter(&mut self, handle: Handle) -> bool {
+        let Some(path) = &mut self.path else {
+            return true;
+        };
+        let failed = if !path.insert(handle) {
+            "the data holds itself"
+        } else if self.out.len() > WRITTEN_MAX {
+            "the text of the data is too long"
+        } else {
+            return true;
+        };
+        self.failed.get_or_insert(failed);
+        self.left = 0;
+        false
+    }
+
+    fn leave(&mut self, handle: Handle) {
+        if let Some(path) = &mut self.path {
+            path.remove(&handle);
+        }
+    }
+
     fn items(&mut self, items: &[Value]) {
         for (index, item) in items.iter().enumerate() {
             if index > 0 {
@@ -170,11 +206,19 @@ impl Printer<'_> {
             Value::Obj(handle) => match core.heap.get(handle) {
                 Object::Str(text) if self.readable => write_string(&mut self.out, text),
                 Object::Str(text) => self.out.push_str(text),
-                Object::Pair(..) => deep(|| self.list(value)),
+                Object::Pair(..) => {
+                    if self.enter(handle) {
+                        deep(|| self.list(value));
+                        self.leave(handle);
+                    }
+                }
                 Object::Vector(items) => {
-                    self.out.push_str("#(");
-                    deep(|| self.items(items));
-                    self.out.push(')');
+                    if self.enter(handle) {
+                        self.out.push_str("#(");
+                        deep(|| self.items(items));
+                        self.out.push(')');
+                        self.leave(handle);
+                    }
                 }
                 Object::Port(port) => {
                     self.out
@@ -224,12 +268,15 @@ impl Printer<'_> {
                         Object::RecordType { name, .. } => core.symbols.name(*name),
                         _ => "record",
                     };
-                    let _ = write!(self.out, "#<{}", name.trim_matches(['<', '>']));
-                    for field in fields {
-                        self.out.push(' ');
-                        deep(|| self.value(*field));
+                    if self.enter(handle) {
+                        let _ = write!(self.out, "#<{}", name.trim_matches(['<', '>']));
+                        for field in fields {
+                            self.out.push(' ');
+                            deep(|| self.value(*field));
+                        }
+                        self.out.push('>');
+                        self.leave(handle);
                     }
-                    self.out.push('>');
                 }
                 Object::Values(items) => deep(|| self.items(items)),
                 Object::Parameter { .. } => self.out.push_str("#<parameter>"),
@@ -258,10 +305,14 @@ impl Printer<'_> {
         if let Some((Value::Sym(head), rest)) = self.core.as_pair(list)
             && let Some((quoted, Value::Nil)) = self.core.as_pair(rest)
         {
+            // Not a comma before a symbol that starts with @, which would
+            // read as the mark for splicing.
+            let splice_like = matches!(quoted, Value::Sym(symbol)
+                if self.core.symbols.name(symbol).starts_with('@'));
             let prefix = match self.core.symbols.name(head) {
                 "quote" => Some("'"),
                 "quasiquote" => Some("`"),
-                "unquote" => Some(","),
+                "unquote" if !splice_like => Some(","),
                 "unquote-splicing" => Some(",@"),
                 _ => None,
             };
@@ -273,6 +324,8 @@ impl Printer<'_> {
         }
         self.out.push('(');
         let mut first = true;
+        // The pairs after the first, which the caller went into.
+        let mut walked = Vec::new();
         loop {
             match self.core.as_pair(list) {
                 Some((car, cdr)) => {
@@ -282,7 +335,17 @@ impl Printer<'_> {
                     first = false;
                     self.value(car);
                     list = cdr;
-                    if self.left == 0 {
+                    if self.path.is_some()
+                        && let Value::Obj(next) = cdr
+                        && self.core.as_pair(cdr).is_some()
+                    {
+                        if !self.enter(next) {
+                            break;
+                        }
+                        walked.push(next);
+                    }
+                    // More follows, and is not written.
+                    if self.left == 0 && self.core.as_pair(list).is_some() {
                         self.out.push_str(" ...");
                         break;
                     }
@@ -297,6 +360,9 @@ impl Printer<'_> {
             }
         }
         self.out.push(')');
+        for pair in walked {
+            self.leave(pair);
+        }
     }
 }
 
@@ -307,17 +373,42 @@ impl Core {
             out: String::new(),
             readable,
             left: LIMIT,
+            path: None,
+            failed: None,
         };
         printer.value(value);
         printer.out
     }
 
+    /// The value as text for a program: all of it, as `write` shows it if
+    /// `readable` and else as `display` does. An error for data that
+    /// holds itself, which has no such text, in the name of `who`.
+    pub fn written(&self, who: &str, value: Value, readable: bool) -> Result<String, Error> {
+        let mut printer = Printer {
+            core: self,
+            out: String::new(),
+            readable,
+            left: usize::MAX,
+            path: Some(HashSet::new()),
+            failed: None,
+        };
+        printer.value(value);
+        match printer.failed {
+            Some(why) => Err(Error::new(format!(
+                "{who}: {why}, and cannot be written out"
+            ))),
+            None => Ok(printer.out),
+        }
+    }
+
     /// The value as `display` shows it: strings and chars as themselves.
+    /// For people to look at: of long or circular data the rest is left
+    /// out after many items. [`Core::written`] is all of it.
     pub fn display(&self, value: Value) -> String {
         self.print(value, false)
     }
 
-    /// The value as `write` shows it: so that it reads back as the same.
+    /// The value as `write` shows it, with the same cut for people.
     pub fn write(&self, value: Value) -> String {
         self.print(value, true)
     }

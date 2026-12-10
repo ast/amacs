@@ -460,7 +460,7 @@ pub(crate) fn install(core: &mut Core) {
         Some(2),
         "(display x [port]) Writes x for people to read: strings without quotes.",
         |core, args| {
-            let shown = core.display(args[0]);
+            let shown = core.written("display", args[0], false)?;
             let target = output_arg(core, args, 1)?;
             put(core, "display", target, &shown)?;
             Ok(Value::Void)
@@ -469,7 +469,7 @@ pub(crate) fn install(core: &mut Core) {
     for (name, doc) in [
         (
             "write",
-            "(write x [port]) Writes x so that it can be read back: strings with quotes.",
+            "(write x [port]) Writes x so that it can be read back: strings with quotes. All of it, however long; data that holds itself is an error.",
         ),
         (
             "write-shared",
@@ -481,7 +481,7 @@ pub(crate) fn install(core: &mut Core) {
         ),
     ] {
         core.define_native(name, 1, Some(2), doc, move |core, args| {
-            let shown = core.write(args[0]);
+            let shown = core.written(name, args[0], true)?;
             let target = output_arg(core, args, 1)?;
             put(core, name, target, &shown)?;
             Ok(Value::Void)
@@ -680,7 +680,7 @@ pub(crate) fn install(core: &mut Core) {
                     let start = error.span.map_or(pos, |span| span.start as usize);
                     let before = text.get(..start).unwrap_or(&text);
                     let line = before.matches('\n').count() + 1;
-                    let column = before.rsplit('\n').next().map_or(0, |last| last.chars().count());
+                    let column = before.rsplit('\n').next().map_or(0, |last| last.chars().count()) + 1;
                     advance(core, source, text.len());
                     Err(Error::new(format!(
                         "read: {}, at line {line}, column {column} of the port, the rest of which is not read",

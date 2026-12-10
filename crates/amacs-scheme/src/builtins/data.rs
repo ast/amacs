@@ -402,8 +402,16 @@ pub(super) fn install(core: &mut Core) {
         None,
         "Makes a record of a type and its field values.",
         |core, args| {
-            let Some(kind) = args[0].handle() else {
-                return Err(wrong(core, "record", "a record type", args[0]));
+            let Some(kind) = args[0].handle().filter(|kind| {
+                matches!(core.heap.get(*kind), Object::RecordType { fields, .. }
+                    if fields.len() == args.len() - 1)
+            }) else {
+                return Err(wrong(
+                    core,
+                    "record",
+                    "a record type with as many fields as there are values",
+                    args[0],
+                ));
             };
             Ok(core.alloc(Object::Record {
                 kind,
@@ -423,7 +431,10 @@ pub(super) fn install(core: &mut Core) {
         "A field of a record of a type.",
         |core, args| {
             let at = index(core, "record", args[2])?;
-            Ok(record(core, args[3], args[0], args[1])?[at])
+            record(core, args[3], args[0], args[1])?
+                .get(at)
+                .copied()
+                .ok_or_else(|| wrong(core, "record", "the number of a field", args[2]))
         },
     );
     core.define_native(
@@ -437,7 +448,10 @@ pub(super) fn install(core: &mut Core) {
             if let Some(Object::Record { fields, .. }) =
                 args[1].handle().map(|handle| core.heap.get_mut(handle))
             {
-                fields[at] = args[3];
+                match fields.get_mut(at) {
+                    Some(field) => *field = args[3],
+                    None => return Err(wrong(core, "record", "the number of a field", args[2])),
+                }
             }
             Ok(Value::Void)
         },

@@ -67,7 +67,7 @@ git's own words, if git fails."
 
 ;;; What a git buffer knows
 
-(define-record-type git-view
+(define-record-type <git-view>
   (%make-git-view kind root sections argument)
   git-view?
   ;; 'status, 'log, 'commit or 'blame.

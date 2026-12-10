@@ -11,6 +11,16 @@ use crate::symbol::Interner;
 use crate::syntax::{Datum, Ident, Syntax};
 use crate::value::EXACT_BITS;
 
+/// The number that hex digits write, as in `\x41;`: digits only, where
+/// the library would take a sign before them.
+fn hex_number(digits: &str) -> Option<u32> {
+    digits
+        .bytes()
+        .all(|byte| byte.is_ascii_hexdigit())
+        .then(|| u32::from_str_radix(digits, 16).ok())
+        .flatten()
+}
+
 struct Reader<'a> {
     text: &'a str,
     file: u32,
@@ -329,6 +339,10 @@ impl Reader<'_> {
                 Some('#') if self.text[self.pos..].starts_with("#;") => {
                     self.pos += 2;
                     // The datum after it is read and dropped.
+                    self.skip_blanks()?;
+                    if self.peek().is_some_and(|c| c == ')' || c == ']') {
+                        return Err(self.error(start, "nothing follows #; to comment out"));
+                    }
                     if self.datum()?.is_none() {
                         return Err(self.error(start, "nothing follows #; to comment out"));
                     }
@@ -372,6 +386,10 @@ impl Reader<'_> {
                         .is_none_or(is_delimiter) =>
                 {
                     self.bump();
+                    self.skip_blanks()?;
+                    if self.peek().is_some_and(|c| c == ')' || c == ']') {
+                        return Err(self.error(here, "nothing follows the dot"));
+                    }
                     let Some(tail) = self.datum()? else {
                         return Err(self.error(here, "nothing follows the dot"));
                     };
@@ -426,8 +444,7 @@ impl Reader<'_> {
                                 self.bump();
                             }
                             let digits = &self.text[digits_start..self.pos];
-                            let c = u32::from_str_radix(digits, 16)
-                                .ok()
+                            let c = hex_number(digits)
                                 .and_then(char::from_u32)
                                 .filter(|_| self.peek() == Some(';'));
                             let Some(c) = c else {
@@ -440,11 +457,16 @@ impl Reader<'_> {
                         }
                         // A backslash at the end of a line continues the
                         // string on the next, without the indentation.
-                        Some(c) if c == '\n' || c == ' ' || c == '\t' => {
+                        Some(c) if c == '\n' || c == '\r' || c == ' ' || c == '\t' => {
                             let rest = &self.text[self.pos - 1..];
                             let line_end = rest.find('\n');
+                            // The line may end as in a file from Windows.
                             let only_blanks = line_end.is_some_and(|end| {
-                                rest[..end].chars().all(|c| c == ' ' || c == '\t')
+                                let line = &rest[..end];
+                                line.strip_suffix('\r')
+                                    .unwrap_or(line)
+                                    .chars()
+                                    .all(|c| c == ' ' || c == '\t')
                             });
                             if !only_blanks {
                                 return Err(self.error(escape, "unknown escape in a string"));
@@ -509,12 +531,9 @@ impl Reader<'_> {
                     "backspace" => '\u{8}',
                     "delete" | "rubout" => '\u{7f}',
                     "escape" | "altmode" => '\u{1b}',
-                    hex if first == 'x' || first == 'U' || first == 'u' => {
-                        u32::from_str_radix(&hex[1..], 16)
-                            .ok()
-                            .and_then(char::from_u32)
-                            .ok_or_else(|| self.error(start, "no such char"))?
-                    }
+                    hex if first == 'x' || first == 'U' || first == 'u' => hex_number(&hex[1..])
+                        .and_then(char::from_u32)
+                        .ok_or_else(|| self.error(start, "no such char"))?,
                     _ => return Err(self.error(start, "no such char")),
                 };
                 Ok(Syntax::new(Datum::Char(c), self.span(start)))
@@ -550,7 +569,7 @@ impl Reader<'_> {
 
     /// Reads one datum, or `None` at the end of the text.
     fn datum(&mut self) -> Result<Option<Syntax>, Error> {
-        if self.depth > MAX_DEPTH {
+        if self.depth >= MAX_DEPTH {
             return Err(self.error(self.pos, "brackets are nested too deeply"));
         }
         self.depth += 1;
@@ -624,11 +643,9 @@ impl Reader<'_> {
                                     while self.peek().is_some_and(|c| c != ';' && c != '|') {
                                         self.bump();
                                     }
-                                    let c =
-                                        u32::from_str_radix(&self.text[digits_start..self.pos], 16)
-                                            .ok()
-                                            .and_then(char::from_u32)
-                                            .filter(|_| self.peek() == Some(';'));
+                                    let c = hex_number(&self.text[digits_start..self.pos])
+                                        .and_then(char::from_u32)
+                                        .filter(|_| self.peek() == Some(';'));
                                     let Some(c) = c else {
                                         return Err(self.error(
                                             escape,

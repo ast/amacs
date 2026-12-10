@@ -421,7 +421,7 @@ also go to a name that ends in .zst, .gz, .xz or .bz2. The files stay."
 
 ;;; The listing of an archive
 
-(define-record-type archive-state
+(define-record-type <archive-state>
   (%make-archive-state path members positions marks)
   archive-state?
   (path archive-state-path)

@@ -38,8 +38,20 @@ pub(crate) fn install(core: &mut Core) {
 pub(crate) fn wrong(core: &Core, who: &str, expected: &str, got: Value) -> Error {
     Error::new(format!(
         "{who}: expected {expected}, got {}",
-        core.write(got)
+        shown(core, got)
     ))
+}
+
+/// A value as an error message shows it: the start of it, if it is long.
+/// A message is read by a person, in a line of the screen.
+pub(crate) fn shown(core: &Core, value: Value) -> String {
+    const MOST: usize = 300;
+    let mut text = core.write(value);
+    if let Some((cut, _)) = text.char_indices().nth(MOST) {
+        text.truncate(cut);
+        text.push_str("...");
+    }
+    text
 }
 
 pub(crate) fn int(core: &Core, who: &str, value: Value) -> Result<i64, Error> {

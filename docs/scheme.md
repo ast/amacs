@@ -83,6 +83,12 @@ The dialect is R7RS-small with these differences:
   4000 deep at most, which stops a macro that would expand without end.
 - A record type's fields cannot have the name of the type, and the
   parameters of its constructor are fields.
+- `write`, `display` and their like write all of a value, however long,
+  and data that holds itself is an error to them: there are no labels
+  (`#0=`) to write it with. What the editor shows of a value, in the echo
+  area or in a message, leaves out the rest after 100 000 items or 300
+  chars. `equal?` ends for data that holds itself.
+- `json-decode` gives the keys of an object in the order of the text.
 - Strings cannot be changed in place, and positions in them count chars.
 - A vector, a bytevector or a list that is written in the code is one
   object for all the times that the code runs: changed in place, it stays

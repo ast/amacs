@@ -70,7 +70,7 @@ were dragged with the pointer.")
   (runs dired-row-runs?)
   (depth dired-row-depth))
 
-(define-record-type dired-state
+(define-record-type <dired-state>
   (%make-dired-state directory rows positions marks expanded filter hidden order)
   dired-state?
   (directory dired-state-directory)

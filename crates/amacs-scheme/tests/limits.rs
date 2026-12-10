@@ -282,3 +282,74 @@ fn asking_what_is_no_number_makes_no_message() {
     );
     assert!(started.elapsed().as_secs() < 20, "{:?}", started.elapsed());
 }
+
+#[test]
+fn what_is_written_for_a_program_is_all_of_it() {
+    assert_eq!(
+        run(
+            "(list (length (read-from-string (write->string (iota 250001))))
+                   (vector-length (read-from-string (write->string (make-vector 150000 7))))
+                   (string-length (->string (iota 99999)))
+                   (let ((port (open-output-string)))
+                     (write (iota 120000) port)
+                     (length (read-from-string (get-output-string port)))))"
+        ),
+        "(250001 150000 588885 120000)"
+    );
+    // Data that holds itself has no text, and says so; shared data that
+    // does not hold itself is written each time it is met.
+    for form in [
+        "(define c (list 1 2)) (set-cdr! (cdr c) c) (write->string c)",
+        "(define c (list 1 2)) (set-car! c c) (write->string c)",
+        "(define v (vector 1 2)) (vector-set! v 0 v) (->string v)",
+        "(define v (vector 1 2)) (vector-set! v 0 (list v)) (write v (open-output-string))",
+    ] {
+        let result = run(form);
+        assert!(result.contains("the data holds itself"), "{form}: {result}");
+    }
+    assert_eq!(
+        run("(define s (list 1 2)) (write->string (list s s (vector s s)))"),
+        "\"((1 2) (1 2) #((1 2) (1 2)))\""
+    );
+    // For people the same data is shown with its rest left out.
+    let shown = run("(define c (list 1 2)) (set-cdr! (cdr c) c) c");
+    assert!(shown.ends_with("...)"), "{}", &shown[shown.len() - 20..]);
+    let shown = run("(iota 99999)");
+    assert!(
+        shown.ends_with("99997 99998)"),
+        "{}",
+        &shown[shown.len() - 20..]
+    );
+}
+
+#[test]
+fn what_is_written_reads_back_also_with_a_comma_before_an_at() {
+    assert_eq!(
+        run("(define x (list 'unquote (string->symbol \"@a\")))
+             (list (write->string x) (equal? x (read-from-string (write->string x)))
+                   (write->string '(unquote a)) (write->string '(unquote-splicing a)))"),
+        "(\"(unquote @a)\" #t \",a\" \",@a\")"
+    );
+}
+
+#[test]
+fn messages_show_the_start_of_a_long_value() {
+    let result = run("(car (make-string 3000000 #\\a))");
+    assert!(result.contains("car: expected a pair"), "{}", &result[..80]);
+    assert!(result.len() < 500, "{}", result.len());
+}
+
+#[test]
+fn the_parts_of_records_are_checked() {
+    let record = "(define-record-type pt (mk x) pt? (x px set-px!)) (define p (mk 1))";
+    for form in [
+        "(%record-ref pt p 5 'px)",
+        "(%record-set! pt p 5 2 'set-px!)",
+        "(%record \"x\" 1)",
+        "(%record pt 1 2 3)",
+    ] {
+        let result = run(&format!("{record} {form}"));
+        assert!(result.starts_with("error:"), "{form}: {result}");
+    }
+    assert_eq!(run(&format!("{record} (set-px! p 4) (px p)")), "4");
+}

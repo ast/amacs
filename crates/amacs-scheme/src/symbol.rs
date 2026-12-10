@@ -29,7 +29,8 @@ impl Interner {
         &self.names[symbol.0 as usize]
     }
 
-    /// A symbol that no source text can spell.
+    /// A symbol that is new: none has its name until now. It is a name
+    /// like any other after that, which text can spell.
     pub fn fresh(&mut self, base: &str) -> Symbol {
         loop {
             self.generated += 1;

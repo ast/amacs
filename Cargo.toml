@@ -84,7 +84,7 @@ stacker = "0.1"
 # The version cosmic-text uses: its fonts are handed to swash as they are.
 swash = "0.2"
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = { version = "1", features = ["preserve_order"] }
 signal-hook = "0.4"
 slotmap = "1"
 smithay-client-toolkit = "0.21"

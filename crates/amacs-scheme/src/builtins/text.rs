@@ -136,8 +136,8 @@ pub(super) fn install(core: &mut Core) {
         ),
         (
             "char-numeric?",
-            char::is_numeric,
-            "(char-numeric? char) Whether it is a digit.",
+            |c| digit_value(c).is_some(),
+            "(char-numeric? char) Whether it is a digit of a decimal number, in any script.",
         ),
         (
             "char-whitespace?",
@@ -164,8 +164,16 @@ pub(super) fn install(core: &mut Core) {
     let char_maps: [(&str, CharMap, &str); 3] = [
         (
             "char-upcase",
-            |c| c.to_uppercase().next().unwrap_or(c),
-            "(char-upcase char) The capital of a letter.",
+            // Where the capital is several chars, as of ß, there is no
+            // one char that is it.
+            |c| {
+                let mut capital = c.to_uppercase();
+                match (capital.next(), capital.next()) {
+                    (Some(one), None) => one,
+                    _ => c,
+                }
+            },
+            "(char-upcase char) The capital of a letter, where that is one char.",
         ),
         (
             "char-downcase",
@@ -468,6 +476,11 @@ pub(super) fn install(core: &mut Core) {
             let whole = text(core, "string-search", args[0])?;
             let part = text(core, "string-search", args[1])?;
             let start = args.get(2).map_or(Ok(0), |arg| index(core, "string-search", *arg))?;
+            if start > whole.chars().count() {
+                return Err(Error::new(format!(
+                    "string-search: the start {start} is past the end of the string"
+                )));
+            }
             let from = offset(whole, start);
             Ok(whole[from..]
                 .find(part)

@@ -982,7 +982,7 @@ fn eval_runs_data_as_code() {
     );
     assert_eq!(
         run("(guard (e (#t (error-object-message e))) (read-from-string \"(1\"))"),
-        "\"read-from-string: this bracket is never closed\""
+        "\"read-from-string: this bracket is never closed, at line 1, column 1 of the string\""
     );
 }
 
@@ -997,7 +997,7 @@ fn deep_nesting_is_handled() {
     let too_deep = format!("{}1{}", "(".repeat(50_000), ")".repeat(50_000));
     assert_eq!(
         run(&too_deep),
-        "error: test.scm:1:1002: brackets are nested too deeply"
+        "error: test.scm:1:1001: brackets are nested too deeply"
     );
     let by_macro =
         "(define-syntax nest (syntax-rules () ((_) 0) ((_ x more ...) (+ 1 (nest more ...)))))";
@@ -2765,4 +2765,86 @@ fn a_default_that_a_macro_wrote_is_not_shown_as_the_use_of_the_macro() {
                      (list (f 2) (describe 'f) (describe 'g))");
     assert!(!shown.contains("defk f"), "{shown}");
     assert!(shown.contains("(g x #:key (scale 2))"), "{shown}");
+}
+
+#[test]
+fn lists_that_are_none_are_errors_to_what_goes_through_them() {
+    for (form, message) in [
+        ("(map (lambda (x) x) \"abc\")", "map: expected a list"),
+        ("(map (lambda (x) x) 5)", "map: expected a list"),
+        ("(map (lambda (x) x) '(1 2 . 3))", "map: expected a list"),
+        (
+            "(for-each display (vector 1 2))",
+            "for-each: expected a list",
+        ),
+        ("(reverse! (list 1 2 'x . (3)))", ""),
+        ("(reverse! 5)", "reverse!: expected a list"),
+        (
+            "(reverse! (cons 1 (cons 2 3)))",
+            "reverse!: expected a list",
+        ),
+        (
+            "(append-reverse! (cons 1 2) '())",
+            "append-reverse!: expected a list",
+        ),
+    ] {
+        let result = run(form);
+        if message.is_empty() {
+            assert_eq!(result, "(3 x 2 1)", "{form}");
+        } else {
+            assert!(result.contains(message), "{form}: {result}");
+        }
+    }
+    assert_eq!(
+        run(
+            "(list (map + '(1 2) '(10 20 30)) (map car '()) (reverse! '()) (append-reverse! (list 2 1) '(3)))"
+        ),
+        "((11 22) () () (1 2 3))"
+    );
+}
+
+#[test]
+fn chars_and_text_at_their_edges() {
+    assert_eq!(
+        run(
+            "(list (char-upcase #\\ß) (char-upcase #\\a) (string-map char-upcase \"aßc\")
+                   (char-numeric? #\\5) (char-numeric? #\\½) (char-numeric? #\\٣)
+                   (string-search \"abc\" \"\" 3) (string-search \"abc\" \"c\" 1))"
+        ),
+        "(#\\ß #\\A \"AßC\" #t #f #t 3 2)"
+    );
+    assert!(run("(string-search \"abc\" \"\" 10)").contains("past the end"));
+    assert!(run("\"\\x+41;\"").contains("a char escape is written"));
+    assert!(run("#\\x+41").starts_with("error:"));
+    assert_eq!(run("(list \"\\x41;\" #\\x41)"), "(\"A\" #\\A)");
+    // A line of a string that goes on, in a file with the line ends of
+    // Windows.
+    assert_eq!(run("\"a\\\r\n   b\""), "\"ab\"");
+}
+
+#[test]
+fn the_reader_says_what_is_missing() {
+    assert!(run("'(a .)").contains("nothing follows the dot"));
+    assert!(run("'(a . )").contains("nothing follows the dot"));
+    assert!(run("'(1 #;)").contains("nothing follows #;"));
+    assert_eq!(run("'(1 #;2 3 . 4)"), "(1 3 . 4)");
+    // What cannot be read from a string is an error of reading, with
+    // its place, counted from one as everywhere.
+    assert_eq!(
+        run("(guard (e ((read-error? e) (error-object-message e)))
+               (read-from-string \"\n     ) 2\"))"),
+        "\"read-from-string: this closes a bracket that was never opened, at line 2, column 6 of the string\""
+    );
+    assert!(run("(read (open-input-string \"\n       ) x\"))").contains("at line 2, column 8"));
+}
+
+#[test]
+fn the_keys_of_a_json_object_stay_in_their_order() {
+    assert_eq!(
+        run(
+            "(list (json-decode \"{\\\"b\\\":1,\\\"a\\\":2,\\\"c\\\":{\\\"z\\\":1,\\\"y\\\":2}}\")
+                   (json-encode (json-decode \"{\\\"b\\\":1,\\\"a\\\":2}\")))"
+        ),
+        "(((b . 1) (a . 2) (c (z . 1) (y . 2))) \"{\\\"b\\\":1,\\\"a\\\":2}\")"
+    );
 }

@@ -66,10 +66,10 @@ applied to every value the parameter gets."
 ;;; Lists
 
 (define (%map1 f items)
-  (let loop ((items items) (mapped '()))
-    (if (pair? items)
-        (loop (cdr items) (cons (f (car items)) mapped))
-        (reverse! mapped))))
+  (let loop ((rest items) (mapped '()))
+    (cond ((pair? rest) (loop (cdr rest) (cons (f (car rest)) mapped)))
+          ((null? rest) (reverse! mapped))
+          (else (error "map: expected a list" items)))))
 
 (define (%any-null? lists)
   (and (pair? lists)
@@ -90,9 +90,11 @@ taken together. Stops at the end of the shortest."
 for what it does rather than what it returns."
   (if (null? rest)
       (let loop ((items first))
-        (when (pair? items)
-          (f (car items))
-          (loop (cdr items))))
+        (cond ((pair? items)
+               (f (car items))
+               (loop (cdr items)))
+              ((not (null? items))
+               (error "for-each: expected a list" first))))
       (let loop ((lists (cons first rest)))
         (unless (%any-null? lists)
           (apply f (%map1 car lists))

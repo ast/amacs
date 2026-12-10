@@ -53,7 +53,7 @@ repository is. Other buffers without a file are listed under Other.")
   ;; Where the buffer comes in the order of use: 0 for the latest.
   (recency ibuffer-row-recency))
 
-(define-record-type ibuffer-state
+(define-record-type <ibuffer-state>
   (%make-ibuffer-state view rows marks order filter hidden)
   ibuffer-state?
   ;; The sections, which remember what is folded.
