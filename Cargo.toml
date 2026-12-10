@@ -12,6 +12,7 @@ default-members = [
     "crates/amacs-gpu-surface",
     "crates/amacs-gui",
     "crates/amacs-lsp",
+    "crates/amacs-mail",
     "crates/amacs-mcp",
     "crates/amacs-proto",
     "crates/amacs-remote",

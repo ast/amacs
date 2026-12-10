@@ -13,6 +13,10 @@ ignore = [
     # oauth2 crate, which has its times from it. Revisit when the SDK is
     # upgraded.
     { id = "RUSTSEC-2026-0543", reason = "chrono, via matrix-sdk (oauth2)" },
+    # Unmaintained, no known vulnerability: two macros for pinning, which
+    # the IMAP client of the mail program has from it. Revisit when
+    # async-imap is upgraded.
+    { id = "RUSTSEC-2026-0441", reason = "pin-utils, via async-imap" },
 ]
 
 [licenses]

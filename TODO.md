@@ -165,6 +165,23 @@ the ones that are still not there, the ones that need the core first.
 - [ ] Forge features (pull requests, issues). Out of scope for v1 in the
       plan.
 
+## Mail (`runtime/lib/mail.scm`, `crates/amacs-mail`)
+
+Reading is done: mailboxes, lists of messages, a message as text, with the
+Proton bridge tried by hand. What follows, in this order:
+
+- Act: read and not read, star, archive, trash, move, on a line or a
+  region; new mail as it comes (IDLE), with a count on the mode line.
+- Write: a buffer to write in, send by SMTP (the bridge has it on port
+  1025), answer, forward, files, drafts.
+- HTML with the layout that feeds have, the files of a message saved and
+  opened, pictures, threads (on the client: the bridge has no THREAD),
+  search.
+- Signing and decrypting with gpg, as `crypt.scm` does. Gmail, which wants
+  OAuth2.
+- The program is tried against a server only by hand. A server for tests,
+  in the process, would hold its IMAP side.
+
 ## Mouse
 
 - [ ] Dropping files and text is in since 2026-12-09 (`<drop>`,

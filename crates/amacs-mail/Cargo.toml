@@ -1,0 +1,35 @@
+[package]
+name = "amacs-mail"
+description = "The program through which amacs reads mail: IMAP and the parsing of messages, behind lines of JSON"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+# IMAP over any stream: the connection is made and secured here.
+async-imap = { version = "0.12", default-features = false, features = ["runtime-tokio"] }
+futures-util = { version = "0.3", default-features = false }
+# Messages as they are sent: headers, parts, charsets.
+mail-parser = { version = "1", features = ["full_encoding"] }
+# The certificates that the system trusts, for a server whose certificate is
+# not named in the account.
+rustls-native-certs = "0.8"
+# TLS with the ring crate for its ciphers, which is quick to build.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+serde.workspace = true
+# The fingerprint that a certificate is named by.
+sha2 = "0.10"
+serde_json.workspace = true
+tokio = { version = "1", features = ["rt", "macros", "io-std", "io-util", "net", "sync", "time"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "amacs-mail"
+path = "src/main.rs"

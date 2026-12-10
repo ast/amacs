@@ -1,7 +1,8 @@
 # The whole amacs workspace as one package: the editor and server (`amacs`),
-# the clients (`amacsclient`, `amacs-gui`) and the server for language
-# models (`amacs-mcp`), out of one cargo invocation, with the systemd user
-# units of the server.
+# the clients (`amacsclient`, `amacs-gui`), the server for language models
+# (`amacs-mcp`) and the programs for Matrix and for mail (`amacs-matrix`,
+# `amacs-mail`), out of one cargo invocation, with the systemd user units of
+# the server.
 #
 # It is a file of its own, to be called with `callPackage`, so that the
 # flake's package and its overlay are the same derivation from the same

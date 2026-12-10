@@ -25,7 +25,7 @@ grows.*
 - **Features in the one program.** Git as magit shows it, a file manager,
   a terminal, language servers, tree-sitter for 23 languages, Org with its
   agenda, files on other hosts by tramp's names, a Matrix client, a reader
-  of feeds and a coding agent. There is no package manager. Some of these
+  of mail and of feeds, and a coding agent. There is no package manager. Some of these
   need a program from outside, such as `git` or a language server.
 - **Extended in Scheme.** Commands, keys, modes and hooks are Scheme.
   A definition that is evaluated is in force at once, and every procedure
@@ -1184,6 +1184,34 @@ builds it. It has to be on the `PATH`.
 `docs/matrix.md` has the setting up at length, what to do when something
 is wrong, the keys and what the lines say; the editor's side is
 `runtime/lib/matrix.scm`.
+
+## Mail
+
+`M-x mail` lists the mailboxes of your mail accounts, with how many
+messages of each are not read; `RET` lists the messages of a mailbox, the
+newest first, and `RET` there shows one. It reads only: nothing is changed
+on the server, and writing mail is not there yet.
+
+The accounts are an option, with the server of each. For a bridge on this
+computer, as Proton Mail has:
+
+```scheme
+(set-option! 'mail-accounts
+  '(((address "me@example.org")
+     (imap "127.0.0.1" 1143 starttls)
+     (secret "protonmail-bridge")
+     (certificate "47:CF:28:...:09:CA"))))
+```
+
+The password is the secret `protonmail-bridge/me@example.org` of the
+password store, and `certificate` names the one certificate that such a
+server may show, by its SHA-256, which `M-x mail` tells when it is missing.
+
+The editor does not speak IMAP itself. A program beside it does,
+`amacs-mail`, and the two talk in lines of JSON. It keeps the messages that
+it fetched under `~/.cache/amacs/mail`, each a file as it was sent, and
+nothing else. `docs/mail.md` has the setting up at length, the keys and
+what the lines say; the editor's side is `runtime/lib/mail.scm`.
 
 ## Feeds
 
