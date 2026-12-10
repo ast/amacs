@@ -142,16 +142,38 @@ fn advance(core: &mut Core, source: Value, to: usize) {
 /// The bytes of a file, which is read whole. Only of a file that is one:
 /// a device or a pipe has no end to read to, or none that comes.
 fn read_file(core: &Core, who: &str, value: Value) -> Result<Vec<u8>, Error> {
+    use std::io::Read;
     let path = text(core, who, value)?;
     let failed = |why: String| {
         Error::new(format!("{who}: cannot read {path}: {why}")).of_kind(ErrorKind::File)
     };
-    let metadata = std::fs::metadata(path).map_err(|error| failed(error.to_string()))?;
+    // What is asked of the file is asked of the one that is open, which
+    // is then the one that is read, whatever becomes of the name.
+    let file = std::fs::File::open(path).map_err(|error| failed(error.to_string()))?;
+    let metadata = file.metadata().map_err(|error| failed(error.to_string()))?;
     if !metadata.is_file() {
         return Err(failed("it is not a file".to_owned()));
     }
-    std::fs::read(path).map_err(|error| failed(error.to_string()))
+    // A port holds all of its file, and positions in a text are numbers
+    // of 32 bits.
+    if metadata.len() > FILE_MAX {
+        return Err(failed(format!(
+            "it has {} bytes, and a port holds {FILE_MAX} at most",
+            metadata.len()
+        )));
+    }
+    let mut bytes = Vec::new();
+    file.take(FILE_MAX + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|error| failed(error.to_string()))?;
+    if bytes.len() as u64 > FILE_MAX {
+        return Err(failed(format!("it has more than {FILE_MAX} bytes")));
+    }
+    Ok(bytes)
 }
+
+/// How many bytes of a file a port holds at most.
+const FILE_MAX: u64 = 1 << 30;
 
 /// A procedure that asks something of a port: its name, documentation and
 /// test.
@@ -244,6 +266,12 @@ pub(crate) fn install(core: &mut Core) {
             let data = read_file(core, "open-input-file", args[0])?;
             // What is not text is not made to look like text: bytes are
             // read with open-binary-input-file.
+            // The mark that some programs put at the start of a text
+            // to say that it is UTF-8 is not of the text.
+            let data = match data.strip_prefix(b"\xef\xbb\xbf") {
+                Some(rest) => rest.to_vec(),
+                None => data,
+            };
             let text: Rc<str> = String::from_utf8(data)
                 .map_err(|_| {
                     Error::new(format!(

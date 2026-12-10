@@ -230,6 +230,14 @@ fn code_of_a_module_is_evaluated_in_it() {
     h.keys("M-x").type_text("eval-buffer").keys("RET");
     assert_eq!(h.eval("(greeting)"), "\"hello world\"");
     assert_eq!(h.eval("(buffer-module)"), "greet");
+    // A line that looks like the form, in a string or a comment of a
+    // buffer that is of no module, is not one.
+    h.eval("(switch-to-buffer \"loose\")");
+    h.session.handle_event(InputEvent::Paste(
+        ";; an example:\n(define doc \"\n(module fake)\")\n(module late)\n".to_owned(),
+    ));
+    assert_eq!(h.eval("(buffer-module)"), "#f");
+    h.eval("(switch-to-buffer \"*scratch*\")");
     // A private procedure written anew in the buffer and evaluated there
     // is the module's.
     h.session

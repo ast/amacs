@@ -501,13 +501,17 @@ lines start with, the marks of a comment or their indentation, is kept."
 
 (define (buffer-module)
   "The name of the module that the code of the current buffer is in, as a
-symbol: what a (module name ...) form at the start of a line says, or #f
-if there is none."
-  (let* ((text (buffer-string))
-         (found (regexp-search "^\\(module[ \t\n]+([^ \t\n()]+)" text)))
-    (and found
-         (let ((name (cadr found)))
-           (string->symbol (substring text (car name) (cadr name)))))))
+symbol: what a (module name ...) form says that is the first form of the
+buffer, or #f if the buffer does not start with one."
+  ;; The form is read and not looked for in the text, where a string or a
+  ;; comment may have a line that looks like one.
+  (let ((first (guard (e (#t #f))
+                 (read (open-input-string (buffer-string))))))
+    (and (pair? first)
+         (eq? (car first) 'module)
+         (pair? (cdr first))
+         (symbol? (cadr first))
+         (cadr first))))
 
 (define (%simple-eval-and-show text)
   ;; Code of a module is evaluated in it, so that a private procedure is

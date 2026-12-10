@@ -50,6 +50,14 @@ pub(crate) fn int(core: &Core, who: &str, value: Value) -> Result<i64, Error> {
         _ if matches!(core.object(value), Some(Object::Exact(exact)) if exact.is_integer()) => {
             Err(wrong(core, who, "an integer of 64 bits at most", value))
         }
+        // A float that is whole, as all large ones are, but which stands
+        // for a number that it may not be exactly.
+        Value::Float(float) if float.fract() == 0.0 => Err(wrong(
+            core,
+            who,
+            "an exact integer, or a float that is one below 9e15",
+            value,
+        )),
         _ => Err(wrong(core, who, "an integer", value)),
     }
 }

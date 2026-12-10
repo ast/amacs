@@ -356,6 +356,77 @@ mod tests {
     }
 
     #[test]
+    fn the_messages_of_the_clipboard_and_of_drags_round_trip() {
+        round_trip(&ClientMsg::OwnsClipboard);
+        round_trip(&ClientMsg::Selection {
+            primary: true,
+            text: Some("valt".into()),
+            after: 7,
+        });
+        round_trip(&ClientMsg::Selection {
+            primary: false,
+            text: None,
+            after: 0,
+        });
+        round_trip(&ServerMsg::SetSelection {
+            primary: false,
+            text: Some("dödat".into()),
+            secret: true,
+            number: u64::MAX,
+        });
+        round_trip(&ServerMsg::SelectionMade {
+            primary: true,
+            number: 3,
+        });
+        round_trip(&ServerMsg::DragPayload(Some(DragPayload::Files(vec![
+            "/tmp/a b.txt".into(),
+        ]))));
+        round_trip(&ServerMsg::DragPayload(Some(DragPayload::Text("x".into()))));
+        round_trip(&ServerMsg::DragPayload(None));
+        round_trip(&ServerMsg::Attached {
+            font_family: "monospace".into(),
+            font_size: 16,
+            subpixel: SubpixelOrder::Rgb,
+            gpu: true,
+            server: 0xdead_beef,
+        });
+    }
+
+    /// The bytes of a message after its length.
+    fn body<T: Serialize>(message: &T) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        write_msg(&mut bytes, message).unwrap();
+        bytes.split_off(4)
+    }
+
+    #[test]
+    fn a_client_and_a_server_of_other_versions_can_still_say_so() {
+        // A variant is its place among the others, as one number. What
+        // a client says first and what a server answers a client that it
+        // does not speak with are the first of theirs, so that each reads
+        // the other's whatever was added since. A new variant goes at
+        // the end.
+        assert_eq!(body(&ClientMsg::Hello { version: 1 }), [0, 1]);
+        assert_eq!(
+            body(&ServerMsg::Exit {
+                message: None,
+                status: 2
+            }),
+            [0, 0, 2]
+        );
+        // And a client of today reads the refusal of a server of any
+        // version, which has the text that says what to do.
+        let refusal: ServerMsg = postcard::from_bytes(&[0, 1, 2, b'n', b'o', 1]).unwrap();
+        assert_eq!(
+            refusal,
+            ServerMsg::Exit {
+                message: Some("no".into()),
+                status: 1
+            }
+        );
+    }
+
+    #[test]
     fn a_truncated_message_is_an_error_not_an_end() {
         let mut bytes = Vec::new();
         write_msg(

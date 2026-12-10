@@ -350,47 +350,73 @@ fn ends_with_every_call(expr: &Expr, var: &Rc<Var>, count: usize, last: bool) ->
 
 /// Source text on one line, for a place that shows it among other things:
 /// what is blank between its parts is one space, and comments are left
-/// out. What is in a string, and a char that is written out, stay.
+/// out, those between `#|` and `|#` too. What is in a string or between
+/// bars stays as it is, and so does a char that is written out.
 fn on_one_line(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut chars = text.chars().peekable();
-    let mut in_string = false;
+    // Whether something blank was passed since what was last written,
+    // and whether that was a bracket that opens, after which and before
+    // one that closes there is no blank.
+    let (mut blank, mut opened) = (false, false);
     while let Some(c) = chars.next() {
-        if in_string {
-            out.push(c);
-            match c {
-                '\\' => out.extend(chars.next()),
-                '"' => in_string = false,
-                _ => {}
-            }
-            continue;
-        }
         match c {
-            '"' => {
-                in_string = true;
-                out.push(c);
-            }
-            // A char such as #\; or #\" is not what it looks like.
-            '\\' if out.ends_with('#') => {
-                out.push(c);
-                out.extend(chars.next());
-            }
-            ';' => while chars.next_if(|c| *c != '\n').is_some() {},
             c if c.is_whitespace() => {
-                while chars.next_if(|c| c.is_whitespace()).is_some() {}
-                if !out.is_empty() && !out.ends_with(['(', ' ']) && chars.peek().is_some() {
-                    out.push(' ');
+                blank = true;
+                continue;
+            }
+            ';' => {
+                while chars.next_if(|c| *c != '\n').is_some() {}
+                blank = true;
+                continue;
+            }
+            '#' if chars.peek() == Some(&'|') => {
+                // Such comments can be inside each other.
+                chars.next();
+                let (mut depth, mut before) = (1, ' ');
+                while depth > 0
+                    && let Some(c) = chars.next()
+                {
+                    (depth, before) = match (before, c) {
+                        ('|', '#') => (depth - 1, ' '),
+                        ('#', '|') => (depth + 1, ' '),
+                        _ => (depth, c),
+                    };
+                }
+                blank = true;
+                continue;
+            }
+            _ => {}
+        }
+        if blank && !out.is_empty() && !opened && !matches!(c, ')' | ']') {
+            out.push(' ');
+        }
+        blank = false;
+        opened = matches!(c, '(' | '[');
+        out.push(c);
+        match c {
+            // To the one that ends it, which is not one after a backslash.
+            '"' | '|' => {
+                while let Some(inner) = chars.next() {
+                    out.push(inner);
+                    if inner == '\\' {
+                        out.extend(chars.next());
+                    } else if inner == c {
+                        break;
+                    }
                 }
             }
-            // No blank before what closes, as a comment leaves one.
-            ')' if out.ends_with(' ') && !out.ends_with("#\\ ") => {
-                out.pop();
-                out.push(c);
+            // A char such as #\; or #\( or #\ is not what it looks like,
+            // and #; is no comment to the end of the line.
+            '#' if chars.peek() == Some(&'\\') => {
+                out.extend(chars.next());
+                out.extend(chars.next());
             }
-            _ => out.push(c),
+            '#' if chars.peek() == Some(&';') => out.extend(chars.next()),
+            _ => {}
         }
     }
-    out.trim_end().to_owned()
+    out
 }
 
 fn error(message: &str, at: &Syntax) -> Error {
@@ -2445,6 +2471,15 @@ mod one_line_tests {
             ("(list #\\; #\\\"  #\\a)", "(list #\\; #\\\" #\\a)"),
             ("(list #\\ )", "(list #\\ )"),
             ("42", "42"),
+            ("(list #\\( x  #\\) y)", "(list #\\( x #\\) y)"),
+            ("(list #\\  x)", "(list #\\  x)"),
+            // A datum that is commented out is still there to be seen.
+            ("(f #;(g  1) 2) ; and a comment", "(f #;(g 1) 2)"),
+            ("(f #| one #| two |# ; |# 2\n   #|x|#)", "(f 2)"),
+            // Names between bars keep what is in them.
+            ("(f |a  b| |x;y| |c\\|  d|)", "(f |a  b| |x;y| |c\\|  d|)"),
+            ("[a   b ]", "[a b]"),
+            ("  (f)  ", "(f)"),
         ];
         for (text, expected) in cases {
             assert_eq!(on_one_line(text), expected, "{text:?}");

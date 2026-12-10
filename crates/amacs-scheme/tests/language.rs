@@ -2590,3 +2590,20 @@ fn whole_division_of_floats_and_numbers_at_the_edges_of_the_floats() {
         ),
     ]);
 }
+
+#[test]
+fn a_port_on_a_file_leaves_out_the_mark_of_its_encoding() {
+    let path = std::env::temp_dir().join(format!("amacs-bom-{}.txt", std::process::id()));
+    std::fs::write(&path, b"\xef\xbb\xbfhello\n").unwrap();
+    let read = run(&format!(
+        "(let ((port (open-input-file {path:?}))) (list (read-line port) (eof-object? (read-char port))))"
+    ));
+    // The bytes are the file's, mark and all.
+    let bytes = run(&format!(
+        "(bytevector-length (read-bytevector 100 (open-binary-input-file {path:?})))"
+    ));
+    std::fs::remove_file(&path).unwrap();
+    assert_eq!(read, "(\"hello\" #t)");
+    assert_eq!(bytes, "9");
+    check_errors(&[("(random 1e16)", "an exact integer, or a float")]);
+}
