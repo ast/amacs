@@ -2,6 +2,7 @@
 
 mod bytes;
 mod data;
+mod introspect;
 mod json;
 mod lists;
 pub(crate) mod numbers;
@@ -31,7 +32,16 @@ pub(crate) fn install(core: &mut Core) {
     bytes::install(core);
     json::install(core);
     system::install(core);
+    introspect::install(core);
     ports::install(core);
+}
+
+/// A string, or `#f` where there is none.
+pub(crate) fn optional_string(core: &mut Core, text: Option<String>) -> Value {
+    match text {
+        Some(text) => core.string(text),
+        None => Value::Bool(false),
+    }
 }
 
 /// The error for an argument of the wrong kind.

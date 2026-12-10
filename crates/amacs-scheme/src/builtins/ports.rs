@@ -777,4 +777,55 @@ pub(crate) fn install(core: &mut Core) {
             Ok(Value::from(count))
         },
     );
+
+    // To and from strings, without a port.
+
+    core.define_native(
+        "->string",
+        1,
+        Some(1),
+        "(->string x) x as display shows it.",
+        |core, args| {
+            let shown = core.written("->string", args[0], false)?;
+            Ok(core.string(shown))
+        },
+    );
+    core.define_native(
+        "write->string",
+        1,
+        Some(1),
+        "(write->string x) x as write shows it.",
+        |core, args| {
+            let shown = core.written("write->string", args[0], true)?;
+            Ok(core.string(shown))
+        },
+    );
+
+    core.define_native(
+        "read-from-string",
+        1,
+        Some(1),
+        "(read-from-string string) The first datum written in the string, or the end-of-input value if there is none. With eval, a way to run text as code.",
+        |core, args| {
+            let source = text(core, "read-from-string", args[0])?.to_owned();
+            match crate::reader::read_next(&source, NO_FILE, 0, &mut core.symbols, &mut false) {
+                Ok(Some((datum, _))) => Ok(core.datum_value(&datum)),
+                Ok(None) => Ok(Value::Eof),
+                // An error of reading, as `read` gives, with the place in
+                // the string.
+                Err(error) => {
+                    let start = error.span.map_or(0, |span| span.start as usize);
+                    let before = source.get(..start).unwrap_or(&source);
+                    let line = before.matches('\n').count() + 1;
+                    let column =
+                        before.rsplit('\n').next().map_or(0, |last| last.chars().count()) + 1;
+                    Err(Error::new(format!(
+                        "read-from-string: {}, at line {line}, column {column} of the string",
+                        error.message
+                    ))
+                    .of_kind(crate::error::ErrorKind::Read))
+                }
+            }
+        },
+    );
 }

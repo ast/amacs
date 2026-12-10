@@ -6,8 +6,8 @@
 
 use std::rc::Rc;
 
-use crate::compile::Scope;
 use crate::module::Module;
+use crate::scope::Scope;
 use crate::source::Span;
 use crate::value::Symbol;
 

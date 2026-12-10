@@ -2,119 +2,17 @@
 //! every name resolved to the variable it means, special forms reduced to
 //! a few kinds of expression.
 
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::rc::Rc;
 
 use crate::error::Error;
 use crate::expand::{Macro, Names};
 use crate::module::{Module, defined_by, defined_names};
-use crate::source::Span;
+use crate::scope::{Binding, Env, Resolved, Scope, Var, resolve_from, resolve_in};
+use crate::source::{Span, on_one_line};
 use crate::state::Core;
 use crate::syntax::{Datum, Ident, Mark, Syntax};
-use crate::value::{Object, Symbol, Value};
-
-/// A local variable.
-#[derive(Debug)]
-pub struct Var {
-    pub name: Symbol,
-    /// The function whose frame holds the variable. It changes when a
-    /// loop becomes part of the function around it.
-    pub func: Cell<u32>,
-    pub slot: Cell<u16>,
-    /// Whether an inner function refers to it.
-    pub captured: Cell<bool>,
-    /// Whether `set!` assigns to it.
-    pub mutated: Cell<bool>,
-    /// Whether it is in scope before it has a value, as the variables of
-    /// `letrec` and of definitions inside a body are.
-    pub recursive: bool,
-}
-
-impl Var {
-    /// Whether the variable lives in a cell of its own rather than in its
-    /// slot: when closures share it and it changes after they were made.
-    pub fn in_cell(&self) -> bool {
-        self.captured.get() && (self.mutated.get() || self.recursive)
-    }
-}
-
-#[derive(Debug, Clone)]
-pub enum Binding {
-    Var(Rc<Var>),
-    Macro(Rc<Macro>),
-}
-
-/// The names visible at a place in the source, innermost first.
-#[derive(Debug)]
-pub struct Scope {
-    parent: Option<Rc<Scope>>,
-    bindings: RefCell<Vec<(Ident, Binding)>>,
-}
-
-type Env = Option<Rc<Scope>>;
-
-impl Scope {
-    fn child(parent: &Env) -> Rc<Scope> {
-        Rc::new(Scope {
-            parent: parent.clone(),
-            bindings: RefCell::new(Vec::new()),
-        })
-    }
-
-    fn bind(&self, ident: Ident, binding: Binding) {
-        self.bindings.borrow_mut().push((ident, binding));
-    }
-
-    fn find(&self, ident: &Ident) -> Option<Binding> {
-        // The latest binding of a name in a scope is the one that counts.
-        self.bindings
-            .borrow()
-            .iter()
-            .rev()
-            .find(|(bound, _)| bound.same(ident))
-            .map(|(_, binding)| binding.clone())
-    }
-}
-
-/// What a name means where it is used.
-enum Resolved {
-    Var(Rc<Var>),
-    Macro(Rc<Macro>),
-    /// Not bound locally: a name of the top level.
-    Global(Symbol),
-}
-
-fn resolve_in(ident: &Ident, env: &Env) -> Resolved {
-    resolve_from(ident, env).0
-}
-
-/// What a name means, and for a name of the top level, the mark of the
-/// macro whose text it was written in: `None` if it was written in the
-/// code that is compiled, and not put there by a macro.
-fn resolve_from(ident: &Ident, env: &Env) -> (Resolved, Option<Rc<Mark>>) {
-    let mut scope = env.clone();
-    while let Some(current) = scope {
-        match current.find(ident) {
-            Some(Binding::Var(var)) => return (Resolved::Var(var), None),
-            Some(Binding::Macro(found)) => return (Resolved::Macro(found), None),
-            None => scope = current.parent.clone(),
-        }
-    }
-    // A name a macro introduced means what it meant where the macro was
-    // defined.
-    match &ident.mark {
-        Some(mark) => {
-            let written = Ident {
-                name: ident.name,
-                mark: mark.inner.clone(),
-            };
-            let (resolved, deeper) = resolve_from(&written, &mark.scope);
-            (resolved, deeper.or_else(|| Some(mark.clone())))
-        }
-        None => (Resolved::Global(ident.name), None),
-    }
-}
-
+use crate::value::{Symbol, Value};
 /// The forms the compiler knows by itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Special {
@@ -348,77 +246,6 @@ fn ends_with_every_call(expr: &Expr, var: &Rc<Var>, count: usize, last: bool) ->
             Expr::Loop { inits, body, .. } => inits.iter().all(inner) && outer(body),
         }
     })
-}
-
-/// Source text on one line, for a place that shows it among other things:
-/// what is blank between its parts is one space, and comments are left
-/// out, those between `#|` and `|#` too. What is in a string or between
-/// bars stays as it is, and so does a char that is written out.
-fn on_one_line(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut chars = text.chars().peekable();
-    // Whether something blank was passed since what was last written,
-    // and whether that was a bracket that opens, after which and before
-    // one that closes there is no blank.
-    let (mut blank, mut opened) = (false, false);
-    while let Some(c) = chars.next() {
-        match c {
-            c if c.is_whitespace() => {
-                blank = true;
-                continue;
-            }
-            ';' => {
-                while chars.next_if(|c| *c != '\n').is_some() {}
-                blank = true;
-                continue;
-            }
-            '#' if chars.peek() == Some(&'|') => {
-                // Such comments can be inside each other.
-                chars.next();
-                let (mut depth, mut before) = (1, ' ');
-                while depth > 0
-                    && let Some(c) = chars.next()
-                {
-                    (depth, before) = match (before, c) {
-                        ('|', '#') => (depth - 1, ' '),
-                        ('#', '|') => (depth + 1, ' '),
-                        _ => (depth, c),
-                    };
-                }
-                blank = true;
-                continue;
-            }
-            _ => {}
-        }
-        if blank && !out.is_empty() && !opened && !matches!(c, ')' | ']') {
-            out.push(' ');
-        }
-        blank = false;
-        opened = matches!(c, '(' | '[');
-        out.push(c);
-        match c {
-            // To the one that ends it, which is not one after a backslash.
-            '"' | '|' => {
-                while let Some(inner) = chars.next() {
-                    out.push(inner);
-                    if inner == '\\' {
-                        out.extend(chars.next());
-                    } else if inner == c {
-                        break;
-                    }
-                }
-            }
-            // A char such as #\; or #\( or #\ is not what it looks like,
-            // and #; is no comment to the end of the line.
-            '#' if chars.peek() == Some(&'\\') => {
-                out.extend(chars.next());
-                out.extend(chars.next());
-            }
-            '#' if chars.peek() == Some(&';') => out.extend(chars.next()),
-            _ => {}
-        }
-    }
-    out
 }
 
 fn error(message: &str, at: &Syntax) -> Error {
@@ -2410,7 +2237,9 @@ impl<'a> Compiler<'a> {
     }
 }
 
-/// A second reference to a temporary. Only ever called on `Local`.
+/// A second copy of an expression that leads to a part of a temporary:
+/// the temporary itself, or calls of `cdr` around it. Nothing else is
+/// given to it.
 fn tail_clone(expr: &Expr) -> Expr {
     match expr {
         Expr::Local(var) => Expr::Local(var.clone()),
@@ -2437,167 +2266,4 @@ fn targets_of(step: &Expr) -> Vec<Rc<Var>> {
         }
     }
     found
-}
-
-impl Core {
-    /// The value that a piece of syntax is when quoted.
-    pub fn datum_value(&mut self, syntax: &Syntax) -> Value {
-        crate::deep(|| self.datum_value_here(syntax))
-    }
-
-    fn datum_value_here(&mut self, syntax: &Syntax) -> Value {
-        match &syntax.datum {
-            Datum::Bool(value) => Value::Bool(*value),
-            Datum::Int(value) => Value::Int(*value),
-            Datum::Float(value) => Value::Float(*value),
-            Datum::Char(value) => Value::Char(*value),
-            Datum::Str(text) => Value::Obj(self.heap.alloc(Object::Str(text.to_string()))),
-            Datum::Ident(ident) => Value::Sym(ident.name),
-            Datum::Keyword(name) => {
-                // A keyword is a symbol whose name starts with `#:`.
-                let name = format!("#:{}", self.symbols.name(*name));
-                Value::Sym(self.symbols.intern(&name))
-            }
-            Datum::List(items) => {
-                let mut list = Value::Nil;
-                for item in items.iter().rev() {
-                    let car = self.datum_value(item);
-                    list = Value::Obj(self.heap.alloc(Object::Pair(car, list)));
-                }
-                list
-            }
-            Datum::Dotted(items, tail) => {
-                let mut list = self.datum_value(tail);
-                for item in items.iter().rev() {
-                    let car = self.datum_value(item);
-                    list = Value::Obj(self.heap.alloc(Object::Pair(car, list)));
-                }
-                list
-            }
-            Datum::Vector(items) => {
-                let items = items.iter().map(|item| self.datum_value(item)).collect();
-                Value::Obj(self.heap.alloc(Object::Vector(items)))
-            }
-            Datum::Bytevector(bytes) => {
-                Value::Obj(self.heap.alloc(Object::Bytevector(bytes.clone())))
-            }
-            Datum::Exact(value) => {
-                Value::Obj(self.heap.alloc(Object::Exact(Box::new(value.clone()))))
-            }
-            Datum::Complex(re, im) => Value::Obj(self.heap.alloc(Object::Complex(*re, *im))),
-        }
-    }
-}
-
-impl Core {
-    /// A value as source code, for `eval`.
-    pub fn value_syntax(&mut self, value: Value) -> Result<Syntax, Error> {
-        self.value_syntax_at(value, 0)
-    }
-
-    fn value_syntax_at(&mut self, value: Value, depth: usize) -> Result<Syntax, Error> {
-        // The same limit as for code that is read.
-        if depth > 1000 {
-            return Err(Error::new("eval: this code is nested too deeply"));
-        }
-        let span = Span {
-            file: crate::state::NO_FILE,
-            start: 0,
-            end: 0,
-        };
-        let datum = match value {
-            Value::Nil => Datum::List(Vec::new()),
-            Value::Bool(value) => Datum::Bool(value),
-            Value::Int(value) => Datum::Int(value),
-            Value::Float(value) => Datum::Float(value),
-            Value::Char(value) => Datum::Char(value),
-            // A keyword is a symbol whose name starts with `#:`, as
-            // `datum_value` makes it: in code it is a keyword again.
-            Value::Sym(name) => match self.symbols.name(name).strip_prefix("#:") {
-                Some(keyword) if !keyword.is_empty() => {
-                    let keyword = keyword.to_owned();
-                    Datum::Keyword(self.symbols.intern(&keyword))
-                }
-                _ => Datum::Ident(Ident::plain(name)),
-            },
-            Value::Void | Value::Unbound | Value::Eof => {
-                return Err(Error::new("eval: this value cannot be written as code")
-                    .with_irritants(vec![value]));
-            }
-            Value::Obj(handle) => match self.heap.get(handle) {
-                Object::Str(text) => Datum::Str(text.as_str().into()),
-                Object::Bytevector(bytes) => Datum::Bytevector(bytes.clone()),
-                Object::Exact(value) => Datum::Exact((**value).clone()),
-                Object::Complex(re, im) => Datum::Complex(*re, *im),
-                Object::Vector(items) => {
-                    let items = items.clone();
-                    Datum::Vector(
-                        items
-                            .into_iter()
-                            .map(|item| crate::deep(|| self.value_syntax_at(item, depth + 1)))
-                            .collect::<Result<_, _>>()?,
-                    )
-                }
-                Object::Pair(..) => {
-                    let mut items = Vec::new();
-                    let mut rest = value;
-                    while let Some((car, cdr)) = self.as_pair(rest) {
-                        items.push(crate::deep(|| self.value_syntax_at(car, depth + 1))?);
-                        rest = cdr;
-                        if items.len() > self.heap.len() {
-                            return Err(Error::new("eval: the code is a list that never ends"));
-                        }
-                    }
-                    match rest {
-                        Value::Nil => Datum::List(items),
-                        tail => {
-                            Datum::Dotted(items, Box::new(self.value_syntax_at(tail, depth + 1)?))
-                        }
-                    }
-                }
-                _ => {
-                    return Err(Error::new("eval: this value cannot be written as code")
-                        .with_irritants(vec![value]));
-                }
-            },
-        };
-        Ok(Syntax::new(datum, span))
-    }
-}
-
-#[cfg(test)]
-mod one_line_tests {
-    use super::on_one_line;
-
-    #[test]
-    fn source_text_is_brought_onto_one_line() {
-        let cases = [
-            ("(list 1 2)", "(list 1 2)"),
-            ("(list 1\n      2)", "(list 1 2)"),
-            (
-                "(list 1 ; the first\n      2 ; the second\n      )",
-                "(list 1 2)",
-            ),
-            ("(  f   x )", "(f x)"),
-            // What is in a string stays, blanks, semicolons and all.
-            ("(f \"a ;  b\n )\" )", "(f \"a ;  b\n )\")"),
-            ("(f \"q\\\"  ;\" x)", "(f \"q\\\"  ;\" x)"),
-            // And so does a char that is written out.
-            ("(list #\\; #\\\"  #\\a)", "(list #\\; #\\\" #\\a)"),
-            ("(list #\\ )", "(list #\\ )"),
-            ("42", "42"),
-            ("(list #\\( x  #\\) y)", "(list #\\( x #\\) y)"),
-            ("(list #\\  x)", "(list #\\  x)"),
-            // A datum that is commented out is still there to be seen.
-            ("(f #;(g  1) 2) ; and a comment", "(f #;(g 1) 2)"),
-            ("(f #| one #| two |# ; |# 2\n   #|x|#)", "(f 2)"),
-            // Names between bars keep what is in them.
-            ("(f |a  b| |x;y| |c\\|  d|)", "(f |a  b| |x;y| |c\\|  d|)"),
-            ("[a   b ]", "[a b]"),
-            ("  (f)  ", "(f)"),
-        ];
-        for (text, expected) in cases {
-            assert_eq!(on_one_line(text), expected, "{text:?}");
-        }
-    }
 }

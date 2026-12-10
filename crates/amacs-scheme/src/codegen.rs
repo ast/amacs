@@ -5,8 +5,9 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use crate::code::{Capture, Intrinsic, Op, Proto};
-use crate::compile::{Expr, Lambda, Var};
+use crate::compile::{Expr, Lambda};
 use crate::error::Error;
+use crate::scope::Var;
 use crate::source::Span;
 use crate::value::Value;
 

@@ -12,9 +12,9 @@ use std::rc::Rc;
 
 use crate::builtins::float_bits;
 use crate::builtins::numbers::same_ratio;
-use crate::compile::Scope;
 use crate::error::Error;
 use crate::module::Module;
+use crate::scope::Scope;
 use crate::source::Span;
 use crate::syntax::{Datum, Ident, Mark, Syntax};
 use crate::value::Symbol;
