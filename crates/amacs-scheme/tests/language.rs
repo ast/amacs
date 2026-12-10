@@ -1949,7 +1949,7 @@ fn a_record_type_written_as_a_list_is_private_to_its_module() {
     run_in(
         &mut vm,
         "(module shapes2 (export corner))
-         (define-record-type (point extra) (make-point x y) point? (x point-x))
+         (define-record-type (point extra) (make-point x y) point? (x point-x) (y point-y))
          (define (corner) (point-x (make-point 1 2)))",
     );
     assert_eq!(run_in(&mut vm, "(corner)"), "1");
@@ -2606,4 +2606,163 @@ fn a_port_on_a_file_leaves_out_the_mark_of_its_encoding() {
     assert_eq!(read, "(\"hello\" #t)");
     assert_eq!(bytes, "9");
     check_errors(&[("(random 1e16)", "an exact integer, or a float")]);
+}
+
+#[test]
+fn code_that_is_data_keeps_its_keywords() {
+    assert_eq!(
+        run("(define (f #:key (a 1)) a)
+             (define-syntax m (syntax-rules () ((_ #:k v) (list 'k v)) ((_ v) (list 'plain v))))
+             (list (eval '(f #:a 2)) (eval (read-from-string \"(f #:a 3)\"))
+                   (eval '(begin (define (g #:optional (b 5) #:key (a 1)) (list a b)) (g 7 #:a 2)))
+                   (eval '(m #:k 3)) (eval '(m 4)) (eval ''#:a) (eval '(vector '#:a)))"),
+        "(2 3 (2 7) (k 3) (plain 4) #:a #(#:a))"
+    );
+}
+
+#[test]
+fn a_definition_takes_the_name_from_a_macro() {
+    assert_eq!(
+        run("(define-syntax m (syntax-rules () ((_) 1)))
+             (define before (m))
+             (define (m) 2)
+             (list before (m) (procedure? m))"),
+        "(1 2 #t)"
+    );
+    assert_eq!(
+        run("(define-syntax a (syntax-rules () ((_) 1)))
+             (define-values (a b) (values 3 4))
+             (list a b)"),
+        "(3 4)"
+    );
+}
+
+#[test]
+fn ellipses_within_ellipses_take_their_own_variables() {
+    assert_eq!(
+        run(
+            "(define-syntax m (syntax-rules () ((_ (a ...) b ...) (list (list a b ...) ...))))
+             (list (m (1 2) 3 4) (m (1 2) 3 4 5) (m () 3) (m (1)))"
+        ),
+        "(((1 3 4) (2 3 4)) ((1 3 4 5) (2 3 4 5)) () ((1)))"
+    );
+    assert_eq!(
+        run("(define-syntax m (syntax-rules () ((_ (a b ...) ...) '((a ... b ...) ... (b ... ...)))))
+             (m (1 2 3) (4 5) (6))"),
+        "((1 4 6 2 3) (1 4 6 5) (1 4 6) (2 3 5))"
+    );
+    assert!(
+        run("(define-syntax m (syntax-rules () ((_ a b ...) '((a b) ... ...)))) (m 1 2)")
+            .contains("nothing before this ellipsis")
+    );
+}
+
+#[test]
+fn a_macro_that_a_macro_wrote_keeps_its_names_from_the_users() {
+    assert_eq!(
+        run("(define-syntax mk
+               (syntax-rules ()
+                 ((_ name e) (define-syntax name (syntax-rules () ((_) (let ((t 1)) (list t e))))))))
+             (define t 'global)
+             (mk inner t)
+             (inner)"),
+        "(1 global)"
+    );
+}
+
+#[test]
+fn let_values_binds_all_at_once_and_the_starred_one_in_turn() {
+    assert_eq!(
+        run("(let ((a 1))
+               (list (let-values (((a) (values 2)) ((b) (values a))) (list a b))
+                     (let*-values (((a) (values 2)) ((b) (values a))) (list a b))
+                     (let-values (((x . rest) (values 1 2 3)) (all (values 4 5))) (list x rest all))))"),
+        "((2 1) (2 2) (1 (2 3) (4 5)))"
+    );
+}
+
+#[test]
+fn forms_that_are_written_wrong_say_so() {
+    for (form, message) in [
+        ("(define (f a a) a)", "the parameter a is there twice"),
+        ("(lambda (a b . a) a)", "the parameter a is there twice"),
+        ("(define (g #:key a a) a)", "this parameter is there twice"),
+        (
+            "(let () (define a 1) (define-values (p q) (values 1 2)))",
+            "a body must end with an expression",
+        ),
+        (
+            "(case 1 (else 'a) ((1) 'b))",
+            "the else clause of a case is its last",
+        ),
+        ("(define x 1 2)", "a variable is defined with one value"),
+        (
+            "(define-record-type node (make-node node) node? (node node-value))",
+            "a field cannot have the name of its record type",
+        ),
+        (
+            "(define-record-type q (make-q a nosuch) q? (a q-a))",
+            "no field of the record type",
+        ),
+        (
+            "(define-record-type q (make-q a) q? (a q-a) (a q-b))",
+            "this field is there twice",
+        ),
+        (
+            "(define-record-type q (make-q a) 5 (a q-a))",
+            "the predicate of a record type is a name",
+        ),
+        (
+            "(define l '(1)) `,@l",
+            "it cannot stand alone or after a dot",
+        ),
+        (
+            "(define l '(1)) `(x . ,@l)",
+            "it cannot stand alone or after a dot",
+        ),
+    ] {
+        let result = run(form);
+        assert!(result.contains(message), "{form}: {result}");
+    }
+    assert_eq!(
+        run("(define-record-type q (make-q a) #f (a q-a)) (q-a (make-q 3))"),
+        "3"
+    );
+}
+
+#[test]
+fn unquotes_after_a_dot_at_every_depth() {
+    assert_eq!(
+        run("(define x 5) (define (f . args) (cons 'f args)) (define l '(1 2))
+             (list `(1 . ,x) `(1 2 . ,l) `(1 `(2 . ,(f ,x))) `(a . `(b ,(c ,x))) `(1 `(2 ,(f . ,l))))"),
+        "((1 . 5) (1 2 1 2) (1 `(2 unquote (f 5))) (a quasiquote (b ,(c 5))) (1 `(2 ,(f 1 2))))"
+    );
+}
+
+#[test]
+fn many_uses_of_macros_in_a_file_are_not_an_endless_expansion() {
+    assert_eq!(
+        run("(define-syntax id (syntax-rules () ((_ x) x)))
+             (eval (list 'let '() (cons 'begin (make-list 20000 '(id 1))) ''done))"),
+        "done"
+    );
+    assert!(
+        run("(define-syntax loop (syntax-rules () ((_) (loop)))) (loop)")
+            .contains("does not come to an end")
+    );
+    assert!(
+        run("(define-syntax grow (syntax-rules () ((_) (list (grow))))) (grow)")
+            .contains("nested too deeply")
+    );
+}
+
+#[test]
+fn a_default_that_a_macro_wrote_is_not_shown_as_the_use_of_the_macro() {
+    let shown = run("(define-syntax defk
+                       (syntax-rules () ((_ n) (define (n x #:key (scale 2)) (* x scale)))))
+                     (defk f)
+                     (define (g x #:key (scale 2)) x)
+                     (list (f 2) (describe 'f) (describe 'g))");
+    assert!(!shown.contains("defk f"), "{shown}");
+    assert!(shown.contains("(g x #:key (scale 2))"), "{shown}");
 }

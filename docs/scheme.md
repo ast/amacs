@@ -73,6 +73,16 @@ The dialect is R7RS-small with these differences:
   back into it. A parameter that code in a coroutine gave a value with
   `parameterize` has that value while the coroutine runs, and not for
   the code that resumed it while the coroutine waits.
+- Macros are `syntax-rules`, and keep their own names apart from those of
+  the code that uses them, also a macro that a macro wrote. One thing is
+  not kept apart: a definition at the top level that a macro writes
+  defines that name for all, so a macro that defines a helper there
+  gives it a name of its own. A `define` of a name that is a macro makes
+  it a variable, as it would any other name. At most 100 000 uses of
+  macros are expanded for one form of the top level, and code is nested
+  4000 deep at most, which stops a macro that would expand without end.
+- A record type's fields cannot have the name of the type, and the
+  parameters of its constructor are fields.
 - Strings cannot be changed in place, and positions in them count chars.
 - A vector, a bytevector or a list that is written in the code is one
   object for all the times that the code runs: changed in place, it stays

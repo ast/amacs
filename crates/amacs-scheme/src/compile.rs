@@ -282,7 +282,9 @@ pub struct Compiler<'a> {
     pub core: &'a mut Core,
     funcs: Vec<FuncCtx>,
     keywords: Keywords,
-    /// How deep macro expansion has gone, to stop one that never ends.
+    /// How many uses of macros have been expanded in the form of the top
+    /// level that is being compiled, to stop an expansion that never
+    /// ends. A file is many such forms, and each starts from none.
     expansions: u32,
     /// How deep in nested expressions the compiler is.
     depth: u32,
@@ -581,6 +583,7 @@ impl<'a> Compiler<'a> {
     }
 
     fn toplevel_form(&mut self, form: &Syntax) -> Result<Expr, Error> {
+        self.expansions = 0;
         let form = self.expand_head(form, &None)?;
         let Some((special, items)) = self.special_form(&form, &None) else {
             return self.expr(&form, &None);
@@ -596,6 +599,9 @@ impl<'a> Compiler<'a> {
             Special::Define => {
                 let (name, value, _) = self.parse_define(&form, items)?;
                 let global = self.defined_name(&name);
+                // The name is a variable from here on, whatever it was:
+                // a macro of that name is gone, as a procedure would be.
+                self.core.macros.remove(&global);
                 let slot = self.core.global_slot(global);
                 let value = self.named_expr(&value, &None, Some(global))?;
                 self.core.note_definition(slot, form.span);
@@ -616,6 +622,7 @@ impl<'a> Compiler<'a> {
                     let mut tail = Expr::Local(temp.clone());
                     for name in &names {
                         let global = compiler.defined_name(name);
+                        compiler.core.macros.remove(&global);
                         let slot = compiler.core.global_slot(global);
                         let car = compiler.call_global("car", vec![tail_clone(&tail)], form.span);
                         steps.push(Expr::DefineGlobal(slot, Box::new(car)));
@@ -623,6 +630,7 @@ impl<'a> Compiler<'a> {
                     }
                     if let Some(rest) = &rest {
                         let global = compiler.defined_name(rest);
+                        compiler.core.macros.remove(&global);
                         let slot = compiler.core.global_slot(global);
                         steps.push(Expr::DefineGlobal(slot, Box::new(tail)));
                     }
@@ -817,7 +825,7 @@ impl<'a> Compiler<'a> {
         let mut form = form.clone();
         while let Some(found) = self.macro_use(&form, env) {
             self.expansions += 1;
-            if self.expansions > 10_000 {
+            if self.expansions > 100_000 {
                 return Err(error(
                     "this macro's expansion does not come to an end",
                     &form,
@@ -1133,16 +1141,24 @@ impl<'a> Compiler<'a> {
                 // Nested from the last binding inward. For let-values the
                 // values should not see the earlier variables, which this
                 // lets them; nothing depends on the difference.
-                self.let_values(bindings, body, env, form)
+                // In `let-values` no expression sees the variables of the
+                // form; in `let*-values` each sees those before it.
+                let outer = (special == Special::LetValues).then_some(env);
+                self.let_values(bindings, body, env, outer, form)
             }
         }
     }
 
+    /// The bindings one inside the other, each a call with the values of
+    /// its expression. `env` is where the variables so far are; the
+    /// expressions are compiled in `outer` if there is one, and else
+    /// there too.
     fn let_values(
         &mut self,
         bindings: &[Syntax],
         body: &[Syntax],
         env: &Env,
+        outer: Option<&Env>,
         form: &Syntax,
     ) -> Result<Expr, Error> {
         let Some((first, rest)) = bindings.split_first() else {
@@ -1151,7 +1167,11 @@ impl<'a> Compiler<'a> {
         let Some([formals, value]) = first.list() else {
             return Err(error("a binding is the variables and an expression", first));
         };
-        let producer = self.thunk(std::slice::from_ref(value), env, value.span)?;
+        let producer = self.thunk(
+            std::slice::from_ref(value),
+            outer.unwrap_or(env),
+            value.span,
+        )?;
         let (params, rest_param) = self.parse_formals(formals)?;
         // The consumer's body is the rest of the form.
         let consumer = self.lambda_with(
@@ -1160,7 +1180,7 @@ impl<'a> Compiler<'a> {
             env,
             None,
             first.span,
-            |compiler, inner| compiler.let_values(rest, body, inner, form),
+            |compiler, inner| compiler.let_values(rest, body, inner, outer, form),
         )?;
         Ok(self.call_global("call-with-values", vec![producer, consumer], first.span))
     }
@@ -1240,6 +1260,12 @@ impl<'a> Compiler<'a> {
                             )
                         },
                     ),
+                    Datum::Ident(_) => {
+                        return Err(error(
+                            "a variable is defined with one value: (define name value)",
+                            form,
+                        ));
+                    }
                     _ => {
                         return Err(error(
                             "define needs a name or a name with parameters",
@@ -1388,10 +1414,17 @@ impl<'a> Compiler<'a> {
                 }
                 _ => return Err(error("a parameter must be an identifier", item)),
             };
+            // Its text, where it has one of its own: what a macro wrote
+            // has the place of the whole use of the macro, as the
+            // parameters have, and that is not the default.
             let shown = default
                 .as_ref()
+                .filter(|default| default.span != formals.span)
                 .and_then(|default| self.core.sources.text(default.span))
                 .map(|text| Rc::from(on_one_line(text)));
+            if written.iter().any(|(earlier, _)| *earlier == ident.name) {
+                return Err(error("this parameter is there twice", item));
+            }
             written.push((ident.name, shown));
             match part {
                 Part::Required => required.push(ident),
@@ -1501,9 +1534,19 @@ impl<'a> Compiler<'a> {
         self.enter_function();
         let scope = Scope::child(env);
         let mut vars = Vec::new();
-        for ident in params.iter().chain(rest) {
+        for (index, ident) in params.iter().chain(rest).enumerate() {
             if vars.len() >= usize::from(u8::MAX) {
                 return Err(Error::new("a function can have at most 255 parameters").at(span));
+            }
+            if params[..index.min(params.len())]
+                .iter()
+                .any(|earlier| earlier.same(ident))
+            {
+                return Err(Error::new(format!(
+                    "the parameter {} is there twice",
+                    self.core.symbols.name(ident.name)
+                ))
+                .at(span));
             }
             let var = self.new_var(ident.name, false)?;
             scope.bind(ident.clone(), Binding::Var(var.clone()));
@@ -1603,7 +1646,9 @@ impl<'a> Compiler<'a> {
 
         let mut vars = Vec::new();
         let mut steps = Vec::new();
+        let mut ends_in_definition = false;
         for item in items {
+            ends_in_definition = !matches!(item, BodyItem::Expr(_));
             match item {
                 BodyItem::Define(var, value, name) => {
                     let value = self.named_expr(&value, &inner, name)?;
@@ -1632,7 +1677,7 @@ impl<'a> Compiler<'a> {
                 BodyItem::Expr(form) => steps.push(self.expr(&form, &inner)?),
             }
         }
-        if matches!(steps.last(), Some(Expr::InitLocal(..)) | None) {
+        if ends_in_definition || steps.is_empty() {
             return Err(error(
                 "a body must end with an expression, not a definition",
                 whole,
@@ -1773,7 +1818,7 @@ impl<'a> Compiler<'a> {
         let span = form.span;
         self.enter_scope_let(key, span, |compiler, temp| {
             let mut result = Expr::Const(Value::Void);
-            for clause in clauses.iter().rev() {
+            for (index, clause) in clauses.iter().enumerate().rev() {
                 let parts = clause
                     .list()
                     .filter(|parts| parts.len() >= 2)
@@ -1799,6 +1844,9 @@ impl<'a> Compiler<'a> {
                     .ident()
                     .is_some_and(|ident| ident.name == compiler.keywords.else_);
                 if is_else {
+                    if index + 1 != clauses.len() {
+                        return Err(error("the else clause of a case is its last", clause));
+                    }
                     result = body;
                     continue;
                 }
@@ -2040,10 +2088,45 @@ impl<'a> Compiler<'a> {
         let make_type = call(self, "%make-record-type", vec![quoted_name, quoted_fields]);
         out.push(define(self, type_name.clone(), make_type));
 
+        let named = |a: &Syntax, b: &Syntax| match (a.ident(), b.ident()) {
+            (Some(a), Some(b)) => a.same(b),
+            _ => false,
+        };
+        for (index, field) in field_names.iter().enumerate() {
+            if field_names[..index]
+                .iter()
+                .any(|earlier| named(earlier, field))
+            {
+                return Err(error("this field is there twice", field));
+            }
+            // The constructor's parameters are the fields, and one of
+            // that name would stand before the type in its own code.
+            if named(field, &type_name) {
+                return Err(error(
+                    "a field cannot have the name of its record type",
+                    field,
+                ));
+            }
+        }
+        if predicate.ident().is_none() && !matches!(predicate.datum, Datum::Bool(false)) {
+            return Err(error(
+                "the predicate of a record type is a name, or #f for none",
+                predicate,
+            ));
+        }
         // The constructor: its parameters in the order given, the fields
         // in their own order.
         match &constructor.datum {
             Datum::List(parts) if !parts.is_empty() => {
+                if let Some(stray) = parts[1..]
+                    .iter()
+                    .find(|param| !field_names.iter().any(|field| named(field, param)))
+                {
+                    return Err(error(
+                        "this parameter of the constructor is no field of the record type",
+                        stray,
+                    ));
+                }
                 let mut values = vec![type_name.clone()];
                 for field in &field_names {
                     let given = parts[1..].iter().find(|param| {
@@ -2145,6 +2228,29 @@ impl<'a> Compiler<'a> {
     // Quasiquote
 
     /// Whether a template has an unquote at the level that counts.
+    /// A list that reads as one with a form after a dot: `(a . ,b)` is
+    /// read as `(a unquote b)`, and so for the other marks. The items
+    /// before the dot, and the form.
+    fn dotted_form<'s>(&self, items: &'s [Syntax], span: Span) -> Option<(&'s [Syntax], Syntax)> {
+        let [front @ .., mark, _] = items else {
+            return None;
+        };
+        let name = mark.ident()?.name;
+        let keywords = &self.keywords;
+        let is_mark = [
+            keywords.unquote,
+            keywords.unquote_splicing,
+            keywords.quasiquote,
+        ]
+        .contains(&name);
+        (is_mark && !front.is_empty()).then(|| {
+            (
+                front,
+                Syntax::new(Datum::List(items[front.len()..].to_vec()), span),
+            )
+        })
+    }
+
     fn has_unquote(&self, template: &Syntax, depth: u32) -> bool {
         let head = |items: &[Syntax]| {
             items
@@ -2168,13 +2274,9 @@ impl<'a> Compiler<'a> {
                         .iter()
                         .any(|item| self.has_unquote(item, depth + 1));
                 }
-                // `(a . ,b)` reads as `(a unquote b)`.
-                let dotted = items.len() >= 3
-                    && items[items.len() - 2]
-                        .ident()
-                        .is_some_and(|ident| ident.name == self.keywords.unquote);
-                if dotted && depth == 1 {
-                    return true;
+                if let Some((front, tail)) = self.dotted_form(items, template.span) {
+                    return front.iter().any(|item| self.has_unquote(item, depth))
+                        || self.has_unquote(&tail, depth);
                 }
                 items.iter().any(|item| self.has_unquote(item, depth))
             }
@@ -2213,6 +2315,20 @@ impl<'a> Compiler<'a> {
                 }
                 if name == Some(self.keywords.quasiquote) && items.len() == 2 {
                     return self.quasi_wrapped("quasiquote", &items[1], depth + 1, env, span);
+                }
+                // What is spliced goes into a list, and here is none for
+                // it: alone, or after a dot.
+                if name == Some(self.keywords.unquote_splicing) && items.len() == 2 {
+                    if depth == 1 {
+                        return Err(error(
+                            "what ,@ gives is spliced into a list: it cannot stand alone or after a dot",
+                            template,
+                        ));
+                    }
+                    return self.quasi_wrapped("unquote-splicing", &items[1], depth - 1, env, span);
+                }
+                if let Some((front, tail)) = self.dotted_form(items, span) {
+                    return self.quasi_list(front, Some(&tail), depth, env, span);
                 }
                 self.quasi_list(items, None, depth, env, span)
             }
@@ -2262,19 +2378,7 @@ impl<'a> Compiler<'a> {
             args.push(result);
             compiler.call_global("cons*", args, span)
         };
-        for (index, item) in items.iter().enumerate().rev() {
-            // `(a . ,b)` reads as `(a unquote b)`.
-            let is_unquote_tail = index + 2 == items.len()
-                && tail.is_none()
-                && index > 0
-                && item
-                    .ident()
-                    .is_some_and(|ident| ident.name == self.keywords.unquote);
-            if is_unquote_tail && depth == 1 {
-                pending.clear();
-                result = self.expr(&items[index + 1], env)?;
-                continue;
-            }
+        for item in items.iter().rev() {
             let splice = item.list().filter(|parts| {
                 parts.len() == 2
                     && parts[0]
@@ -2387,11 +2491,11 @@ impl Core {
 
 impl Core {
     /// A value as source code, for `eval`.
-    pub fn value_syntax(&self, value: Value) -> Result<Syntax, Error> {
+    pub fn value_syntax(&mut self, value: Value) -> Result<Syntax, Error> {
         self.value_syntax_at(value, 0)
     }
 
-    fn value_syntax_at(&self, value: Value, depth: usize) -> Result<Syntax, Error> {
+    fn value_syntax_at(&mut self, value: Value, depth: usize) -> Result<Syntax, Error> {
         // The same limit as for code that is read.
         if depth > 1000 {
             return Err(Error::new("eval: this code is nested too deeply"));
@@ -2407,7 +2511,15 @@ impl Core {
             Value::Int(value) => Datum::Int(value),
             Value::Float(value) => Datum::Float(value),
             Value::Char(value) => Datum::Char(value),
-            Value::Sym(name) => Datum::Ident(Ident::plain(name)),
+            // A keyword is a symbol whose name starts with `#:`, as
+            // `datum_value` makes it: in code it is a keyword again.
+            Value::Sym(name) => match self.symbols.name(name).strip_prefix("#:") {
+                Some(keyword) if !keyword.is_empty() => {
+                    let keyword = keyword.to_owned();
+                    Datum::Keyword(self.symbols.intern(&keyword))
+                }
+                _ => Datum::Ident(Ident::plain(name)),
+            },
             Value::Void | Value::Unbound | Value::Eof => {
                 return Err(Error::new("eval: this value cannot be written as code")
                     .with_irritants(vec![value]));
@@ -2417,12 +2529,15 @@ impl Core {
                 Object::Bytevector(bytes) => Datum::Bytevector(bytes.clone()),
                 Object::Exact(value) => Datum::Exact((**value).clone()),
                 Object::Complex(re, im) => Datum::Complex(*re, *im),
-                Object::Vector(items) => Datum::Vector(
-                    items
-                        .iter()
-                        .map(|item| crate::deep(|| self.value_syntax_at(*item, depth + 1)))
-                        .collect::<Result<_, _>>()?,
-                ),
+                Object::Vector(items) => {
+                    let items = items.clone();
+                    Datum::Vector(
+                        items
+                            .into_iter()
+                            .map(|item| crate::deep(|| self.value_syntax_at(item, depth + 1)))
+                            .collect::<Result<_, _>>()?,
+                    )
+                }
                 Object::Pair(..) => {
                     let mut items = Vec::new();
                     let mut rest = value;

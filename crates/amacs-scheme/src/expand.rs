@@ -41,6 +41,17 @@ enum Match {
     Many(Vec<Match>),
 }
 
+impl Match {
+    /// How many ellipses the variable had after it in the pattern, as far
+    /// as what it matched says: nothing matched says one.
+    fn levels(&self) -> usize {
+        match self {
+            Match::One(_) => 0,
+            Match::Many(items) => 1 + items.first().map_or(0, Match::levels),
+        }
+    }
+}
+
 /// A pattern variable: its name and the mark it has, if any.
 type Key = (Symbol, Option<u32>);
 
@@ -374,29 +385,37 @@ impl Macro {
         }
     }
 
-    /// The pattern variables a template uses, with what they matched.
-    fn template_variables<'a>(
+    /// The pattern variables of a template that an ellipsis around it has
+    /// to go through, with what they matched: `covered` says how many
+    /// ellipses there are between that one and the template.
+    fn driving_variables<'a>(
         &self,
         template: &Syntax,
         matches: &Matches<'a>,
+        covered: usize,
         out: &mut Vec<(Key, &'a Match)>,
     ) {
+        let sequence = |items: &[Syntax], out: &mut Vec<(Key, &'a Match)>| {
+            for (index, item) in items.iter().enumerate() {
+                let after = items[index + 1..]
+                    .iter()
+                    .take_while(|next| self.is_ellipsis(next))
+                    .count();
+                self.driving_variables(item, matches, covered + after, out);
+            }
+        };
         match &template.datum {
             Datum::Ident(ident) => {
-                if let Some(matched) = matches.get(key(ident)) {
+                if let Some(matched) = matches.get(key(ident))
+                    && matched.levels() > covered
+                {
                     out.push((key(ident), matched));
                 }
             }
-            Datum::List(items) | Datum::Vector(items) => {
-                for item in items {
-                    self.template_variables(item, matches, out);
-                }
-            }
+            Datum::List(items) | Datum::Vector(items) => sequence(items, out),
             Datum::Dotted(items, tail) => {
-                for item in items {
-                    self.template_variables(item, matches, out);
-                }
-                self.template_variables(tail, matches, out);
+                sequence(items, out);
+                self.driving_variables(tail, matches, covered, out);
             }
             _ => {}
         }
@@ -513,8 +532,11 @@ impl Macro {
         usage: Span,
         out: &mut Vec<Syntax>,
     ) -> Result<(), Error> {
+        // The variables that this ellipsis goes through: those with more
+        // levels of what they matched than there are ellipses after them
+        // further in, which go through the rest.
         let mut used = Vec::new();
-        self.template_variables(item, matches, &mut used);
+        self.driving_variables(item, matches, depth - 1, &mut used);
         let sequences: Vec<(Key, &Vec<Match>)> = used
             .iter()
             .filter_map(|(name, matched)| match matched {

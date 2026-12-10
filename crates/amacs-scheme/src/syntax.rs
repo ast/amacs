@@ -38,14 +38,24 @@ impl Ident {
         Self { name, mark: None }
     }
 
-    /// Whether two identifiers are the same name from the same place.
+    /// Whether two identifiers are the same name from the same place:
+    /// put where they are by the same uses of macros, all the way in. A
+    /// macro that a macro wrote puts its own name and one that the user
+    /// gave the outer macro in the same expansion, and they are two.
     pub fn same(&self, other: &Ident) -> bool {
-        self.name == other.name
-            && match (&self.mark, &other.mark) {
-                (None, None) => true,
-                (Some(a), Some(b)) => a.id == b.id,
-                _ => false,
+        if self.name != other.name {
+            return false;
+        }
+        let (mut a, mut b) = (&self.mark, &other.mark);
+        loop {
+            match (a, b) {
+                (None, None) => return true,
+                (Some(left), Some(right)) if left.id == right.id => {
+                    (a, b) = (&left.inner, &right.inner);
+                }
+                _ => return false,
             }
+        }
     }
 }
 
