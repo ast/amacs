@@ -13,8 +13,11 @@
 ;;; The program knows of no server: the accounts are the mail-accounts
 ;;; option, and each time it starts it is told them. M-x mail lists the
 ;;; mailboxes of each account; RET on a mailbox lists its messages, and
-;;; RET on a message shows it. Nothing here changes anything on the
-;;; server: a message that is read here stays not read there.
+;;; RET on a message shows it, which marks it as read. In a list, r and
+;;; u mark messages as read and not read, * stars them, a, d and ! move
+;;; them to the archive, the trash and the spam, and M to a mailbox that is
+;;; asked for: the message of the line, or those of the region. The
+;;; program waits for new mail and tells of it.
 ;;;
 ;;; The words that the user sees are in Simplified Technical English.
 
@@ -44,6 +47,17 @@ trusted.")
 (define-option 'mail-program '("amacs-mail")
   "The program that speaks to mail servers for the editor, and its
 arguments.")
+
+(define-option 'mail-mark-read #t
+  "Whether a message that is shown is marked as read on the server.")
+
+(define-option 'mail-notify #t
+  "Whether mail that comes is shown by the desktop too, and not only in the
+echo area.")
+
+(define-option 'mail-notify-program '("notify-send" "--app-name=amacs")
+  "The program that shows new mail on the desktop, and its first arguments.
+Who the mail is from and what it is about are given after them.")
 
 (define-option 'mail-page 50
   "How many messages of a mailbox are listed at first, and how many more m
@@ -218,7 +232,47 @@ adds.")
     (hash-table-set! %mail-mailboxes (json-ref data 'account)
                      (%mail-list (json-ref data 'mailboxes)))
     (%mail-changed!)]
+   [(equal? event "new-mail") (%mail-new-mail data)]
    [else #f]))
+
+(define (%mail-new-mail data)
+  ;; Mail came: say so, and bring the lists of its mailbox up to date.
+  (let* ((messages (%mail-list (json-ref data 'messages)))
+         (account (json-ref data 'account))
+         (mailbox (json-ref data 'mailbox))
+         (count (length messages)))
+    (when (pair? messages)
+      (let* ((newest (car messages))
+             (who (%mail-people (json-ref newest 'from)))
+             (what (if (= count 1)
+                       (json-ref newest 'subject "")
+                       (string-append (number->string count) " new messages"))))
+        (message (string-append "Mail from " who ": " what))
+        (when (option 'mail-notify)
+          (let ((program (option 'mail-notify-program)))
+            ;; A desktop without the program is no reason to stop.
+            (guard (e (#t #f))
+              (start-process (car program)
+                             (append (cdr program)
+                                     (list (string-append "Mail from " who) what)))))))
+      (for-each
+       (lambda (name)
+         (let ((view (hash-table-ref %mail-lists name #f)))
+           (when (and view
+                      (equal? (mail-list-account view) account)
+                      (equal? (json-ref (mail-list-mailbox view) 'id) mailbox))
+             ;; The new ones before those that are there, each once.
+             (let ((known (map (lambda (message) (json-ref message 'uid))
+                               (mail-list-messages view))))
+               (%mail-list-set-messages!
+                view
+                (append (filter (lambda (message)
+                                  (not (member (json-ref message 'uid) known)))
+                                messages)
+                        (mail-list-messages view)))
+               (%mail-list-set-total! view (+ (mail-list-total view) count))))))
+       (hash-table-keys %mail-lists))
+      (%mail-changed!))))
 
 (define (%mail-start!)
   (let ((accounts (option 'mail-accounts)))
@@ -465,12 +519,17 @@ mailboxes again.")
 it is from and what it is about. A message that is not read is bold; * is
 one that is starred and r one that is answered. RET shows the message of
 the line, m lists earlier messages, g asks the server again and l goes to
-the list of mailboxes.")
+the list of mailboxes. These are for the message of the line, or for those
+of the region: r and u mark as read and as not read, * stars or takes the
+star off, a moves to the archive, d to the trash, ! to the spam, and M to a
+mailbox that is asked for.")
 
 (define-major-mode mail-message-mode special-mode "Mail-Message"
   "Major mode of one message of mail: who it is from and to, and what it
 says. n and p show the message after and before it in the list, and l goes
-back to the list.")
+back to the list. u marks the message as not read, * stars it or takes the
+star off, and a, d, ! and M move it to the archive, the trash, the spam or
+a mailbox that is asked for, and show the next one.")
 
 ;; The lines of the lists are things that are pressed, not text.
 (add-hook! 'mail-mode-hook (lambda () (set-local! 'pointer-shape 'arrow)))
@@ -565,6 +624,186 @@ has."
           [(pair? messages)
            (%mail-load! (buffer-name) (json-ref (car (reverse messages)) 'uid))])))
 
+;;; Changing messages
+
+(define (%mail-with message key value)
+  ;; The message with another value for a key.
+  (let loop ((rest message) (out '()) (found #f))
+    (cond [(null? rest)
+           (reverse (if found out (cons (cons key value) out)))]
+          [(eq? (car (car rest)) key) (loop (cdr rest) (cons (cons key value) out) #t)]
+          [else (loop (cdr rest) (cons (car rest) out) found)])))
+
+(define (%mail-selected)
+  ;; What a command is for, as a pair of the buffer of a list and
+  ;; messages of it: in a list those of the lines of the region, if it is
+  ;; active, or the one of the line of point; in a message that message.
+  (cond
+   [(equal? (buffer-name) %mail-message-buffer)
+    (unless %mail-shown (error "No message is shown."))
+    (let* ((view (or (hash-table-ref %mail-lists (car %mail-shown) #f)
+                     (error "The list of this message is not there any more.")))
+           (found (filter (lambda (message) (equal? (json-ref message 'uid) (cdr %mail-shown)))
+                          (mail-list-messages view))))
+      (cons (car %mail-shown) found))]
+   [else
+    (let* ((view (%mail-current-list))
+           (messages (mail-list-messages view))
+           (count (length messages)))
+      (cons
+       (buffer-name)
+       (if (region-active?)
+           (let* ((start (min (mark) (point)))
+                  (end (max (mark) (point)))
+                  (first (- (line-number-at-pos start) 1))
+                  (last (- (line-number-at-pos end) 1
+                           (if (and (> end start) (= end (line-beginning-position end))) 1 0))))
+             (deactivate-mark!)
+             (let loop ((line last) (out '()))
+               (if (< line first)
+                   out
+                   (loop (- line 1)
+                         (if (< line count) (cons (list-ref messages line) out) out)))))
+           (let ((row (%mail-row)))
+             (if (< row count) (list (list-ref messages row)) '())))))]))
+
+(define (%mail-uids messages)
+  (map (lambda (message) (json-ref message 'uid)) messages))
+
+(define (%mail-flag! key value)
+  ;; Says of the selected messages that they are read or starred, or not,
+  ;; on the server, and then in the list.
+  (let* ((selected (%mail-selected))
+         (name (car selected))
+         (view (hash-table-ref %mail-lists name #f))
+         (uids (%mail-uids (cdr selected)))
+         (flagged? (eq? key 'flagged))
+         ;; A star is put on, unless all of them have one.
+         (value (if (eq? value 'toggle)
+                    (not (every (lambda (message) (eq? (json-ref message key) #t))
+                                (cdr selected)))
+                    value)))
+    (when (null? uids) (error "There is no message on this line."))
+    (%mail-request
+     "flag"
+     (json-object 'account (mail-list-account view)
+                  'mailbox (json-ref (mail-list-mailbox view) 'id)
+                  'uids (list->vector uids)
+                  (if flagged? 'flagged 'seen) value)
+     (lambda (result problem)
+       (if problem
+           (%mail-report problem)
+           (begin
+             (%mail-list-set-messages!
+              view
+              (map (lambda (message)
+                     (if (member (json-ref message 'uid) uids)
+                         (%mail-with message key value)
+                         message))
+                   (mail-list-messages view)))
+             (%mail-changed!)))))
+    ;; On to the next line, as after reading one.
+    (when (and (hash-table-contains? %mail-lists (buffer-name)) (= (length uids) 1))
+      (goto-line (+ (line-number-at-pos) 1)))))
+
+(define-command (mail-mark-read)
+  "Mark the message of the line, or those of the region, as read."
+  (%mail-flag! 'seen #t))
+
+(define-command (mail-mark-unread)
+  "Mark the message, or those of the region, as not read."
+  (%mail-flag! 'seen #f))
+
+(define-command (mail-star)
+  "Put a star on the message, or on those of the region; if all of them
+have one, take it off."
+  (%mail-flag! 'flagged 'toggle))
+
+(define (%mail-mailbox-of-role address role)
+  ;; The mailbox of an account that the server says is for something.
+  (let loop ((rest (hash-table-ref %mail-mailboxes address '())))
+    (cond [(null? rest)
+           (error (string-append "The account " address " has no mailbox for that."))]
+          [(equal? (%mail-get (car rest) 'role) role) (car rest)]
+          [else (loop (cdr rest))])))
+
+(define (%mail-move! target)
+  ;; Moves the selected messages to a mailbox of their account, which
+  ;; `target` gives for the address of the account.
+  (let* ((selected (%mail-selected))
+         (name (car selected))
+         (view (hash-table-ref %mail-lists name #f))
+         (uids (%mail-uids (cdr selected)))
+         (in-message? (equal? (buffer-name) %mail-message-buffer)))
+    (when (null? uids) (error "There is no message on this line."))
+    (let* ((to (target (mail-list-account view)))
+           ;; The one to show when the shown one is gone: the next of the
+           ;; list, or the one before it.
+           (after (and in-message?
+                       (let loop ((rest (%mail-uids (mail-list-messages view))) (before #f))
+                         (cond [(null? rest) before]
+                               [(equal? (car rest) (car uids))
+                                (if (pair? (cdr rest)) (cadr rest) before)]
+                               [else (loop (cdr rest) (car rest))])))))
+      (%mail-request
+       "move"
+       (json-object 'account (mail-list-account view)
+                    'mailbox (json-ref (mail-list-mailbox view) 'id)
+                    'uids (list->vector uids)
+                    'to (json-ref to 'id))
+       (lambda (result problem)
+         (if problem
+             (%mail-report problem)
+             (begin
+               (%mail-list-set-messages!
+                view
+                (filter (lambda (message) (not (member (json-ref message 'uid) uids)))
+                        (mail-list-messages view)))
+               (%mail-list-set-total! view (max 0 (- (mail-list-total view) (length uids))))
+               (message (string-append
+                         (if (= (length uids) 1)
+                             "Moved the message to "
+                             (string-append "Moved " (number->string (length uids))
+                                            " messages to "))
+                         (%mail-mailbox-name to) "."))
+               (when (and in-message? (equal? (buffer-name) %mail-message-buffer))
+                 (if after
+                     (%mail-show-message! name after)
+                     (mail-back-to-list)))
+               (%mail-changed!))))))))
+
+(define-command (mail-archive)
+  "Move the message, or those of the region, to the archive."
+  (%mail-move! (lambda (address) (%mail-mailbox-of-role address "archive"))))
+
+(define-command (mail-trash)
+  "Move the message, or those of the region, to the trash."
+  (%mail-move! (lambda (address) (%mail-mailbox-of-role address "trash"))))
+
+(define-command (mail-junk)
+  "Move the message, or those of the region, to the spam."
+  (%mail-move! (lambda (address) (%mail-mailbox-of-role address "junk"))))
+
+(define-command (mail-move)
+  "Move the message, or those of the region, to a mailbox that is asked
+for."
+  (%mail-move!
+   (lambda (address)
+     (let* ((mailboxes (filter (lambda (mailbox) (not (eq? (json-ref mailbox 'selectable #t) #f)))
+                               (%mail-sorted-mailboxes
+                                (hash-table-ref %mail-mailboxes address '()))))
+            (label (lambda (mailbox)
+                     (apply string-append
+                            (append (map (lambda (part) (string-append part "/"))
+                                         (%mail-list (json-ref mailbox 'path)))
+                                    (list (%mail-mailbox-name mailbox))))))
+            (chosen (string-trim
+                     (completing-read "Move to mailbox: " (map label mailboxes) 'mail-mailbox))))
+       (let loop ((rest mailboxes))
+         (cond [(null? rest) (error (string-append "There is no mailbox " chosen "."))]
+               [(equal? (label (car rest)) chosen) (car rest)]
+               [else (loop (cdr rest))]))))))
+
 (define (%mail-show-message! name uid)
   ;; Shows the message with a uid of the list of a buffer.
   (let ((view (or (hash-table-ref %mail-lists name #f)
@@ -579,7 +818,27 @@ has."
            (%mail-report problem)
            (begin
              (set! %mail-shown (cons name uid))
-             (%mail-draw-message! result)))))))
+             (%mail-draw-message! result)
+             ;; It is read now, here and on the server.
+             (when (and (option 'mail-mark-read) (eq? (json-ref result 'seen) #f))
+               (%mail-request
+                "flag"
+                (json-object 'account (mail-list-account view)
+                             'mailbox (json-ref (mail-list-mailbox view) 'id)
+                             'uids (vector uid)
+                             'seen #t)
+                (lambda (result problem)
+                  (if problem
+                      (%mail-report problem)
+                      (begin
+                        (%mail-list-set-messages!
+                         view
+                         (map (lambda (message)
+                                (if (equal? (json-ref message 'uid) uid)
+                                    (%mail-with message 'seen #t)
+                                    message))
+                              (mail-list-messages view)))
+                        (%mail-changed!))))))))))))
 
 (define (%mail-draw-message! mail)
   (let ((builder (%mail-builder)))
@@ -661,8 +920,12 @@ has."
 (for-each
  (lambda (binding) (define-key 'mail-list-mode (car binding) (cadr binding)))
  '(("RET" mail-open-message) ("g" mail-list-refresh) ("m" mail-list-more)
-   ("l" mail-back-to-list)))
+   ("l" mail-back-to-list) ("r" mail-mark-read) ("u" mail-mark-unread)
+   ("*" mail-star) ("a" mail-archive) ("d" mail-trash) ("!" mail-junk)
+   ("M" mail-move)))
 
 (for-each
  (lambda (binding) (define-key 'mail-message-mode (car binding) (cadr binding)))
- '(("n" mail-next-message) ("p" mail-previous-message) ("l" mail-back-to-list)))
+ '(("n" mail-next-message) ("p" mail-previous-message) ("l" mail-back-to-list)
+   ("u" mail-mark-unread) ("*" mail-star) ("a" mail-archive) ("d" mail-trash)
+   ("!" mail-junk) ("M" mail-move)))

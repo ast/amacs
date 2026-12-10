@@ -17,6 +17,7 @@ fn harness(addresses: &[&str]) -> Harness {
         "(begin (set-option! 'mail-accounts '({accounts}))
                 (set-option! 'mail-program '({:?}))
                 (set-option! 'mail-page 2)
+                (set-option! 'mail-notify #f)
                 (set! %mail-password (lambda (account) \"secret\")))",
         program.display().to_string()
     ));
@@ -49,13 +50,15 @@ fn the_mailboxes_of_each_account_are_listed_with_what_is_not_read() {
     // Those that the server says the use of come first, under the names
     // that they have here; then the others, each before what is in it.
     assert_eq!(
-        rows(&h, 10),
+        rows(&h, 12),
         [
             "Mail",
             "",
             "me@example.org",
             "   2  Inbox",
             "      Sent",
+            "      Archive",
+            "      Trash",
             "      Folders",
             "        Bills",
             "",
@@ -113,7 +116,7 @@ fn a_mailbox_lists_its_messages_and_earlier_ones_when_asked() {
 
     // A mailbox without messages says so.
     h.keys("l");
-    h.keys("M-< C-n C-n C-n C-n RET");
+    h.keys("M-< C-n C-n C-n C-n C-n RET");
     h.wait_until(|h| h.screen.text().contains("There are no messages here."));
 }
 
@@ -193,4 +196,127 @@ fn an_account_is_told_to_the_program_as_the_option_has_it() {
         "{}",
         h.echo()
     );
+}
+
+/// The inbox with all five of its messages listed.
+fn inbox(h: &mut Harness) {
+    h.eval("(set-option! 'mail-page 10)");
+    start(h);
+    h.keys("C-n C-n C-n RET");
+    h.wait_until(|h| h.screen.text().contains("(no subject)"));
+}
+
+/// What a row of a list says after the time: who and what.
+fn told(h: &Harness, row: usize) -> String {
+    h.screen.row(row).chars().skip(21).collect::<String>()
+}
+
+fn bold(h: &Harness, row: usize) -> bool {
+    h.screen.face_at(row, 45).bold
+}
+
+#[test]
+fn messages_are_marked_as_read_and_not_and_starred() {
+    let mut h = harness(&["me@example.org"]);
+    inbox(&mut h);
+    assert_eq!(
+        (0..5).map(|row| bold(&h, row)).collect::<Vec<_>>(),
+        [true, false, true, false, false]
+    );
+    // r marks the message of the line as read, and goes to the next line.
+    h.keys("r");
+    h.wait_until(|h| !bold(h, 0));
+    assert_eq!(h.screen.cursor(), Some((1, 0)));
+    // Its star goes: all that were named have one.
+    assert!(h.screen.row(1).starts_with("*  "), "{}", h.screen.row(1));
+    h.keys("*");
+    h.wait_until(|h| h.screen.row(1).starts_with("   "));
+    // The messages of the region, which reaches into the line after.
+    h.keys("C-SPC C-n C-n u");
+    h.wait_until(|h| bold(h, 3));
+    assert_eq!(
+        (0..5).map(|row| bold(&h, row)).collect::<Vec<_>>(),
+        [false, false, true, true, false]
+    );
+    // A star for both of the region, of which one had none.
+    h.keys("M-< C-SPC C-n C-n *");
+    h.wait_until(|h| h.screen.row(1).starts_with("*  "));
+    assert!(h.screen.row(0).starts_with("*  "), "{}", h.screen.row(0));
+    assert!(h.screen.row(2).starts_with("   "), "{}", h.screen.row(2));
+    // The list of mailboxes follows: two are not read again.
+    h.keys("l");
+    h.wait_until(|h| h.screen.row(3) == "   2  Inbox");
+}
+
+#[test]
+fn messages_are_moved_to_the_archive_the_trash_and_where_asked() {
+    let mut h = harness(&["me@example.org"]);
+    inbox(&mut h);
+    h.keys("a");
+    h.wait_until(|h| h.echo() == "Moved the message to Archive.");
+    assert_eq!(told(&h, 0), "Brook                 Re: The kettle");
+    // Two at once, to a mailbox that is asked for.
+    h.keys("C-SPC C-n C-n M");
+    h.type_text("Folders/Bills").keys("RET");
+    h.wait_until(|h| h.echo() == "Moved 2 messages to Bills.");
+    assert_eq!(told(&h, 0), "Ada Lovelace          The kettle");
+    assert_eq!(told(&h, 1), "nobody@example.org    (no subject)");
+    assert_eq!(h.screen.row(2), "");
+    // What the server does not do is said, and the message stays.
+    h.keys("M-< C-n d");
+    h.wait_until(|h| h.echo() == "Mail: The messages cannot be moved: no.");
+    assert_eq!(told(&h, 1), "nobody@example.org    (no subject)");
+    h.keys("M-< d");
+    h.wait_until(|h| h.echo() == "Moved the message to Trash.");
+    assert_eq!(told(&h, 0), "nobody@example.org    (no subject)");
+    // Past the last message there is nothing to move.
+    h.keys("C-n C-n a");
+    assert_eq!(h.echo(), "There is no message on this line.");
+}
+
+#[test]
+fn a_message_that_is_shown_is_read_and_can_be_marked_and_moved_from_there() {
+    let mut h = harness(&["me@example.org"]);
+    inbox(&mut h);
+    h.keys("RET");
+    h.wait_until(|h| h.screen.text().contains("Will you come"));
+    h.keys("l");
+    h.wait_until(|h| h.mode_line().contains("Mail-List") && !bold(h, 0));
+    // Not read again, from the message itself.
+    h.keys("RET");
+    h.wait_until(|h| h.screen.text().contains("Will you come"));
+    h.keys("u l");
+    h.wait_until(|h| h.mode_line().contains("Mail-List") && bold(h, 0));
+    // A message that is moved makes room for the next of the list.
+    h.keys("RET");
+    h.wait_until(|h| h.screen.text().contains("Will you come"));
+    h.keys("d");
+    h.wait_until(|h| h.screen.text().contains("Subject: Re: The kettle"));
+    assert_eq!(h.echo(), "Moved the message to Trash.");
+    h.keys("l");
+    h.wait_until(|h| h.mode_line().contains("Mail-List"));
+    assert_eq!(told(&h, 0), "Brook                 Re: The kettle");
+
+    // With the option off, to show is not to mark.
+    h.eval("(set-option! 'mail-mark-read #f)");
+    h.keys("C-n RET");
+    h.wait_until(|h| h.screen.text().contains("Subject: The report"));
+    h.keys("l");
+    h.wait_until(|h| h.mode_line().contains("Mail-List"));
+    assert!(bold(&h, 1));
+}
+
+#[test]
+fn mail_that_comes_is_said_and_listed() {
+    let mut h = harness(&["me@example.org"]);
+    inbox(&mut h);
+    // The program of the tests has mail come when this one is marked.
+    h.keys("C-n C-n C-n u");
+    h.wait_until(|h| h.echo() == "Mail from Dee: News");
+    h.wait_until(|h| told(h, 0) == "Dee                   News");
+    assert!(bold(&h, 0));
+    assert_eq!(told(&h, 1), "Ada Lovelace          Tea on Thursday");
+    // And the list of mailboxes counts it.
+    h.keys("l");
+    h.wait_until(|h| h.screen.row(3) == "   4  Inbox");
 }

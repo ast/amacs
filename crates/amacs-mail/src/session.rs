@@ -1,13 +1,20 @@
 //! One account: its connection to the server, and what is asked of it.
 //!
-//! The connection is made when it is first needed and kept. Nothing here
-//! changes anything on the server: mailboxes are opened to read only, and
-//! a message is fetched without the server noting it as seen.
+//! The connection is made when it is first needed and kept. Reading
+//! changes nothing on the server: a mailbox is opened to read only, and a
+//! message is fetched without the server noting it as seen. Two requests
+//! change something, and only what they say: "flag" and "move".
+//!
+//! A second connection of its own waits in the inbox for the server to
+//! say that something happened (IDLE): a connection that waits can do
+//! nothing else.
 
 use std::collections::HashMap;
 use std::sync::Mutex as SyncMutex;
 use std::sync::PoisonError;
+use std::time::Duration;
 
+use async_imap::extensions::idle::IdleResponse;
 use async_imap::types::{Fetch, Flag, NameAttribute};
 use async_imap::{Client, Session};
 use futures_util::TryStreamExt as _;
@@ -16,12 +23,71 @@ use crate::cache::Cache;
 use crate::connect::{Stream, Tls, dial, starts_secure};
 use crate::names;
 use crate::parse::{self, Flags};
-use crate::protocol::{AccountParams, MailboxInfo, Message, Security, Summary};
+use crate::protocol::{AccountParams, MailboxInfo, Message, Output, Security, Summary, log};
 
 /// How many messages a list has when the editor names no number, and how
 /// many it may ask for at once.
 const PAGE: u32 = 50;
 const PAGE_MAX: u32 = 500;
+
+/// What a list asks for of each message.
+const LIST_ITEMS: &str = "(UID FLAGS RFC822.SIZE INTERNALDATE BODY.PEEK[HEADER])";
+
+/// The mailbox that is watched for new mail.
+const INBOX: &str = "INBOX";
+
+/// How long the watching connection waits before it says to the server
+/// anew that it waits. The rules of IDLE say less than half an hour; a
+/// connection through a router that forgets is safer with less.
+const IDLE_FOR: Duration = Duration::from_secs(9 * 60);
+
+/// How long to wait before the watching connection is made again after it
+/// failed: at first, and at most.
+const RETRY_FIRST: Duration = Duration::from_secs(5);
+const RETRY_MOST: Duration = Duration::from_secs(300);
+
+/// Uids as a command names several: with commas, and a colon for those
+/// that follow each other.
+fn uid_set(uids: &[u32]) -> String {
+    let mut sorted = uids.to_vec();
+    sorted.sort_unstable();
+    sorted.dedup();
+    let mut out = String::new();
+    let mut index = 0;
+    while index < sorted.len() {
+        let first = sorted[index];
+        let mut last = first;
+        while index + 1 < sorted.len() && sorted[index + 1] == last + 1 {
+            index += 1;
+            last = sorted[index];
+        }
+        if !out.is_empty() {
+            out.push(',');
+        }
+        out.push_str(&first.to_string());
+        if last > first {
+            out.push(':');
+            out.push_str(&last.to_string());
+        }
+        index += 1;
+    }
+    out
+}
+
+fn summaries(fetched: &[Fetch]) -> Vec<Summary> {
+    fetched
+        .iter()
+        .filter_map(|fetch| {
+            Some(parse::summary(
+                fetch.header().unwrap_or_default(),
+                fetch.uid?,
+                fetch.size.unwrap_or(0),
+                flags_of(fetch),
+                received(fetch),
+            ))
+        })
+        .collect()
+}
 
 /// The messages that a request for a list gave.
 pub struct Listing {
@@ -39,6 +105,8 @@ pub struct Account {
     session: tokio::sync::Mutex<Option<Session<Stream>>>,
     /// The uidvalidity that each mailbox had when it was last opened.
     validity: SyncMutex<HashMap<String, u32>>,
+    /// Told when the account is no longer one of the program's.
+    closed: tokio::sync::Notify,
 }
 
 /// A sentence for what the library says went wrong.
@@ -103,6 +171,7 @@ impl Account {
             cache,
             session: tokio::sync::Mutex::new(None),
             validity: SyncMutex::default(),
+            closed: tokio::sync::Notify::new(),
         })
     }
 
@@ -243,7 +312,7 @@ impl Account {
         let (opened, mut fetched) = self
             .with("The messages cannot be listed", async |session| {
                 let opened = session.examine(mailbox).await?;
-                const ITEMS: &str = "(UID FLAGS RFC822.SIZE INTERNALDATE BODY.PEEK[HEADER])";
+                const ITEMS: &str = LIST_ITEMS;
                 let fetched: Vec<Fetch> = match before {
                     // By their place in the mailbox: the last ones.
                     None if opened.exists == 0 => Vec::new(),
@@ -283,18 +352,7 @@ impl Account {
         self.note_validity(mailbox, opened.uid_validity);
         fetched.sort_unstable_by_key(|fetch| std::cmp::Reverse(fetch.uid));
         let lowest_place = fetched.iter().map(|fetch| fetch.message).min();
-        let messages: Vec<Summary> = fetched
-            .iter()
-            .filter_map(|fetch| {
-                Some(parse::summary(
-                    fetch.header().unwrap_or_default(),
-                    fetch.uid?,
-                    fetch.size.unwrap_or(0),
-                    flags_of(fetch),
-                    received(fetch),
-                ))
-            })
-            .collect();
+        let messages = summaries(&fetched);
         Ok(Listing {
             more: lowest_place.is_some_and(|place| place > 1),
             total: opened.exists,
@@ -369,10 +427,434 @@ impl Account {
         Ok(message)
     }
 
+    /// Says of messages that they are read or not, starred or not.
+    pub async fn flag(
+        &self,
+        mailbox: &str,
+        uids: &[u32],
+        seen: Option<bool>,
+        flagged: Option<bool>,
+    ) -> Result<(), String> {
+        if uids.is_empty() {
+            return Ok(());
+        }
+        let set = uid_set(uids);
+        self.with("The messages cannot be marked", async |session| {
+            session.select(mailbox).await?;
+            for (change, flag) in [(seen, "\\Seen"), (flagged, "\\Flagged")] {
+                let Some(on) = change else { continue };
+                // Silent: the server need not say back what was asked.
+                let query = format!("{}FLAGS.SILENT ({flag})", if on { '+' } else { '-' });
+                let _: Vec<Fetch> = session.uid_store(&set, query).await?.try_collect().await?;
+            }
+            Ok(())
+        })
+        .await
+    }
+
+    /// Moves messages to another mailbox.
+    pub async fn move_to(&self, mailbox: &str, uids: &[u32], to: &str) -> Result<(), String> {
+        if uids.is_empty() {
+            return Ok(());
+        }
+        if mailbox == to {
+            return Err("The messages are in that mailbox already.".to_owned());
+        }
+        let set = uid_set(uids);
+        let moved = self
+            .with("The messages cannot be moved", async |session| {
+                session.select(mailbox).await?;
+                let capabilities = session.capabilities().await?;
+                if capabilities.has_str("MOVE") {
+                    session.uid_mv(&set, to).await?;
+                    return Ok(true);
+                }
+                // A server without MOVE: a copy, and the old ones removed,
+                // which only a server with UIDPLUS does for these alone.
+                if !capabilities.has_str("UIDPLUS") {
+                    return Ok(false);
+                }
+                session.uid_copy(&set, to).await?;
+                let _: Vec<Fetch> = session
+                    .uid_store(&set, "+FLAGS.SILENT (\\Deleted)")
+                    .await?
+                    .try_collect()
+                    .await?;
+                let _: Vec<u32> = session.uid_expunge(&set).await?.try_collect().await?;
+                Ok(true)
+            })
+            .await?;
+        if moved {
+            Ok(())
+        } else {
+            Err("The mail server cannot move messages: it has neither MOVE nor UIDPLUS.".to_owned())
+        }
+    }
+
+    /// Waits in the inbox, on a connection of its own, for the server to
+    /// say that something happened, for as long as the program runs. Then
+    /// the editor is told the mailboxes anew, and the messages that came.
+    pub async fn watch(&self, out: Output) {
+        let address = self.params.address.clone();
+        let mut retry = RETRY_FIRST;
+        loop {
+            match self.watch_once(&out, &mut retry).await {
+                // The connection ended in good order: at once again.
+                Ok(()) => {}
+                Err(problem) => {
+                    log(format!(
+                        "amacs-mail: {address}: waiting for new mail stopped: {problem} \
+                         It starts again in {} seconds.",
+                        retry.as_secs()
+                    ));
+                    tokio::time::sleep(retry).await;
+                    retry = (retry * 2).min(RETRY_MOST);
+                }
+            }
+        }
+    }
+
+    /// One connection's worth of [`Account::watch`].
+    async fn watch_once(&self, out: &Output, retry: &mut Duration) -> Result<(), String> {
+        let failed = |error: async_imap::error::Error| problem("The mail server", &error);
+        let mut session = self.connect().await?;
+        let opened = session.examine(INBOX).await.map_err(failed)?;
+        // The uid that the next message gets: what has that or more is new.
+        let mut next = opened.uid_next.unwrap_or(1);
+        *retry = RETRY_FIRST;
+        loop {
+            let mut idle = session.idle();
+            idle.init().await.map_err(failed)?;
+            let (wait, _stop) = idle.wait_with_timeout(IDLE_FOR);
+            let response = wait.await.map_err(failed)?;
+            session = idle.done().await.map_err(failed)?;
+            if !matches!(response, IdleResponse::NewData(_)) {
+                continue;
+            }
+            // What happened is asked for, not read off what the server
+            // sent: a message came, went, or was marked.
+            let opened = session.examine(INBOX).await.map_err(failed)?;
+            let now = opened.uid_next.unwrap_or(next);
+            if now > next {
+                let fetched: Vec<Fetch> = session
+                    .uid_fetch(format!("{next}:*"), LIST_ITEMS)
+                    .await
+                    .map_err(failed)?
+                    .try_collect()
+                    .await
+                    .map_err(failed)?;
+                // `n:*` names the last message also when n is past it.
+                let mut new: Vec<Summary> = summaries(&fetched)
+                    .into_iter()
+                    .filter(|summary| summary.uid >= next)
+                    .collect();
+                new.sort_unstable_by_key(|summary| std::cmp::Reverse(summary.uid));
+                next = now;
+                if !new.is_empty() {
+                    out.new_mail(&self.params.address, INBOX, &new);
+                }
+            }
+            match self.mailboxes().await {
+                Ok(mailboxes) => out.mailboxes(&self.params.address, &mailboxes),
+                Err(problem) => log(format!("amacs-mail: {problem}")),
+            }
+        }
+    }
+
     /// Says goodbye to the server, if there is a connection.
     pub async fn close(&self) {
+        self.closed.notify_waiters();
         if let Some(mut session) = self.session.lock().await.take() {
             let _ = session.logout().await;
         }
+    }
+
+    /// Returns when the account is closed.
+    pub async fn ended(&self) {
+        self.closed.notified().await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Write;
+    use std::sync::{Arc, Mutex};
+
+    use serde_json::Value;
+
+    use super::*;
+    use crate::testserver::{Server, mail};
+
+    /// Runs a test with its server, on one thread as the program runs.
+    fn with_server(test: impl AsyncFnOnce(Server, Account)) {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let tasks = tokio::task::LocalSet::new();
+        tasks.block_on(&runtime, async {
+            let server = Server::start().await;
+            let account = Account::new(server.account(), None).unwrap();
+            let run = tokio::time::timeout(Duration::from_secs(20), test(server, account));
+            run.await.expect("the test ends in time");
+        });
+    }
+
+    #[test]
+    fn uids_are_named_in_runs() {
+        assert_eq!(uid_set(&[5]), "5");
+        assert_eq!(uid_set(&[3, 1, 2, 2, 7, 9, 8]), "1:3,7:9");
+        assert_eq!(uid_set(&[10, 30, 20]), "10,20,30");
+        assert_eq!(uid_set(&[]), "");
+    }
+
+    #[test]
+    fn mailboxes_and_messages_are_read_and_nothing_is_changed() {
+        with_server(async |server, account| {
+            for n in 1..=5 {
+                server.deliver(
+                    "INBOX",
+                    mail("Ada <ada@example.org>", &format!("Number {n}"), "Hello"),
+                );
+            }
+            let mailboxes = account.mailboxes().await.unwrap();
+            let seen: Vec<_> = mailboxes
+                .iter()
+                .map(|mailbox| {
+                    (
+                        mailbox.id.as_str(),
+                        mailbox.role,
+                        mailbox.messages,
+                        mailbox.unseen,
+                    )
+                })
+                .collect();
+            assert_eq!(
+                seen,
+                [
+                    ("Archive", Some("archive"), 0, 0),
+                    ("INBOX", Some("inbox"), 5, 5),
+                    ("Trash", Some("trash"), 0, 0)
+                ]
+            );
+            // The newest two, then those before them.
+            let listing = account.messages("INBOX", Some(2), None).await.unwrap();
+            let uids =
+                |listing: &Listing| listing.messages.iter().map(|m| m.uid).collect::<Vec<_>>();
+            assert_eq!(
+                (uids(&listing), listing.total, listing.more),
+                (vec![5, 4], 5, true)
+            );
+            assert_eq!(listing.messages[0].subject, "Number 5");
+            assert_eq!(listing.messages[0].from[0].name.as_deref(), Some("Ada"));
+            let earlier = account.messages("INBOX", Some(10), Some(4)).await.unwrap();
+            assert_eq!((uids(&earlier), earlier.more), (vec![3, 2, 1], false));
+            let message = account.message("INBOX", 3).await.unwrap();
+            assert_eq!(
+                (message.summary.subject.as_str(), message.text.as_str()),
+                ("Number 3", "Hello")
+            );
+
+            // Read only: the mailbox was never opened to be written to,
+            // and the messages are as they were.
+            let commands = server.commands();
+            assert!(
+                commands.iter().any(|command| command == "EXAMINE INBOX"),
+                "{commands:?}"
+            );
+            assert!(
+                !commands
+                    .iter()
+                    .any(|command| command.starts_with("SELECT") || command.contains("STORE")),
+                "{commands:?}"
+            );
+            assert!(server.messages("INBOX").iter().all(|message| !message.seen));
+        });
+    }
+
+    #[test]
+    fn a_message_is_fetched_once_and_then_read_from_the_cache() {
+        with_server(async |server, _| {
+            let dir = tempfile::tempdir().unwrap();
+            let cache = Cache::new(dir.path().to_owned());
+            let account = Account::new(server.account(), Some(cache)).unwrap();
+            server.deliver("INBOX", mail("a@example.org", "Kept", "The text"));
+            let first = account.message("INBOX", 1).await.unwrap();
+            let file = first.file.clone().unwrap();
+            assert!(file.ends_with("me@example.org/INBOX/7/1.eml"), "{file}");
+            server.commands();
+            let again = account.message("INBOX", 1).await.unwrap();
+            assert_eq!(again.text, "The text");
+            let commands = server.commands();
+            assert!(
+                !commands.iter().any(|command| command.contains("BODY")),
+                "{commands:?}"
+            );
+            // A message that is gone says so.
+            let problem = account.message("INBOX", 9).await.err().unwrap();
+            assert_eq!(problem, "The message is not in the mailbox any more.");
+        });
+    }
+
+    #[test]
+    fn messages_are_marked_and_moved() {
+        with_server(async |server, account| {
+            for n in 1..=4 {
+                server.deliver("INBOX", mail("a@example.org", &format!("Number {n}"), "x"));
+            }
+            account
+                .flag("INBOX", &[1, 2, 4], Some(true), None)
+                .await
+                .unwrap();
+            account
+                .flag("INBOX", &[2], Some(false), Some(true))
+                .await
+                .unwrap();
+            let state: Vec<_> = server
+                .messages("INBOX")
+                .iter()
+                .map(|message| (message.uid, message.seen, message.flagged))
+                .collect();
+            assert_eq!(
+                state,
+                [
+                    (1, true, false),
+                    (2, false, true),
+                    (3, false, false),
+                    (4, true, false)
+                ]
+            );
+            let listing = account.messages("INBOX", None, None).await.unwrap();
+            assert!(listing.messages[0].seen && listing.messages[2].flagged);
+
+            account.move_to("INBOX", &[1, 2], "Archive").await.unwrap();
+            assert_eq!(server.messages("INBOX").len(), 2);
+            assert_eq!(server.messages("Archive").len(), 2);
+            let commands = server.commands();
+            assert!(
+                commands
+                    .iter()
+                    .any(|command| command == "UID MOVE 1:2 Archive"),
+                "{commands:?}"
+            );
+
+            assert!(account.move_to("INBOX", &[3], "INBOX").await.is_err());
+            let problem = account
+                .move_to("INBOX", &[3], "Nowhere")
+                .await
+                .err()
+                .unwrap();
+            assert!(
+                problem.starts_with("The messages cannot be moved"),
+                "{problem}"
+            );
+            assert_eq!(server.messages("INBOX").len(), 2);
+        });
+    }
+
+    #[test]
+    fn a_server_without_move_gets_a_copy_and_the_old_ones_removed() {
+        with_server(async |server, account| {
+            server.without_move();
+            for n in 1..=3 {
+                server.deliver("INBOX", mail("a@example.org", &format!("Number {n}"), "x"));
+            }
+            account.move_to("INBOX", &[2], "Trash").await.unwrap();
+            let left: Vec<u32> = server.messages("INBOX").iter().map(|m| m.uid).collect();
+            assert_eq!(left, [1, 3]);
+            assert_eq!(server.messages("Trash").len(), 1);
+        });
+    }
+
+    #[test]
+    fn a_wrong_password_is_a_sentence() {
+        with_server(async |server, _| {
+            let mut params = server.account();
+            params.password = "wrong".to_owned();
+            let account = Account::new(params, None).unwrap();
+            let problem = account.ready().await.err().unwrap();
+            assert!(
+                problem.starts_with("The mail server does not let me@example.org in"),
+                "{problem}"
+            );
+        });
+    }
+
+    /// Where a test reads what the program would tell the editor.
+    #[derive(Clone, Default)]
+    struct Lines(Arc<Mutex<Vec<u8>>>);
+
+    impl Write for Lines {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl Lines {
+        fn events(&self) -> Vec<Value> {
+            String::from_utf8(self.0.lock().unwrap().clone())
+                .unwrap()
+                .lines()
+                .map(|line| serde_json::from_str(line).unwrap())
+                .collect()
+        }
+    }
+
+    #[test]
+    fn mail_that_comes_is_told_while_the_program_waits() {
+        with_server(async |server, account| {
+            server.deliver("INBOX", mail("a@example.org", "Old", "x"));
+            let lines = Lines::default();
+            let out = Output::to(Box::new(lines.clone()));
+            let account = Arc::new(account);
+            let watching = account.clone();
+            tokio::task::spawn_local(async move { watching.watch(out).await });
+            // Until the connection waits.
+            let waits = async || {
+                loop {
+                    if server.commands().iter().any(|command| command == "IDLE") {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            };
+            waits().await;
+            assert!(lines.events().is_empty());
+            server.deliver("INBOX", mail("Brook <brook@example.org>", "New", "y"));
+            loop {
+                if lines.events().len() >= 2 {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            let events = lines.events();
+            assert_eq!(events[0]["event"], "new-mail");
+            assert_eq!(events[0]["mailbox"], "INBOX");
+            let new = events[0]["messages"].as_array().unwrap();
+            assert_eq!(new.len(), 1);
+            assert_eq!(
+                (&new[0]["uid"], &new[0]["subject"]),
+                (&Value::from(2), &Value::from("New"))
+            );
+            assert_eq!(events[1]["event"], "mailboxes");
+            assert_eq!(events[1]["mailboxes"][1]["unseen"], 2);
+            // It waits again, and tells of the next one too, and only it.
+            waits().await;
+            server.deliver("INBOX", mail("c@example.org", "Newer", "z"));
+            loop {
+                if lines.events().len() >= 4 {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            let new = lines.events()[2]["messages"].as_array().unwrap().clone();
+            assert_eq!(new.len(), 1);
+            assert_eq!(new[0]["subject"], "Newer");
+        });
     }
 }

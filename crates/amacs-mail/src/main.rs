@@ -18,6 +18,8 @@ mod names;
 mod parse;
 mod protocol;
 mod session;
+#[cfg(test)]
+mod testserver;
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -28,7 +30,8 @@ use tokio::sync::Mutex;
 
 use cache::Cache;
 use protocol::{
-    AccountOnly, MessageParams, MessagesParams, Output, Request, StartParams, State, log,
+    AccountOnly, FlagParams, MessageParams, MessagesParams, MoveParams, Output, Request,
+    StartParams, State, log,
 };
 use session::Account;
 
@@ -79,6 +82,13 @@ impl App {
                     Ok(mailboxes) => {
                         app.out.account(&address, State::Ready, None);
                         app.out.mailboxes(&address, &mailboxes);
+                        // From here on, for as long as the account is one
+                        // of the program's.
+                        let watch = account.watch(app.out.clone());
+                        tokio::select! {
+                            () = watch => {}
+                            () = account.ended() => {}
+                        }
                     }
                     Err(problem) => app.out.account(&address, State::Error, Some(&problem)),
                 }
@@ -113,6 +123,29 @@ async fn dispatch(app: &Arc<App>, request: &Request) -> Result<Value, String> {
                 "total": listing.total,
                 "more": listing.more,
             }))
+        }
+        "flag" => {
+            let params: FlagParams = request.params()?;
+            let account = app.account(&params.account).await?;
+            account
+                .flag(&params.mailbox, &params.uids, params.seen, params.flagged)
+                .await?;
+            // How many are not read has changed.
+            if params.seen.is_some() {
+                app.out
+                    .mailboxes(&params.account, &account.mailboxes().await?);
+            }
+            Ok(Value::Null)
+        }
+        "move" => {
+            let params: MoveParams = request.params()?;
+            let account = app.account(&params.account).await?;
+            account
+                .move_to(&params.mailbox, &params.uids, &params.to)
+                .await?;
+            app.out
+                .mailboxes(&params.account, &account.mailboxes().await?);
+            Ok(Value::Null)
         }
         "message" => {
             let params: MessageParams = request.params()?;

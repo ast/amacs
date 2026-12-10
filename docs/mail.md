@@ -6,9 +6,9 @@ it does, `amacs-mail`, which speaks IMAP, reads the messages as they are
 sent, and keeps those that it fetched. This file says how to set it up,
 what the keys do, and how the two programs talk, for whoever changes either.
 
-It reads. Nothing that it does changes anything on the server: a message
-that is read here stays not read there. Marking, moving and deleting
-messages, new mail as it comes, writing and sending, HTML, the files of a
+It reads mail, marks messages as read or not and with a star, and moves
+them: to the archive, the trash, the spam or a mailbox that is asked for.
+It tells of mail that comes. Writing and sending, HTML, the files of a
 message, threads and searching are not there yet; `TODO.md` has the order.
 
 ## Setting up
@@ -60,6 +60,12 @@ every program does.
 password of its own for each account (`protonmail-bridge --cli`, `info`).
 Two accounts of the bridge are two accounts here, with the same `imap`.
 
+**Other options.** `mail-mark-read`: whether a message that is shown is
+marked as read on the server, which it is unless this is `#f`.
+`mail-notify` and `mail-notify-program`: whether and with what mail that
+comes is shown by the desktop, `notify-send` unless changed. `mail-page`:
+how many messages a list gets at a time, 50.
+
 ## When something is wrong
 
 - What the program has to say is in `*Messages*`, each line after `mail:`.
@@ -90,6 +96,14 @@ In a list of messages:
 | `m` | List earlier messages |
 | `g` | Ask the server for the newest messages again |
 | `l` | Go to the list of mailboxes |
+| `r`, `u` | Mark as read, as not read |
+| `*` | Put a star on, or take it off if all have one |
+| `a`, `d`, `!` | Move to the archive, the trash, the spam |
+| `M` | Move to a mailbox that is asked for |
+
+The last four rows are for the message of the line, or for those of the
+lines of the region. The archive, the trash and the spam are the mailboxes
+that the server says are for that.
 
 In a message:
 
@@ -97,6 +111,10 @@ In a message:
 |---|---|
 | `n`, `p` | The message after and before it in the list |
 | `l` | Go back to the list |
+| `u` | Mark as not read |
+| `*`, `a`, `d`, `!`, `M` | As in the list, for this message; after a move the next one is shown |
+
+A message that is shown is marked as read.
 
 ## How the two programs talk
 
@@ -117,6 +135,8 @@ the editor puts in `*Messages*`. The end of its input ends it.
 | `mailboxes` | `account` | Ask the server again: a `mailboxes` event follows |
 | `messages` | `account`, `mailbox`, `count`?, `before`? | The newest messages of a mailbox, or those before the one with the uid `before`. The result has `messages`, the newest first, `total`, and `more`, whether there are earlier ones |
 | `message` | `account`, `mailbox`, `uid` | One message with its text |
+| `flag` | `account`, `mailbox`, `uids`, `seen`?, `flagged`? | Say of messages that they are read or not, starred or not. What is left out stays. With `seen`, a `mailboxes` event follows |
+| `move` | `account`, `mailbox`, `uids`, `to` | Move messages to the mailbox with the id `to`. A `mailboxes` event follows |
 
 An account of `start`: `address`, `host`, `port`, `security` (`starttls`,
 `tls` or `none`), `user`, `password`, and `certificate` or null.
@@ -125,6 +145,7 @@ An account of `start`: `address`, `host`, `port`, `security` (`starttls`,
 |---|---|---|
 | `account` | `account`, `state`, `message`? | `connecting`, `ready` or `error`, with why |
 | `mailboxes` | `account`, `mailboxes` | All the mailboxes of the account |
+| `new-mail` | `account`, `mailbox`, `messages` | Messages that came while the program ran, the newest first, as a list has them |
 
 A mailbox: `id`, the name as the server has it, which requests name it by;
 `name`, its last part, for people; `path`, the names of the mailboxes that
@@ -144,8 +165,19 @@ HTML: of a message that is HTML only, `text` is the text of that),
 
 Some finer points of what `amacs-mail` does:
 
-- A mailbox is opened to read only (`EXAMINE`), and a message is fetched
-  without the server noting it (`BODY.PEEK`).
+- To read, a mailbox is opened to read only (`EXAMINE`), and a message is
+  fetched without the server noting it (`BODY.PEEK`). Only `flag` and
+  `move` open one to change it, and change what they say and no more.
+- `move` is the server's `MOVE`. A server without it gets a copy, the
+  old messages marked as deleted, and those removed by their uids, which
+  needs `UIDPLUS`; a server with neither cannot move.
+- A second connection for each account waits in the inbox (`IDLE`) and
+  says to the server every nine minutes that it still waits. When the
+  server says that something happened, the program asks what the inbox
+  has now, tells of the messages with a new uid, and tells the mailboxes
+  anew. A connection that fails is made again, after five seconds at
+  first and five minutes at most. Other mailboxes are not watched: `g`
+  asks for them.
 - One connection for each account, made when it is first needed. A
   connection that the server closed is made again, once, for the request
   that found it gone.

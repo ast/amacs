@@ -167,11 +167,13 @@ the ones that are still not there, the ones that need the core first.
 
 ## Mail (`runtime/lib/mail.scm`, `crates/amacs-mail`)
 
-Reading is done: mailboxes, lists of messages, a message as text, with the
-Proton bridge tried by hand. What follows, in this order:
+Reading is done, and marking and moving messages, and telling of mail
+that comes to the inbox. Reading was tried with the Proton bridge by hand;
+marking and moving only with the server of the tests. What follows, in
+this order:
 
-- Act: read and not read, star, archive, trash, move, on a line or a
-  region; new mail as it comes (IDLE), with a count on the mode line.
+- How many are not read, on the mode line of every buffer: there is no
+  place there yet for what is not of the buffer.
 - Write: a buffer to write in, send by SMTP (the bridge has it on port
   1025), answer, forward, files, drafts.
 - HTML with the layout that feeds have, the files of a message saved and
@@ -179,8 +181,9 @@ Proton bridge tried by hand. What follows, in this order:
   search.
 - Signing and decrypting with gpg, as `crypt.scm` does. Gmail, which wants
   OAuth2.
-- The program is tried against a server only by hand. A server for tests,
-  in the process, would hold its IMAP side.
+- The server of the tests (`crates/amacs-mail/src/testserver.rs`) has no
+  TLS: that a certificate is believed by its SHA-256 and no other is
+  tried by hand only.
 
 ## Mouse
 

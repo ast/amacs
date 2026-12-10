@@ -1189,8 +1189,12 @@ is wrong, the keys and what the lines say; the editor's side is
 
 `M-x mail` lists the mailboxes of your mail accounts, with how many
 messages of each are not read; `RET` lists the messages of a mailbox, the
-newest first, and `RET` there shows one. It reads only: nothing is changed
-on the server, and writing mail is not there yet.
+newest first, and `RET` there shows one and marks it as read. In a list,
+`r` and `u` mark the message of the line, or those of the region, as read
+and not read, `*` stars them, and `a`, `d`, `!` and `M` move them to the
+archive, the trash, the spam or a mailbox that is asked for. Mail that
+comes is said in the echo area and by the desktop. Writing mail is not
+there yet.
 
 The accounts are an option, with the server of each. For a bridge on this
 computer, as Proton Mail has:

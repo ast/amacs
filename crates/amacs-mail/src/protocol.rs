@@ -121,6 +121,31 @@ pub struct MessageParams {
     pub uid: u32,
 }
 
+/// The parameters of "flag": what to say of some messages of a mailbox.
+/// What is left out stays as it is.
+#[derive(Deserialize)]
+pub struct FlagParams {
+    pub account: String,
+    pub mailbox: String,
+    pub uids: Vec<u32>,
+    /// Whether they are read.
+    #[serde(default)]
+    pub seen: Option<bool>,
+    /// Whether they are starred.
+    #[serde(default)]
+    pub flagged: Option<bool>,
+}
+
+/// The parameters of "move".
+#[derive(Deserialize)]
+pub struct MoveParams {
+    pub account: String,
+    pub mailbox: String,
+    pub uids: Vec<u32>,
+    /// The mailbox that they go to, by its id.
+    pub to: String,
+}
+
 /// What an account is doing, as the "account" event tells it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -244,6 +269,13 @@ impl Output {
             event["message"] = json!(message);
         }
         self.line(&event);
+    }
+
+    /// Tells of messages that came to a mailbox while the program ran.
+    pub fn new_mail(&self, address: &str, mailbox: &str, messages: &[Summary]) {
+        self.line(&json!({
+            "event": "new-mail", "account": address, "mailbox": mailbox, "messages": messages,
+        }));
     }
 
     /// Tells the mailboxes of an account, all of them.
