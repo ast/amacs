@@ -2,8 +2,8 @@
 
 use super::{character, index, int, list, range, room, symbol, text, wrong};
 use crate::error::Error;
+use crate::state::Core;
 use crate::value::{Object, Value};
-use crate::vm::Core;
 
 /// The byte offset of char number `at`.
 fn offset(text: &str, at: usize) -> usize {

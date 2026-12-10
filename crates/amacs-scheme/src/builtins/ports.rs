@@ -10,8 +10,8 @@ use super::bytes::{byte, bytes, bytevector};
 use super::{character, index, range, text, wrong};
 use crate::error::{Error, ErrorKind};
 use crate::reader::read_next;
+use crate::state::{Core, NO_FILE};
 use crate::value::{Object, Port, PortKind, Value};
-use crate::vm::{Core, NO_FILE};
 
 fn port<'a>(core: &'a Core, who: &str, value: Value) -> Result<&'a Port, Error> {
     match core.object(value) {

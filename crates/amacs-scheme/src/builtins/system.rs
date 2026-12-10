@@ -7,8 +7,8 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use super::{symbol, text, wrong};
 use crate::error::Error;
 use crate::fiber::{Fiber, FiberState};
+use crate::state::{Core, NO_FILE};
 use crate::value::{Control, ErrorObject, NativeKind, Object, Symbol, Value};
-use crate::vm::{Core, NO_FILE};
 
 fn error_object<'a>(core: &'a Core, who: &str, value: Value) -> Result<&'a ErrorObject, Error> {
     match core.object(value) {

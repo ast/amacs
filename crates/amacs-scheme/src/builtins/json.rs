@@ -14,8 +14,8 @@ use std::fmt::Write;
 use super::text;
 use crate::deep;
 use crate::error::Error;
+use crate::state::Core;
 use crate::value::{Object, Value};
-use crate::vm::Core;
 
 pub(crate) fn install(core: &mut Core) {
     core.define_native(

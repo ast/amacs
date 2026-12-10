@@ -8,7 +8,7 @@ use indexmap::IndexMap;
 use crate::code::Proto;
 use crate::error::Error;
 use crate::fiber::Fiber;
-use crate::vm::Core;
+use crate::state::Core;
 
 /// An interned symbol. Two symbols are the same if their numbers are.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]

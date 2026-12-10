@@ -3,8 +3,8 @@
 use std::fmt::Write;
 
 use crate::deep;
+use crate::state::Core;
 use crate::value::{Object, Value};
-use crate::vm::Core;
 
 /// How many items are written before the rest is left out. Data can be
 /// circular.

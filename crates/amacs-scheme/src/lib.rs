@@ -26,6 +26,7 @@ mod module;
 mod printer;
 mod reader;
 mod source;
+mod state;
 mod symbol;
 mod syntax;
 mod value;
@@ -33,8 +34,9 @@ mod vm;
 
 pub use error::{Error, ErrorKind, Report};
 pub use source::Location;
+pub use state::{Core, Rooted};
 pub use value::{Foreign, Handle, Object, Symbol, Value};
-pub use vm::{Carried, Core, Outcome, Rooted, Vm};
+pub use vm::{Carried, Outcome, Vm};
 
 /// Definitions written in Scheme itself, loaded into every interpreter.
 pub(crate) const PRELUDE: &str = include_str!("prelude.scm");

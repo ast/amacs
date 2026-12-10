@@ -9,9 +9,9 @@ use crate::error::Error;
 use crate::expand::{Macro, Names};
 use crate::module::{Module, defined_by, defined_names};
 use crate::source::Span;
+use crate::state::Core;
 use crate::syntax::{Datum, Ident, Mark, Syntax};
 use crate::value::{Object, Symbol, Value};
-use crate::vm::Core;
 
 /// A local variable.
 #[derive(Debug)]
@@ -729,7 +729,7 @@ impl<'a> Compiler<'a> {
         let file = form.span.file;
         // Data that is evaluated is of no text: with the form in it, all
         // data that is evaluated later would be code of the module.
-        if file == crate::vm::NO_FILE {
+        if file == crate::state::NO_FILE {
             return Err(error(
                 "a module form belongs to the text of a file or a buffer, not to data that is evaluated",
                 form,
@@ -2397,7 +2397,7 @@ impl Core {
             return Err(Error::new("eval: this code is nested too deeply"));
         }
         let span = Span {
-            file: crate::vm::NO_FILE,
+            file: crate::state::NO_FILE,
             start: 0,
             end: 0,
         };

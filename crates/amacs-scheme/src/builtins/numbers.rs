@@ -22,9 +22,9 @@ use super::{index, int, text, wrong};
 use crate::error::Error;
 use crate::printer::{complex_string, float_string};
 use crate::reader::parse_number;
+use crate::state::Core;
 use crate::syntax::Datum;
 use crate::value::{EXACT_BITS, Object, Value};
-use crate::vm::Core;
 
 #[derive(Clone)]
 pub(crate) enum Num {

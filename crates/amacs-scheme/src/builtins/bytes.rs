@@ -2,8 +2,8 @@
 
 use super::{index, range, room, text, wrong};
 use crate::error::Error;
+use crate::state::Core;
 use crate::value::{Object, Value};
-use crate::vm::Core;
 
 pub(crate) fn bytes<'a>(core: &'a Core, who: &str, value: Value) -> Result<&'a [u8], Error> {
     match core.object(value) {

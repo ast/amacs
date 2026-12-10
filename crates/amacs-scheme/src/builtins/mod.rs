@@ -13,8 +13,8 @@ use crate::deep;
 use crate::error::Error;
 use std::collections::HashSet;
 
+use crate::state::Core;
 use crate::value::{Handle, KeyRef, Object, Symbol, Value};
-use crate::vm::Core;
 
 pub(crate) type Outcome = Result<Value, Error>;
 

@@ -18,9 +18,9 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
 use crate::reader::read_next;
+use crate::state::Core;
 use crate::syntax::{Datum, Syntax};
 use crate::value::Symbol;
-use crate::vm::Core;
 
 #[derive(Debug)]
 pub struct Module {

@@ -2,8 +2,8 @@
 
 use super::{index, key, list, range, room, symbol, wrong};
 use crate::error::Error;
+use crate::state::Core;
 use crate::value::{Object, Table, Value};
-use crate::vm::Core;
 
 fn vector<'a>(core: &'a Core, who: &str, value: Value) -> Result<&'a Vec<Value>, Error> {
     match core.object(value) {

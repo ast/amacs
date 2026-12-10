@@ -3,8 +3,8 @@
 use super::numbers::stepped;
 use super::{Outcome, equal, eqv, eqv_in, index, list, pair, room, wrong};
 use crate::error::Error;
+use crate::state::Core;
 use crate::value::{Object, Value};
-use crate::vm::Core;
 
 /// What a pair takes: its two values, and what the heap keeps with them.
 const PAIR_BYTES: usize = 2 * size_of::<Value>() + 8;
