@@ -167,7 +167,7 @@
 ;; (global-set-key "C-c r" 'sudo-edit)
 
 ;; A method of your own is a command line with holes for the host, the user
-;; and the port. (describe 'define-remote-method) lists the keys.
+;; and the port. (describe 'define-remote-method) lists the keywords.
 ;; (define-remote-method "doas"
 ;;   #:command '("doas" "-n" "-u" user "--")
 ;;   #:host 'optional #:user "root" #:stays #t
@@ -485,6 +485,25 @@
 
 ;; (set-option! 'matrix-user-id "@name:example.org")
 
+;;; Mail. M-x mail lists the mailboxes of these accounts; docs/mail.md has
+;;; the rest. Each account names its server; the password is not here but
+;;; in the password store, under the secret and the address:
+;;; protonmail-bridge/me@example.org for the first one. The certificate is
+;;; for a server that made its own, as a bridge on this computer does: M-x
+;;; mail says what it is when it is missing.
+
+;; (set-option! 'mail-accounts
+;;   '(((address "me@example.org")
+;;      (name "My Name")
+;;      (imap "127.0.0.1" 1143 starttls)
+;;      (secret "protonmail-bridge")
+;;      (certificate "00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF"))
+;;     ((address "me@work.example.com")
+;;      (name "My Name")
+;;      (imap "imap.work.example.com" 993 tls)
+;;      (user "my-login")
+;;      (secret "imap.work.example.com"))))
+
 ;;; Feeds of news, read as elfeed reads them. C-x w lists the entries, G
 ;;; fetches; RET shows one, b opens it in the browser, s filters.
 
@@ -500,6 +519,5 @@
 
 ;;; Not available yet. These wait for later milestones:
 ;;;   repeat (H-z)
-;;;   rainbow delimiters, matching-bracket highlight
 ;;;   the breadcrumb header line, the debugger, Copilot
 ;;;   on other hosts: programs, passwords, sudo, git and language servers
