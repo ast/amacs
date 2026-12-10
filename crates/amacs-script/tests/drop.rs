@@ -173,3 +173,16 @@ fn text_dropped_on_a_terminal_goes_to_its_program() {
     });
     h.wait_until(|h| h.screen.text().contains("dropped words"));
 }
+
+#[test]
+fn a_drop_on_a_mode_line_is_said_to_go_nowhere() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("dropped.txt");
+    std::fs::write(&file, "from outside\n").unwrap();
+    let mut h = Harness::new(60, 10);
+    // The row above the echo area is the mode line of the one window.
+    hover(&mut h, Some((5, 2)));
+    drop_at(&mut h, 5, 8, &[&file]);
+    assert_eq!(h.echo(), "Nothing can be dropped here");
+    assert_eq!(h.eval("(buffer-name)"), "\"*scratch*\"");
+}

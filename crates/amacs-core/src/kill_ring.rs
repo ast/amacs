@@ -22,6 +22,13 @@ pub enum Yanked {
     Other,
 }
 
+/// What a command leaves for the next one to follow.
+#[derive(Debug, Clone)]
+pub struct Followed {
+    killed: bool,
+    yanked: Option<Range<usize>>,
+}
+
 /// Killed text, newest first. Consecutive kills accumulate into one entry.
 #[derive(Debug)]
 pub struct KillRing {
@@ -205,6 +212,23 @@ impl KillRing {
 
     pub fn last_yank(&self) -> Option<Range<usize>> {
         self.last_yank.clone()
+    }
+
+    /// What the command before this one left for it to follow: whether it
+    /// killed, and what it yanked.
+    pub fn followed(&self) -> Followed {
+        Followed {
+            killed: self.killed_last_command,
+            yanked: self.last_yank.clone(),
+        }
+    }
+
+    /// Makes the command that runs now follow what another one would
+    /// have followed: the command that `M-x` names follows what was done
+    /// before `M-x`, and not the typing of its name.
+    pub fn follow(&mut self, followed: Followed) {
+        self.killed_last_command = followed.killed;
+        self.last_yank = followed.yanked;
     }
 
     /// Called after every command to age the per-command flags.

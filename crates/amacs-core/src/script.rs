@@ -180,7 +180,7 @@ pub(crate) struct ScriptState {
     attached: bool,
     queue: std::collections::VecDeque<ScriptCall>,
     /// Buffer and its tick when the running call started.
-    frame: Option<(BufferId, u64)>,
+    frame: Option<(BufferId, u64, u64)>,
     next_promise: u64,
     /// The frame each promise was made in.
     promise_frames: HashMap<u64, crate::frame::FrameId>,
@@ -537,7 +537,7 @@ impl Editor {
 
     pub fn begin_script(&mut self) {
         let buffer = self.window().buffer;
-        self.script.frame = Some((buffer, self.buffers[buffer].tick()));
+        self.script.frame = Some((buffer, self.buffers[buffer].tick(), self.commands_started));
         let point = self.point();
         self.buffer_mut().begin_command(point);
     }
@@ -545,8 +545,8 @@ impl Editor {
     pub fn end_script(&mut self, call: &ScriptCall, outcome: ScriptOutcome) {
         self.script.running_command = None;
         self.script.for_program = false;
-        if let Some((buffer, tick)) = self.script.frame.take() {
-            self.finish_command(buffer, tick, call.command.is_some());
+        if let Some((buffer, tick, finished)) = self.script.frame.take() {
+            self.finish_command(buffer, tick, call.command.as_ref().map(|_| finished));
         }
         if let Some(frame) = self.script.restore_frame.take()
             && self.has_frame(frame)

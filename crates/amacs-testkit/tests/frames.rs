@@ -455,3 +455,66 @@ fn goto_line_moves_to_a_line_and_column() {
     h.keys("M-g g").type_text("x").keys("RET");
     assert_eq!(h.echo(), "Please enter a line number");
 }
+
+#[test]
+fn each_frame_has_a_pointer_of_its_own() {
+    use amacs_proto::{DragPayload, Mods, MouseEvent};
+
+    let mut t = TwoFrames::new();
+    t.type_text(0, "hello world");
+    let mods = Mods::empty();
+    let press = |col| MouseEvent::Press {
+        col,
+        row: 0,
+        button: 1,
+        mods,
+        clicks: 1,
+    };
+    let mouse = |t: &mut TwoFrames, frame: usize, event| {
+        t.editor
+            .handle_frame_event(t.frames[frame], InputEvent::Mouse(event));
+    };
+    // The button goes down in the first frame, and while it is held the
+    // pointer of the second frame clicks: the drag in the first goes on.
+    mouse(&mut t, 0, press(0));
+    t.editor.select_frame(t.frames[0]);
+    t.editor
+        .set_drag_payload(Some(DragPayload::Text("carried".to_owned())));
+    mouse(&mut t, 1, press(3));
+    mouse(
+        &mut t,
+        1,
+        MouseEvent::Release {
+            col: 3,
+            row: 0,
+            mods,
+        },
+    );
+    // What the first frame's pointer carries is still carried.
+    assert_eq!(
+        t.editor.take_drag_payload(),
+        Some((t.frames[0], Some(DragPayload::Text("carried".to_owned()))))
+    );
+    assert_eq!(t.editor.take_drag_payload(), None);
+    mouse(
+        &mut t,
+        0,
+        MouseEvent::Drag {
+            col: 5,
+            row: 0,
+            mods,
+        },
+    );
+    mouse(
+        &mut t,
+        0,
+        MouseEvent::Release {
+            col: 5,
+            row: 0,
+            mods,
+        },
+    );
+    assert_eq!(t.editor.take_drag_payload(), Some((t.frames[0], None)));
+    t.keys(0, "C-w");
+    assert_eq!(t.screens[0].row(0), " world");
+}

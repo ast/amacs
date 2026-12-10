@@ -598,8 +598,13 @@ fn eval_buffer(ed: &mut Editor) -> CmdResult {
 fn execute_extended_command(ed: &mut Editor) -> CmdResult {
     // A prefix argument is for the command that is named.
     let prefix = ed.raw_prefix();
+    // And it follows what was done before this one, as if it had been
+    // run by a key: a kill adds to the kill before, `yank-pop` finds
+    // the yank.
+    let followed = ed.kill_ring.followed();
     ed.read_string("M-x ", "", Completion::Command, move |ed, name| {
         ed.prefix_arg = prefix;
+        ed.kill_ring.follow(followed);
         ed.execute(name.trim());
         Ok(())
     })

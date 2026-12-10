@@ -73,10 +73,6 @@ struct Server {
     /// it, the one that last had input, since a compositor lets a program
     /// set it only on the strength of input that it was given.
     clipboard_keeper: Option<ConnId>,
-    /// The client that last said what its pointer does: the one that is
-    /// told what the pointer carries, when code says so that runs for no
-    /// client's input.
-    pointer: Option<ConnId>,
 }
 
 /// The listening socket, removed again on drop if this process created it.
@@ -237,7 +233,6 @@ pub fn run(options: &Options) -> Result<ExitCode> {
         // differ from one process to the next: one of them.
         id: std::hash::BuildHasher::hash_one(&std::hash::RandomState::new(), 0_u8),
         clipboard_keeper: None,
-        pointer: None,
     };
     let mut last_auto_save = Instant::now();
     let mut last_message = Instant::now();
@@ -358,9 +353,6 @@ impl Server {
         status: u8,
     ) -> Option<JoinHandle<()>> {
         let conn = self.conns.remove(&id)?;
-        if self.pointer == Some(id) {
-            self.pointer = None;
-        }
         if self.clipboard_keeper == Some(id) {
             self.clipboard_keeper = self
                 .conns
@@ -385,12 +377,22 @@ impl Server {
         self.finish(id, None, 0);
     }
 
-    /// Tells a client what its pointer carries, if code has said so since
-    /// this was last done.
-    fn tell_what_the_pointer_carries(&mut self, client: Option<ConnId>) {
-        let carried = self.session.editor_mut().take_drag_payload();
-        if let (Some(payload), Some(id)) = (carried, client) {
-            self.send(id, ServerMsg::DragPayload(payload));
+    /// Tells the clients what their pointers carry, where code has said
+    /// so since this was last done: each frame has its pointer, and the
+    /// client of the frame is told.
+    fn tell_what_the_pointers_carry(&mut self) {
+        loop {
+            let carried = self.session.editor_mut().take_drag_payload();
+            let Some((frame, payload)) = carried else {
+                break;
+            };
+            let client = self
+                .conns
+                .iter()
+                .find_map(|(id, conn)| (conn.frame == Some(frame)).then_some(*id));
+            if let Some(id) = client {
+                self.send(id, ServerMsg::DragPayload(payload));
+            }
         }
     }
 
@@ -521,9 +523,6 @@ impl Server {
                 if self.conns.get(&id).is_some_and(|conn| conn.owns_clipboard) {
                     self.clipboard_keeper = Some(id);
                 }
-                if matches!(event, InputEvent::Mouse(_)) {
-                    self.pointer = Some(id);
-                }
                 if let Some(frame) = frame {
                     let before = self.current_frame();
                     self.session.handle_frame_event(frame, event);
@@ -534,9 +533,9 @@ impl Server {
                     }
                 }
                 // What the code that ran for this input said the pointer
-                // carries is for this client, and is told before the input
-                // of any other client is handled.
-                self.tell_what_the_pointer_carries(Some(id));
+                // carries is told before the input of any other client is
+                // handled.
+                self.tell_what_the_pointers_carry();
             }
         }
     }
@@ -652,7 +651,7 @@ impl Server {
         }
         // What code that ran late said the pointer carries, as a command
         // that waited for something.
-        self.tell_what_the_pointer_carries(self.pointer);
+        self.tell_what_the_pointers_carry();
         // What the editor killed or selected goes to the client that
         // keeps the clipboard.
         // The others that watch the selections are told its number, to

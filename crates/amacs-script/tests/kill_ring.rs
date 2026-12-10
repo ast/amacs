@@ -155,3 +155,49 @@ fn of_a_text_that_is_on_the_ring_twice_the_entry_at_point_is_taken_off() {
     h.keys("d");
     assert_eq!(h.eval("(kill-ring-entries)"), "(\"a\" \"a\" \"b\")");
 }
+
+/// Runs a command by its name, as `M-x` does.
+fn by_name(h: &mut Harness, name: &str) {
+    h.keys("M-x");
+    h.type_text(name);
+    h.keys("RET");
+}
+
+#[test]
+fn a_command_that_is_named_is_the_command_that_the_next_one_follows() {
+    // The kill after `M-x append-next-kill` adds to the entry before it,
+    // though point moved in between.
+    let mut h = Harness::new(60, 14);
+    h.type_text("alpha beta");
+    h.keys("C-a M-d C-e");
+    by_name(&mut h, "append-next-kill");
+    h.keys("M-DEL");
+    // A kill backwards goes in front of what is there.
+    assert_eq!(h.eval("(kill-ring-entries)"), "(\"betaalpha\")");
+
+    // A kill that is named adds to the kill before `M-x`, as one that
+    // is run by a key does.
+    let mut h = Harness::new(60, 14);
+    h.type_text("one two three");
+    h.keys("C-a M-d");
+    by_name(&mut h, "kill-word");
+    assert_eq!(h.eval("(kill-ring-entries)"), "(\"one two\")");
+    assert_eq!(h.text(), " three");
+
+    // `M-x yank-pop` after a yank puts the entry before in its place.
+    let mut h = Harness::new(60, 14);
+    h.eval(r#"(begin (kill-new "older") (kill-new "newer"))"#);
+    h.keys("C-y");
+    assert_eq!(h.text(), "newer");
+    by_name(&mut h, "yank-pop");
+    assert_eq!(h.text(), "older");
+
+    // And `M-y` after `M-x yank` does, with no question about which.
+    let mut h = Harness::new(60, 14);
+    h.eval(r#"(begin (kill-new "older") (kill-new "newer"))"#);
+    by_name(&mut h, "yank");
+    assert_eq!(h.text(), "newer");
+    h.keys("M-y");
+    assert_eq!(h.prompt(), "", "nothing is asked");
+    assert_eq!(h.text(), "older");
+}

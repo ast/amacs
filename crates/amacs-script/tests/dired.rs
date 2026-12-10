@@ -816,7 +816,12 @@ fn files_that_are_dragged_can_leave_the_window() {
 
     let (dir, mut h) = setup();
     let root = dir.path();
-    let carried = |h: &mut Harness| h.session.editor_mut().take_drag_payload();
+    let carried = |h: &mut Harness| {
+        h.session
+            .editor_mut()
+            .take_drag_payload()
+            .map(|(_, payload)| payload)
+    };
     assert_eq!(carried(&mut h), None, "nothing is said before anything is");
 
     // Once the file is dragged, the pointer is said to carry it, for the

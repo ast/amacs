@@ -25,7 +25,6 @@ use crate::keymap::{Keymap, Lookup, lookup_in};
 use crate::kill_ring::KillRing;
 use crate::lsp::LspState;
 use crate::minibuffer::MinibufferState;
-use crate::mouse::Mouse;
 use crate::process::ProcessState;
 use crate::script::{ScriptCall, ScriptFn, ScriptState, ScriptTarget, Value};
 use crate::snippet::ActiveSnippet;
@@ -191,7 +190,6 @@ pub struct Editor {
     /// Labels of places to jump to, while the user picks one.
     pub(crate) labels: Option<Labels>,
     /// Where the pointer is and what was last done with it.
-    pub(crate) mouse: Mouse,
     /// The undo history being shown as a tree.
     pub(crate) undo_view: Option<UndoView>,
     /// The rectangle last killed or copied, a string per line.
@@ -219,6 +217,11 @@ pub struct Editor {
     /// tell when a size changes.
     window_sizes: HashMap<WindowId, (BufferId, usize, usize)>,
     this_command: Option<String>,
+    /// How many commands have been started. One that finds more of them
+    /// started at its end than at its start has run another inside it,
+    /// as `M-x` does: that one ends the user's command, when it has run,
+    /// which for a command in Scheme is later.
+    pub(crate) commands_started: u64,
     last_command: Option<String>,
 
     /// Directory that file prompts start in for buffers without a file.
@@ -296,7 +299,6 @@ impl Editor {
             after_visit: None,
             projects_there: Mutex::new(HashMap::new()),
             labels: None,
-            mouse: Mouse::default(),
             undo_view: None,
             killed_rectangle: Vec::new(),
             keep_mark: false,
@@ -312,6 +314,7 @@ impl Editor {
             last_drop_text: String::new(),
             window_sizes: HashMap::new(),
             this_command: None,
+            commands_started: 0,
             last_command: None,
             default_directory: std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/")),
             paren_memo: std::cell::RefCell::new(None),
@@ -421,6 +424,7 @@ impl Editor {
         }
         self.current_prefix = self.prefix_arg.take();
         self.this_command = Some(name.to_owned());
+        self.commands_started += 1;
         self.kill_ring.begin_command();
         self.keep_goal = false;
         self.keep_mark = false;
@@ -458,18 +462,26 @@ impl Editor {
         let tick = self.buffers[buffer].tick();
         let point = self.point();
         self.buffer_mut().begin_command(point);
+        let begun = self.commands_started;
 
         let started = Instant::now();
         let result = run(self);
 
-        self.finish_command(buffer, tick, true);
+        self.finish_command(buffer, tick, Some(begun));
         self.report(result);
         self.note_time("command", name, started.elapsed());
     }
 
-    /// The bookkeeping after a command or script call. `is_command` is false
-    /// for script callbacks, which must not count as the user's last command.
-    pub(crate) fn finish_command(&mut self, buffer: BufferId, tick: u64, is_command: bool) {
+    /// The bookkeeping after a command or script call. `command` is `None`
+    /// for script callbacks, which must not count as the user's last
+    /// command, and for a command the count of commands when it started.
+    pub(crate) fn finish_command(&mut self, buffer: BufferId, tick: u64, command: Option<u64>) {
+        let is_command = command.is_some();
+        // A command that ran another inside it, as the one that takes the
+        // name for `M-x` does, is not one more command of the user: the
+        // inner one has ended the kill and the yank that were before, and
+        // what it killed or yanked is what the next command follows.
+        let outermost = command == Some(self.commands_started);
         const SELF_INSERT: &str = "self-insert-command";
         let amalgamate = self.this_command.as_deref() == Some(SELF_INSERT)
             && self.last_command.as_deref() == Some(SELF_INSERT);
@@ -490,10 +502,10 @@ impl Editor {
         // A hook or a timer that runs between two commands does not end
         // the kill that came before, nor the yank that `M-y` follows, and
         // is not itself what the next command follows.
-        if is_command {
+        if outermost {
             self.kill_ring.end_command();
             self.schedule_primary();
-        } else {
+        } else if !is_command {
             self.kill_ring.end_callback();
         }
         self.configure_kill_ring();
@@ -841,13 +853,15 @@ impl Editor {
     /// Runs `body` with the bookkeeping of a command called `name`.
     fn execute_with(&mut self, name: &str, body: impl FnOnce(&mut Editor) -> CmdResult) {
         self.this_command = Some(name.to_owned());
+        self.commands_started += 1;
         self.kill_ring.begin_command();
         let buffer = self.window().buffer;
         let tick = self.buffers[buffer].tick();
         let point = self.point();
         self.buffer_mut().begin_command(point);
+        let begun = self.commands_started;
         let result = body(self);
-        self.finish_command(buffer, tick, true);
+        self.finish_command(buffer, tick, Some(begun));
         self.report(result);
     }
 

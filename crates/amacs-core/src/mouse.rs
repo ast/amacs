@@ -11,9 +11,12 @@ use amacs_text::Text;
 use crate::buffer::BufferId;
 use crate::editor::Editor;
 use crate::error::{CmdError, CmdResult};
+use crate::frame::FrameId;
 use crate::window::WindowId;
 
-/// Where the pointer is and what was last done with it.
+/// Where the pointer of a frame is and what was last done with it. Each
+/// frame has its own: they are the pointers of different screens, or of
+/// one that is over one window at a time.
 pub(crate) struct Mouse {
     /// The cell of the frame that the pointer was last known to be at.
     cell: (u16, u16),
@@ -89,9 +92,9 @@ impl Editor {
                 mods,
                 clicks,
             } => {
-                self.mouse.press = None;
-                self.mouse.cell = (col, row);
-                self.mouse.mods = mods;
+                self.frame_mut().mouse.press = None;
+                self.frame_mut().mouse.cell = (col, row);
+                self.frame_mut().mouse.mods = mods;
                 if self.in_minibuffer() || self.key_prompt.is_some() {
                     return;
                 }
@@ -104,7 +107,7 @@ impl Editor {
                 // window's buffer say what it does.
                 self.frame_mut().selected = id;
                 let pos = self.position_at(id, row, col);
-                self.mouse.press = Some(Press {
+                self.frame_mut().mouse.press = Some(Press {
                     button,
                     clicks,
                     window: id,
@@ -134,25 +137,25 @@ impl Editor {
                     self.export_primary();
                 }
                 if !found {
-                    self.mouse.press = None;
+                    self.frame_mut().mouse.press = None;
                 }
             }
             MouseEvent::Drag { col, row, mods } => {
-                self.mouse.cell = (col, row);
-                self.mouse.mods = mods;
+                self.frame_mut().mouse.cell = (col, row);
+                self.frame_mut().mouse.mods = mods;
                 let Some(button) = self.held_button() else {
                     return;
                 };
-                if let Some(press) = &mut self.mouse.press {
+                if let Some(press) = &mut self.frame_mut().mouse.press {
                     press.moved = true;
                 }
                 self.run_mouse_key(Key::named(NamedKey::MotionMouse(button)));
             }
             MouseEvent::Release { col, row, mods } => {
-                self.mouse.cell = (col, row);
-                self.mouse.mods = mods;
+                self.frame_mut().mouse.cell = (col, row);
+                self.frame_mut().mouse.mods = mods;
                 if let Some(button) = self.held_button()
-                    && let Some(press) = &mut self.mouse.press
+                    && let Some(press) = &mut self.frame_mut().mouse.press
                 {
                     press.held = false;
                     if press.moved {
@@ -171,7 +174,7 @@ impl Editor {
                 if self.held_button().is_some() {
                     self.run_mouse_key(Key::named(NamedKey::DragOut));
                 }
-                self.mouse.press = None;
+                self.frame_mut().mouse.press = None;
                 self.set_drag_payload(None);
             }
         }
@@ -189,8 +192,8 @@ impl Editor {
             return;
         };
         self.relayout();
-        self.mouse.cell = (col, row);
-        self.mouse.mods = Mods::empty();
+        self.frame_mut().mouse.cell = (col, row);
+        self.frame_mut().mouse.mods = Mods::empty();
         if self.in_minibuffer() || self.key_prompt.is_some() {
             return;
         }
@@ -242,14 +245,16 @@ impl Editor {
     fn drop_on(&mut self, col: u16, row: u16, key: NamedKey, keep: impl FnOnce(&mut Self)) {
         self.end_drop_hover();
         self.relayout();
-        self.mouse.press = None;
-        self.mouse.cell = (col, row);
-        self.mouse.mods = Mods::empty();
+        self.frame_mut().mouse.press = None;
+        self.frame_mut().mouse.cell = (col, row);
+        self.frame_mut().mouse.mods = Mods::empty();
         if self.in_minibuffer() || self.key_prompt.is_some() {
             self.message("Nothing can be dropped while a question is open");
             return;
         }
         let Some((id, _, _)) = self.window_at(col, row) else {
+            // A mode line, or the row under the windows.
+            self.message("Nothing can be dropped here");
             return;
         };
         self.frame_mut().echo = None;
@@ -274,30 +279,40 @@ impl Editor {
     /// frontend to hand to another program if the pointer leaves the frame.
     /// It carries nothing again when the button is let go.
     pub fn set_drag_payload(&mut self, payload: Option<DragPayload>) {
-        if self.mouse.carried != payload {
-            self.mouse.carried = payload;
-            self.mouse.carried_changed = true;
+        let mouse = &mut self.frame_mut().mouse;
+        if mouse.carried != payload {
+            mouse.carried = payload;
+            mouse.carried_changed = true;
         }
     }
 
-    /// What the pointer carries now, if that is other than at the last
-    /// call: for whoever tells the frontend.
-    pub fn take_drag_payload(&mut self) -> Option<Option<DragPayload>> {
-        std::mem::take(&mut self.mouse.carried_changed).then(|| self.mouse.carried.clone())
+    /// A frame whose pointer carries something other than when this was
+    /// last asked of it, and what it carries now: for whoever tells the
+    /// frontend of that frame. `None` when there is no such frame left.
+    pub fn take_drag_payload(&mut self) -> Option<(FrameId, Option<DragPayload>)> {
+        self.frames.iter_mut().find_map(|(id, frame)| {
+            std::mem::take(&mut frame.mouse.carried_changed)
+                .then(|| (id, frame.mouse.carried.clone()))
+        })
     }
 
     /// The button that is down, if what it was pressed on is still there:
     /// the window may be gone since, or show another buffer, or a prompt
     /// may have come up.
     fn held_button(&mut self) -> Option<u8> {
-        let press = self.mouse.press.as_ref().filter(|press| press.held)?;
+        let press = self
+            .frame()
+            .mouse
+            .press
+            .as_ref()
+            .filter(|press| press.held)?;
         let stale = !self.frame().layout.leaves().contains(&press.window)
             || self.windows[press.window].buffer != press.buffer
             || self.selected() != press.window
             || self.in_minibuffer()
             || self.key_prompt.is_some();
         if stale {
-            self.mouse.press = None;
+            self.frame_mut().mouse.press = None;
             return None;
         }
         Some(press.button)
@@ -319,14 +334,14 @@ impl Editor {
     /// The window that the pointer is in and the position in its buffer of
     /// the char that the pointer is at.
     pub fn mouse_position(&self) -> Option<(WindowId, usize)> {
-        let (col, row) = self.mouse.cell;
+        let (col, row) = self.frame().mouse.cell;
         let (id, row, col) = self.window_at(col, row)?;
         Some((id, self.position_at(id, row, col)))
     }
 
     /// The window and the position at which a button was last pressed.
     pub fn mouse_press_position(&self) -> Option<(WindowId, usize)> {
-        let press = self.mouse.press.as_ref()?;
+        let press = self.frame().mouse.press.as_ref()?;
         self.windows
             .contains_key(press.window)
             .then_some((press.window, press.pos))
@@ -334,12 +349,13 @@ impl Editor {
 
     /// The modifiers held when the pointer last did something.
     pub fn mouse_modifiers(&self) -> Mods {
-        self.mouse.mods
+        self.frame().mouse.mods
     }
 
     fn press(&mut self) -> CmdResult<&mut Press> {
         let window = self.selected();
-        self.mouse
+        self.frame_mut()
+            .mouse
             .press
             .as_mut()
             .filter(|press| press.window == window)
@@ -395,7 +411,7 @@ pub(crate) fn mouse_drag_region(ed: &mut Editor) -> CmdResult {
         let press = ed.press()?;
         (press.window, press.anchor.clone())
     };
-    let (col, row) = ed.mouse.cell;
+    let (col, row) = ed.frame().mouse.cell;
     let rect = ed.windows[window].rect;
     let last = rect.y + rect.h.saturating_sub(2);
     // Beyond the top or the bottom of the window, the text follows.

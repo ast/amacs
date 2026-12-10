@@ -9,6 +9,7 @@ use slotmap::new_key_type;
 use crate::buffer::{Buffer, BufferId};
 use crate::editor::{Editor, InputState};
 use crate::error::{CmdError, CmdResult};
+use crate::mouse::Mouse;
 use crate::redisplay::RedisplayState;
 use crate::window::{Layout, WindowId};
 
@@ -44,6 +45,8 @@ pub(crate) struct Frame {
     /// came over another one, which is selected again when the drag is
     /// gone.
     pub drop_restore: Option<WindowId>,
+    /// The pointer over this frame.
+    pub mouse: Mouse,
 }
 
 impl Editor {
@@ -73,6 +76,7 @@ impl Editor {
             input: InputState::default(),
             program: false,
             drop_restore: None,
+            mouse: Mouse::default(),
             layout: Layout::Leaf(selected),
             selected,
             minibuffer_window,
