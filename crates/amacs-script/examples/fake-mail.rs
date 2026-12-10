@@ -11,6 +11,11 @@
 //! them: the messages that are moved are gone from the inbox. To move the
 //! message with the uid 1 fails. When the message with the uid 2 is marked
 //! as not read, mail comes: a message with the uid 6.
+//!
+//! "send" puts the message into the mailbox "Sent" and "draft" into
+//! "Drafts", where they are listed and shown as they were given, the files
+//! by their names; a message to an address with "refused" in it is not
+//! taken. The message that one answers is marked as answered.
 
 use std::collections::HashMap;
 use std::io::{self, BufRead, Write};
@@ -44,6 +49,11 @@ struct Changes {
     gone: Vec<u64>,
     /// The highest uid of the inbox.
     last: u64,
+    answered: Vec<u64>,
+    /// The messages that were sent and those that were kept as drafts,
+    /// each with its uid: whole messages, as "message" gives them.
+    sent: Vec<Value>,
+    drafts: Vec<Value>,
 }
 
 impl Changes {
@@ -68,7 +78,14 @@ fn mailboxes(account: &str, changes: &Changes) {
         mailbox("Folders", None, false, 0, 0),
         mailbox("Archive", Some("archive"), true, gone, 0),
         mailbox("Trash", Some("trash"), true, 0, 0),
-        mailbox("Sent", Some("sent"), true, 1, 0),
+        mailbox(
+            "Drafts",
+            Some("drafts"),
+            true,
+            changes.drafts.len() as u64,
+            0,
+        ),
+        mailbox("Sent", Some("sent"), true, changes.sent.len() as u64, 0),
         mailbox("Folders/Bills", None, true, 0, 0),
         mailbox(
             "INBOX",
@@ -99,12 +116,58 @@ fn summary(uid: u64, changes: &Changes) -> Value {
     };
     json!({
         "uid": uid, "subject": subject, "from": [sender],
-        "to": [{"address": "me@example.org"}], "cc": [],
+        // The third went to others too.
+        "to": if uid == 3 {
+            json!([{"address": "me@example.org"}, {"name": "Brook", "address": "brook@example.org"}])
+        } else {
+            json!([{"address": "me@example.org"}])
+        },
+        "cc": if uid == 3 { json!([{"address": "dee@example.org"}]) } else { json!([]) },
         // The second day of 2026 and the days after, at noon.
         "date": 1_767_355_200 + uid * 86_400, "size": 1000 * uid,
         "seen": changes.seen.get(&uid).copied().unwrap_or(seen),
         "flagged": changes.flagged.get(&uid).copied().unwrap_or(uid == 4),
-        "answered": uid == 2, "draft": false,
+        "answered": uid == 2 || changes.answered.contains(&uid), "draft": false,
+        "message_id": format!("{uid}@example.org"),
+        "references": if uid == 4 { json!(["2@example.org"]) } else { json!([]) },
+    })
+}
+
+/// A message that the editor wrote, as the program gives one back.
+fn written(params: &Value, uid: u64, draft: bool) -> Value {
+    let people = |key: &str| -> Vec<Value> {
+        params[key]
+            .as_str()
+            .unwrap_or("")
+            .split(',')
+            .map(str::trim)
+            .filter(|person| !person.is_empty())
+            .map(|person| match person.split_once(" <") {
+                Some((name, address)) => {
+                    json!({"name": name, "address": address.trim_end_matches('>')})
+                }
+                None => json!({"address": person}),
+            })
+            .collect()
+    };
+    let files: Vec<Value> = params["attachments"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(|path| {
+            let name = path.rsplit('/').next().unwrap_or(path);
+            json!({"name": name, "kind": "application/octet-stream", "size": 1})
+        })
+        .collect();
+    json!({
+        "uid": uid, "subject": params["subject"], "from": people("from"),
+        "to": people("to"), "cc": people("cc"),
+        "date": 1_767_355_200u64 + 10 * 86_400, "size": 100,
+        "seen": true, "flagged": false, "answered": false, "draft": draft,
+        "message_id": format!("{uid}@example.org"),
+        "references": params.get("references").cloned().unwrap_or(json!([])),
+        "text": params["text"], "html": false, "attachments": files,
     })
 }
 
@@ -181,7 +244,56 @@ fn main() {
                     "more": uids.last() > there.first(),
                 }))
             }
+            "messages" if params["mailbox"] == "Sent" || params["mailbox"] == "Drafts" => {
+                let kept = if params["mailbox"] == "Sent" {
+                    &changes.sent
+                } else {
+                    &changes.drafts
+                };
+                let listed: Vec<&Value> = kept.iter().rev().collect();
+                Ok(json!({"messages": listed, "total": kept.len(), "more": false}))
+            }
             "messages" => Ok(json!({"messages": [], "total": 0, "more": false})),
+            "send"
+                if params["to"]
+                    .as_str()
+                    .is_some_and(|to| to.contains("refused")) =>
+            {
+                Err(
+                    "The mail server 127.0.0.1 did not take mail to the address: 550 nobody"
+                        .to_owned(),
+                )
+            }
+            "send" => {
+                let uid = 100 + changes.sent.len() as u64;
+                changes.sent.push(written(params, uid, false));
+                if let Some(answered) = params["answers"]["uid"].as_u64() {
+                    changes.answered.push(answered);
+                }
+                mailboxes(account, &changes);
+                Ok(json!({"message_id": format!("{uid}@example.org"), "note": null}))
+            }
+            "draft" => {
+                let uid = 200 + changes.drafts.len() as u64;
+                changes.drafts.push(written(params, uid, true));
+                mailboxes(account, &changes);
+                Ok(Value::Null)
+            }
+            "move" if params["mailbox"] == "Drafts" => {
+                let gone = uids_of(params);
+                changes
+                    .drafts
+                    .retain(|draft| !gone.contains(&draft["uid"].as_u64().unwrap_or(0)));
+                mailboxes(account, &changes);
+                Ok(Value::Null)
+            }
+            "message" if params["mailbox"] == "Sent" || params["mailbox"] == "Drafts" => changes
+                .sent
+                .iter()
+                .chain(&changes.drafts)
+                .find(|message| message["uid"] == params["uid"])
+                .cloned()
+                .ok_or_else(|| "The message is not in the mailbox any more.".to_owned()),
             "flag" => {
                 let uids = uids_of(params);
                 for uid in &uids {
@@ -222,6 +334,9 @@ fn main() {
                         _ => "The text of the message.",
                     });
                     message["html"] = json!(false);
+                    if uid == 3 {
+                        message["file"] = json!("/tmp/fake-mail/3.eml");
+                    }
                     message["attachments"] = if uid == 3 {
                         json!([{"name": "report.pdf", "kind": "application/pdf", "size": 2048}])
                     } else {

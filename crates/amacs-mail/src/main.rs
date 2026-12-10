@@ -13,11 +13,13 @@
 //! All of it is one thread: the waiting is for servers, not for work.
 
 mod cache;
+mod compose;
 mod connect;
 mod names;
 mod parse;
 mod protocol;
 mod session;
+mod smtp;
 #[cfg(test)]
 mod testserver;
 
@@ -30,8 +32,8 @@ use tokio::sync::Mutex;
 
 use cache::Cache;
 use protocol::{
-    AccountOnly, FlagParams, MessageParams, MessagesParams, MoveParams, Output, Request,
-    StartParams, State, log,
+    AccountOnly, FlagParams, MessageParams, MessagesParams, MoveParams, OutgoingParams, Output,
+    Request, StartParams, State, log,
 };
 use session::Account;
 
@@ -128,7 +130,13 @@ async fn dispatch(app: &Arc<App>, request: &Request) -> Result<Value, String> {
             let params: FlagParams = request.params()?;
             let account = app.account(&params.account).await?;
             account
-                .flag(&params.mailbox, &params.uids, params.seen, params.flagged)
+                .flag(
+                    &params.mailbox,
+                    &params.uids,
+                    params.seen,
+                    params.flagged,
+                    params.answered,
+                )
                 .await?;
             // How many are not read has changed.
             if params.seen.is_some() {
@@ -145,6 +153,24 @@ async fn dispatch(app: &Arc<App>, request: &Request) -> Result<Value, String> {
                 .await?;
             app.out
                 .mailboxes(&params.account, &account.mailboxes().await?);
+            Ok(Value::Null)
+        }
+        "send" => {
+            let params: OutgoingParams = request.params()?;
+            let account = app.account(&params.account).await?;
+            let (message_id, note) = account.send(&params).await?;
+            if let Ok(mailboxes) = account.mailboxes().await {
+                app.out.mailboxes(&params.account, &mailboxes);
+            }
+            Ok(json!({"message_id": message_id, "note": note}))
+        }
+        "draft" => {
+            let params: OutgoingParams = request.params()?;
+            let account = app.account(&params.account).await?;
+            account.draft(&params).await?;
+            if let Ok(mailboxes) = account.mailboxes().await {
+                app.out.mailboxes(&params.account, &mailboxes);
+            }
             Ok(Value::Null)
         }
         "message" => {

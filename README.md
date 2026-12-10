@@ -1193,9 +1193,11 @@ newest first, and `RET` there shows one and marks it as read. The keys of
 a list are those of mu4e: `!` and `u` mark the message of the line, or
 those of the region, as read and not read, `+` and `-` put a star on and
 take it off, and `r`, `d`, `S` and `m` move them to the archive, the
-trash, the spam or a mailbox that is asked for. Mail that
-comes is said in the echo area and by the desktop. Writing mail is not
-there yet.
+trash, the spam or a mailbox that is asked for. Mail that comes is said in
+the echo area and by the desktop. `C` writes a message, `R` answers one,
+`W` answers all that it went to and `F` sends it on, in a buffer with the
+header above the text; `C-c C-c` sends it, `C-c C-a` adds a file and `C-c
+C-d` keeps it as a draft.
 
 The accounts are an option, with the server of each. For a bridge on this
 computer, as Proton Mail has:
@@ -1204,6 +1206,8 @@ computer, as Proton Mail has:
 (set-option! 'mail-accounts
   '(((address "me@example.org")
      (imap "127.0.0.1" 1143 starttls)
+     (smtp "127.0.0.1" 1025 starttls)
+     (save-sent #f)
      (secret "protonmail-bridge")
      (certificate "47:CF:28:...:09:CA"))))
 ```
@@ -1212,7 +1216,10 @@ The password is the secret `protonmail-bridge/me@example.org` of the
 password store, and `certificate` names the one certificate that such a
 server may show, by its SHA-256, which `M-x mail` tells when it is missing.
 
-The editor does not speak IMAP itself. A program beside it does,
+`smtp` is the server that takes mail to send, and `(save-sent #f)` is for a
+server that keeps what was sent itself, as Proton does.
+
+The editor does not speak IMAP or SMTP itself. A program beside it does,
 `amacs-mail`, and the two talk in lines of JSON. It keeps the messages that
 it fetched under `~/.cache/amacs/mail`, each a file as it was sent, and
 nothing else. `docs/mail.md` has the setting up at length, the keys and

@@ -65,6 +65,19 @@ pub enum Security {
     None,
 }
 
+/// A server of an account: where it is and how it is spoken to.
+#[derive(Clone, Debug, Deserialize)]
+pub struct ServerParams {
+    pub host: String,
+    pub port: u16,
+    #[serde(default)]
+    pub security: Security,
+}
+
+fn yes() -> bool {
+    true
+}
+
 /// One account of "start": where its mail is and who asks for it. All of
 /// it is the editor's to say, from its options; this program knows of no
 /// server.
@@ -84,6 +97,14 @@ pub struct AccountParams {
     /// the system trusts for the host.
     #[serde(default)]
     pub certificate: Option<String>,
+    /// The server that takes mail to send. Without it the account can only
+    /// read. The name, the password and the certificate are those above.
+    #[serde(default)]
+    pub smtp: Option<ServerParams>,
+    /// Whether a message that was sent is put into the mailbox for what
+    /// was sent. Some servers do that themselves, and then it is twice.
+    #[serde(default = "yes")]
+    pub save_sent: bool,
 }
 
 /// The parameters of "start".
@@ -134,6 +155,9 @@ pub struct FlagParams {
     /// Whether they are starred.
     #[serde(default)]
     pub flagged: Option<bool>,
+    /// Whether they are answered.
+    #[serde(default)]
+    pub answered: Option<bool>,
 }
 
 /// The parameters of "move".
@@ -144,6 +168,44 @@ pub struct MoveParams {
     pub uids: Vec<u32>,
     /// The mailbox that they go to, by its id.
     pub to: String,
+}
+
+/// The parameters of "send" and "draft": a message as it is written.
+#[derive(Clone, Debug, Deserialize)]
+pub struct OutgoingParams {
+    pub account: String,
+    /// Who it is from, as a header has it: `Name <address>`.
+    pub from: String,
+    /// Who it is to, as headers have them, with commas between.
+    #[serde(default)]
+    pub to: String,
+    #[serde(default)]
+    pub cc: String,
+    #[serde(default)]
+    pub bcc: String,
+    #[serde(default)]
+    pub subject: String,
+    #[serde(default)]
+    pub text: String,
+    /// The id of the message that it answers.
+    #[serde(default)]
+    pub in_reply_to: Option<String>,
+    /// The ids of the talk that it is in, the first first.
+    #[serde(default)]
+    pub references: Vec<String>,
+    /// Files to send with it, by their paths.
+    #[serde(default)]
+    pub attachments: Vec<String>,
+    /// The message that it answers, to mark as answered when it is sent.
+    #[serde(default)]
+    pub answers: Option<Answered>,
+}
+
+/// A message of a mailbox that another answers.
+#[derive(Clone, Debug, Deserialize)]
+pub struct Answered {
+    pub mailbox: String,
+    pub uid: u32,
 }
 
 /// What an account is doing, as the "account" event tells it.
@@ -199,6 +261,9 @@ pub struct Summary {
     pub flagged: bool,
     pub answered: bool,
     pub draft: bool,
+    /// Who an answer goes to, if that is not who it is from.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub reply_to: Vec<Person>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub message_id: Option<String>,
     /// The ids of the messages that it answers, the first of the talk

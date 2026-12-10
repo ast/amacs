@@ -38,8 +38,9 @@ fn files_dropped_on_a_listing_are_copied_into_its_directory() {
     h.eval("(set-option! 'dired-confirm-drop #f)");
     h.eval(&format!("(dired-open {:?})", to.display().to_string()));
     drop_at(&mut h, 5, 3, &[&file]);
-    h.wait_until(|_| to.join("a.txt").exists());
-    assert_eq!(std::fs::read_to_string(to.join("a.txt")).unwrap(), "a\n");
+    // Until it is there whole: a file that is being copied is there, and
+    // empty, before it has what it gets.
+    h.wait_until(|_| std::fs::read_to_string(to.join("a.txt")).is_ok_and(|text| text == "a\n"));
     assert!(file.exists(), "dropped files are copied, not moved");
 }
 

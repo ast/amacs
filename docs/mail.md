@@ -8,8 +8,10 @@ what the keys do, and how the two programs talk, for whoever changes either.
 
 It reads mail, marks messages as read or not and with a star, and moves
 them: to the archive, the trash, the spam or a mailbox that is asked for.
-It tells of mail that comes. Writing and sending, HTML, the files of a
-message, threads and searching are not there yet; `TODO.md` has the order.
+It tells of mail that comes. Mail is written in a buffer and sent, as a new
+message, an answer, or a message sent on, with files, and can be kept as a
+draft. HTML, the files of a message that came, threads and searching are
+not there yet; `TODO.md` has the order.
 
 ## Setting up
 
@@ -25,6 +27,8 @@ of no server by itself:
   '(((address "me@example.org")
      (name "My Name")
      (imap "127.0.0.1" 1143 starttls)
+     (smtp "127.0.0.1" 1025 starttls)
+     (save-sent #f)
      (secret "protonmail-bridge")
      (certificate "47:CF:28:...:09:CA"))))
 ```
@@ -32,8 +36,10 @@ of no server by itself:
 | Name | |
 |---|---|
 | `address` | The address of the account, which is its name here |
-| `name` | Your name, for mail that you write (not used yet) |
+| `name` | Your name, for mail that you write |
 | `imap` | The host, the port, and how the connection is kept from others: `starttls`, `tls` (from the first byte, as on port 993) or `none` |
+| `smtp` | The same for the server that takes mail to send. An account without it can only read |
+| `save-sent` | `#f` for a server that puts what was sent with the sent mail itself. Without it the program does that, and with such a server the message would be there twice |
 | `user` | The name to log in with, if it is not the address |
 | `secret` | The host that the password is kept under |
 | `certificate` | The SHA-256 of the server's certificate, for a server that made its own |
@@ -56,9 +62,11 @@ the account says so and is to be changed. `openssl s_client -connect
 every program does.
 
 **Proton Mail** is read through its bridge, which serves IMAP on
-127.0.0.1:1143 with STARTTLS and a certificate of its own, and has a
-password of its own for each account (`protonmail-bridge --cli`, `info`).
-Two accounts of the bridge are two accounts here, with the same `imap`.
+127.0.0.1:1143 and SMTP on 127.0.0.1:1025, both with STARTTLS and the same
+certificate of its own, and has a password of its own for each account
+(`protonmail-bridge --cli`, `info`). Two accounts of the bridge are two
+accounts here, with the same `imap` and `smtp`. Proton keeps what is sent,
+so they have `(save-sent #f)`.
 
 **Other options.** `mail-mark-read`: whether a message that is shown is
 marked as read on the server, which it is unless this is `#f`.
@@ -104,6 +112,10 @@ In a list of messages:
 | `>` | List earlier messages |
 | `g` | Ask the server for the newest messages again |
 | `j` | Go to a mailbox of the account that is asked for |
+| `C` | Write a new message |
+| `R`, `W` | Answer the message; answer all that it went to |
+| `F` | Send the message on |
+| `E` | Go on with a draft |
 | `!`, `u` | Mark as read, as not read |
 | `+`, `-` | Put a star on, take it off |
 | `r`, `d`, `S` | Move to the archive, the trash, the spam |
@@ -122,8 +134,54 @@ In a message:
 | `SPC`, `DEL` | A screen on, a screen back |
 | `u` | Mark as not read |
 | `+`, `-`, `r`, `d`, `S`, `m`, `j` | As in the list, for this message; after a move the next one is shown |
+| `C`, `R`, `W`, `F` | As in the list, for this message |
 
 A message that is shown is marked as read.
+
+In a message that is being written:
+
+| Key | |
+|---|---|
+| `C-c C-c` | Send it |
+| `C-c C-d` | Keep it as a draft, in the mailbox for drafts |
+| `C-c C-a` | Ask for a file to send with it |
+| `C-c C-k` | Give it up |
+
+## Writing
+
+A message is written as Emacs writes one: the lines of the header, a line
+that says where the text starts, and the text.
+
+```
+From: My Name <me@example.org>
+To: Ada <ada@example.org>, brook@example.org
+Cc:
+Bcc:
+Subject: Tea
+Attach: ~/report.pdf
+--text follows this line--
+Will you come?
+```
+
+- Who it is from says which account sends it: change the line to send from
+  another of your accounts.
+- `To`, `Cc` and `Bcc` take addresses with commas between, with or without
+  names. Who is after `Bcc` gets the message and is not named in it.
+- A file is a line `Attach:` with its name. `C-c C-a` writes one; so can
+  you, and deleting the line takes the file off.
+- An answer (`R`) is to who the message asks answers to go to, or else to
+  who it is from. Its text is under yours, each line after `> `, and the
+  message that is answered is marked as answered when yours is sent. `W`
+  also gives a copy to the others that the message went to, without you.
+- A message that is sent on (`F`) has the text of the other under a line.
+  If the other has files, it goes with the new one as a file itself, so
+  that they are not lost.
+- A draft (`C-c C-d`) is kept on the server, in the mailbox for drafts,
+  and `E` on it there goes on with it. When that is sent, the draft goes
+  to the trash. Who was after `Bcc` and the files are not got back from a
+  draft.
+- When the server does not take a message, the buffer stays as it is, to
+  be sent again.
 
 ## How the two programs talk
 
@@ -144,11 +202,14 @@ the editor puts in `*Messages*`. The end of its input ends it.
 | `mailboxes` | `account` | Ask the server again: a `mailboxes` event follows |
 | `messages` | `account`, `mailbox`, `count`?, `before`? | The newest messages of a mailbox, or those before the one with the uid `before`. The result has `messages`, the newest first, `total`, and `more`, whether there are earlier ones |
 | `message` | `account`, `mailbox`, `uid` | One message with its text |
-| `flag` | `account`, `mailbox`, `uids`, `seen`?, `flagged`? | Say of messages that they are read or not, starred or not. What is left out stays. With `seen`, a `mailboxes` event follows |
+| `flag` | `account`, `mailbox`, `uids`, `seen`?, `flagged`?, `answered`? | Say of messages that they are read or not, starred or not, answered or not. What is left out stays. With `seen`, a `mailboxes` event follows |
+| `send` | `account`, `from`, `to`, `cc`?, `bcc`?, `subject`, `text`, `attachments`?, `in_reply_to`?, `references`?, `answers`? | Send a message. `from`, `to`, `cc` and `bcc` are as a header has them; `attachments` are paths; `answers` is the `mailbox` and `uid` of the message that it answers, which is then marked. The result has `message_id` and `note`: what did not go well after the message was sent, or null |
+| `draft` | as `send` | Put the message into the mailbox for drafts. It needs nobody that it is to |
 | `move` | `account`, `mailbox`, `uids`, `to` | Move messages to the mailbox with the id `to`. A `mailboxes` event follows |
 
 An account of `start`: `address`, `host`, `port`, `security` (`starttls`,
-`tls` or `none`), `user`, `password`, and `certificate` or null.
+`tls` or `none`), `user`, `password`, `certificate` or null, `smtp` (`host`,
+`port`, `security`) or null, and `save_sent`, true unless said.
 
 | Event | Fields | |
 |---|---|---|
@@ -165,8 +226,9 @@ whether it holds messages; `messages` and `unseen`.
 A message of a list: `uid`, `subject`, `from`, `to` and `cc` (each a list
 of `name`? and `address`), `date` (seconds since 1970: when it says that it
 was written, or else when the server got it), `size`, `seen`, `flagged`,
-`answered`, `draft`, `message_id`, and `references`, the ids of the
-messages that it answers, the first of the talk first.
+`answered`, `draft`, `reply_to` (who an answer goes to, if the message
+says), `message_id`, and `references`, the ids of the messages that it
+answers, the first of the talk first.
 
 A whole message has the same, and `text`, `html` (whether it has a part in
 HTML: of a message that is HTML only, `text` is the text of that),
@@ -195,4 +257,17 @@ Some finer points of what `amacs-mail` does:
   validity is removed when the mailbox is opened.
 - The names of mailboxes are decoded from IMAP's UTF-7 for `name` and
   `path`; `id` is as the server wrote it.
+- A message is sent on a connection of its own, made for it: SMTP with a
+  login by name and password (`AUTH PLAIN`), and never without TLS unless
+  the account says `none`. The certificate that the account names is
+  believed there too. What the server is told of this computer is
+  `[127.0.0.1]`, and the id of a message is made from the time and ends in
+  the domain of the address that it is from: the name of the computer is
+  in neither.
+- Who is after `Bcc` is told to the server and not written into the
+  message; a draft keeps them.
+- After the server has taken a message, what follows cannot fail the
+  sending: if the copy for the sent mail or the mark on the answered
+  message does not work, the result says so in `note`, and the editor
+  says it. The message is not sent again for that.
 - Requests run beside each other; those of one account take their turns.

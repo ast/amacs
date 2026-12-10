@@ -496,11 +496,15 @@
 ;;   '(((address "me@example.org")
 ;;      (name "My Name")
 ;;      (imap "127.0.0.1" 1143 starttls)
+;;      (smtp "127.0.0.1" 1025 starttls)
+;;      ;; The service behind the bridge keeps what is sent itself.
+;;      (save-sent #f)
 ;;      (secret "protonmail-bridge")
 ;;      (certificate "00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF"))
 ;;     ((address "me@work.example.com")
 ;;      (name "My Name")
 ;;      (imap "imap.work.example.com" 993 tls)
+;;      (smtp "smtp.work.example.com" 587 starttls)
 ;;      (user "my-login")
 ;;      (secret "imap.work.example.com"))))
 

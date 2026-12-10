@@ -167,7 +167,9 @@ name = "amacs-mail"
 version = "0.1.0"
 dependencies = [
  "async-imap",
+ "base64 0.22.1",
  "futures-util",
+ "mail-builder",
  "mail-parser",
  "rustls",
  "rustls-native-certs",
@@ -2947,6 +2949,16 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "mail-builder"
+version = "2.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "aca3ad941e4c466402151719d6b4cea4bdfcb212b11e5970afa75e7d28c6502a"
+dependencies = [
+ "encodify",
+ "web-time",
 ]
 
 [[package]]

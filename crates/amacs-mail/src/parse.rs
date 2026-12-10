@@ -72,6 +72,7 @@ fn summary_of(
         flagged: flags.flagged,
         answered: flags.answered,
         draft: flags.draft,
+        reply_to: people(message.reply_to()),
         message_id: message.message_id().map(ToOwned::to_owned),
         references,
     }
@@ -96,6 +97,7 @@ pub fn summary(header: &[u8], uid: u32, size: u32, flags: Flags, received: i64) 
             flagged: flags.flagged,
             answered: flags.answered,
             draft: flags.draft,
+            reply_to: Vec::new(),
             message_id: None,
             references: Vec::new(),
         },

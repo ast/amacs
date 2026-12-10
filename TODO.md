@@ -167,15 +167,18 @@ the ones that are still not there, the ones that need the core first.
 
 ## Mail (`runtime/lib/mail.scm`, `crates/amacs-mail`)
 
-Reading is done, and marking and moving messages, and telling of mail
-that comes to the inbox. Reading was tried with the Proton bridge by hand;
-marking and moving only with the server of the tests. What follows, in
-this order:
+Reading is done, and marking and moving messages, telling of mail that
+comes to the inbox, and writing: new messages, answers, messages sent on,
+files and drafts. Reading was tried with the Proton bridge by hand;
+marking, moving and sending only with the server of the tests. What
+follows, in this order:
 
 - How many are not read, on the mode line of every buffer: there is no
   place there yet for what is not of the buffer.
-- Write: a buffer to write in, send by SMTP (the bridge has it on port
-  1025), answer, forward, files, drafts.
+- Of writing: a signature, names of people to choose from when an address
+  is typed, the header in its own colours, a question before a message
+  that was changed is given up, and who was hidden and the files got back
+  from a draft.
 - HTML with the layout that feeds have, the files of a message saved and
   opened, pictures, threads (on the client: the bridge has no THREAD),
   search.

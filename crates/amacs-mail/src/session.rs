@@ -23,7 +23,10 @@ use crate::cache::Cache;
 use crate::connect::{Stream, Tls, dial, starts_secure};
 use crate::names;
 use crate::parse::{self, Flags};
-use crate::protocol::{AccountParams, MailboxInfo, Message, Output, Security, Summary, log};
+use crate::protocol::{
+    AccountParams, MailboxInfo, Message, OutgoingParams, Output, Security, Summary, log,
+};
+use crate::{compose, smtp};
 
 /// How many messages a list has when the editor names no number, and how
 /// many it may ask for at once.
@@ -434,6 +437,7 @@ impl Account {
         uids: &[u32],
         seen: Option<bool>,
         flagged: Option<bool>,
+        answered: Option<bool>,
     ) -> Result<(), String> {
         if uids.is_empty() {
             return Ok(());
@@ -441,7 +445,11 @@ impl Account {
         let set = uid_set(uids);
         self.with("The messages cannot be marked", async |session| {
             session.select(mailbox).await?;
-            for (change, flag) in [(seen, "\\Seen"), (flagged, "\\Flagged")] {
+            for (change, flag) in [
+                (seen, "\\Seen"),
+                (flagged, "\\Flagged"),
+                (answered, "\\Answered"),
+            ] {
                 let Some(on) = change else { continue };
                 // Silent: the server need not say back what was asked.
                 let query = format!("{}FLAGS.SILENT ({flag})", if on { '+' } else { '-' });
@@ -489,6 +497,92 @@ impl Account {
         } else {
             Err("The mail server cannot move messages: it has neither MOVE nor UIDPLUS.".to_owned())
         }
+    }
+
+    /// The mailbox that the server says is for something, by its id.
+    async fn mailbox_for(&self, wanted: &'static str) -> Result<Option<String>, String> {
+        self.with("The mailboxes cannot be listed", async |session| {
+            let names: Vec<_> = session
+                .list(Some(""), Some("*"))
+                .await?
+                .try_collect()
+                .await?;
+            Ok(names
+                .iter()
+                .find(|name| role(name.name(), name.attributes()) == Some(wanted))
+                .map(|name| name.name().to_owned()))
+        })
+        .await
+    }
+
+    /// Puts a message into a mailbox, with flags.
+    async fn append(&self, mailbox: &str, flags: &str, raw: &[u8]) -> Result<(), String> {
+        self.with(
+            "The message cannot be put into the mailbox",
+            async |session| session.append(mailbox, Some(flags), None, raw).await,
+        )
+        .await
+    }
+
+    /// Sends a message: hands it to the server that takes mail, then puts
+    /// it with what was sent, and marks the message that it answers. The
+    /// result is the id that the message got, and what did not go well
+    /// after it was sent, which is then no reason to send it again.
+    pub async fn send(&self, params: &OutgoingParams) -> Result<(String, Option<String>), String> {
+        let Some(smtp) = &self.params.smtp else {
+            return Err(format!(
+                "The account {} has no server to send with: give it (smtp host port) in mail-accounts.",
+                self.params.address
+            ));
+        };
+        let outgoing = compose::build(params, false)?;
+        smtp::send(
+            smtp,
+            &self.tls,
+            &self.params.user,
+            &self.params.password,
+            &outgoing.from,
+            &outgoing.recipients,
+            &outgoing.raw,
+        )
+        .await?;
+        // It is sent. From here a failure is told, and is not one of the
+        // sending.
+        let mut notes = Vec::new();
+        if self.params.save_sent {
+            let kept = match self.mailbox_for("sent").await {
+                Ok(Some(sent)) => self.append(&sent, "(\\Seen)", &outgoing.raw).await,
+                Ok(None) => Err("The server names no mailbox for what was sent.".to_owned()),
+                Err(problem) => Err(problem),
+            };
+            if let Err(problem) = kept {
+                notes.push(format!(
+                    "It was sent, but not put with what was sent. {problem}"
+                ));
+            }
+        }
+        if let Some(answered) = &params.answers
+            && let Err(problem) = self
+                .flag(&answered.mailbox, &[answered.uid], None, None, Some(true))
+                .await
+        {
+            notes.push(problem);
+        }
+        Ok((
+            outgoing.message_id,
+            (!notes.is_empty()).then(|| notes.join(" ")),
+        ))
+    }
+
+    /// Keeps a message that is not finished, in the mailbox for drafts.
+    pub async fn draft(&self, params: &OutgoingParams) -> Result<(), String> {
+        let outgoing = compose::build(params, true)?;
+        let drafts = self
+            .mailbox_for("drafts")
+            .await?
+            .ok_or("The server names no mailbox for drafts.")?;
+        self.append(&drafts, "(\\Draft \\Seen)", &outgoing.raw)
+            .await
     }
 
     /// Waits in the inbox, on a connection of its own, for the server to
@@ -633,7 +727,9 @@ mod tests {
                 seen,
                 [
                     ("Archive", Some("archive"), 0, 0),
+                    ("Drafts", Some("drafts"), 0, 0),
                     ("INBOX", Some("inbox"), 5, 5),
+                    ("Sent", Some("sent"), 0, 0),
                     ("Trash", Some("trash"), 0, 0)
                 ]
             );
@@ -703,11 +799,11 @@ mod tests {
                 server.deliver("INBOX", mail("a@example.org", &format!("Number {n}"), "x"));
             }
             account
-                .flag("INBOX", &[1, 2, 4], Some(true), None)
+                .flag("INBOX", &[1, 2, 4], Some(true), None, None)
                 .await
                 .unwrap();
             account
-                .flag("INBOX", &[2], Some(false), Some(true))
+                .flag("INBOX", &[2], Some(false), Some(true), None)
                 .await
                 .unwrap();
             let state: Vec<_> = server
@@ -780,6 +876,119 @@ mod tests {
         });
     }
 
+    fn outgoing(to: &str) -> OutgoingParams {
+        OutgoingParams {
+            account: "me@example.org".to_owned(),
+            from: "Me <me@example.org>".to_owned(),
+            to: to.to_owned(),
+            cc: String::new(),
+            bcc: "hidden@example.org".to_owned(),
+            subject: "Re: Number 1".to_owned(),
+            text: "Yes.\n.A line that starts with a dot.\n".to_owned(),
+            in_reply_to: None,
+            references: Vec::new(),
+            attachments: Vec::new(),
+            answers: Some(crate::protocol::Answered {
+                mailbox: "INBOX".to_owned(),
+                uid: 1,
+            }),
+        }
+    }
+
+    #[test]
+    fn a_message_is_sent_kept_and_what_it_answers_marked() {
+        with_server(async |server, _| {
+            let account = Account::new(server.account_that_sends().await, None).unwrap();
+            server.deliver("INBOX", mail("ada@example.org", "Number 1", "x"));
+            let (id, note) = account
+                .send(&outgoing("Ada <ada@example.org>"))
+                .await
+                .unwrap();
+            assert!(id.ends_with("@example.org"), "{id}");
+            assert_eq!(note, None);
+            let sent = server.sent();
+            assert_eq!(sent.len(), 1);
+            assert_eq!(sent[0].from, "me@example.org");
+            assert_eq!(sent[0].to, ["ada@example.org", "hidden@example.org"]);
+            // As it was written, the line with the dot too, and without
+            // who was hidden.
+            assert!(
+                sent[0].raw.contains("\r\n.A line that starts with a dot."),
+                "{}",
+                sent[0].raw
+            );
+            assert!(!sent[0].raw.contains("hidden"));
+            // The same message is with what was sent, as read.
+            let kept = server.messages("Sent");
+            assert_eq!(kept.len(), 1);
+            assert!(kept[0].seen);
+            assert_eq!(kept[0].raw, sent[0].raw);
+            assert!(server.messages("INBOX")[0].answered);
+        });
+    }
+
+    #[test]
+    fn what_cannot_be_sent_is_said_and_nothing_is_kept() {
+        with_server(async |server, account| {
+            // An account that only reads.
+            let problem = account
+                .send(&outgoing("ada@example.org"))
+                .await
+                .unwrap_err();
+            assert!(problem.contains("has no server to send with"), "{problem}");
+            let account = Account::new(server.account_that_sends().await, None).unwrap();
+            let problem = account
+                .send(&outgoing("x@refused.example"))
+                .await
+                .unwrap_err();
+            assert!(
+                problem.contains("did not take mail to x@refused.example: 550"),
+                "{problem}"
+            );
+            let mut nobody = outgoing("");
+            nobody.bcc = String::new();
+            let problem = account.send(&nobody).await.unwrap_err();
+            assert!(problem.contains("to nobody"), "{problem}");
+            assert!(server.sent().is_empty());
+            assert!(server.messages("Sent").is_empty());
+            // A wrong password.
+            let mut params = server.account_that_sends().await;
+            params.password = "wrong".to_owned();
+            // The reading side would refuse first: only the sending is tried.
+            let outgoing = compose::build(&outgoing("ada@example.org"), false).unwrap();
+            let tls = Tls::new(&params).unwrap();
+            let problem = smtp::send(
+                params.smtp.as_ref().unwrap(),
+                &tls,
+                &params.user,
+                &params.password,
+                &outgoing.from,
+                &outgoing.recipients,
+                &outgoing.raw,
+            )
+            .await
+            .unwrap_err();
+            assert!(
+                problem.contains("did not let me@example.org in: 535"),
+                "{problem}"
+            );
+        });
+    }
+
+    #[test]
+    fn a_draft_is_kept_in_the_mailbox_for_drafts() {
+        with_server(async |server, account| {
+            let mut unfinished = outgoing("");
+            unfinished.bcc = String::new();
+            account.draft(&unfinished).await.unwrap();
+            let drafts = server.messages("Drafts");
+            assert_eq!(drafts.len(), 1);
+            assert!(drafts[0].draft && drafts[0].seen);
+            assert!(drafts[0].raw.contains("Subject: Re: Number 1"));
+            assert!(server.sent().is_empty());
+        });
+    }
+
     /// Where a test reads what the program would tell the editor.
     #[derive(Clone, Default)]
     struct Lines(Arc<Mutex<Vec<u8>>>);
@@ -842,7 +1051,7 @@ mod tests {
                 (&Value::from(2), &Value::from("New"))
             );
             assert_eq!(events[1]["event"], "mailboxes");
-            assert_eq!(events[1]["mailboxes"][1]["unseen"], 2);
+            assert_eq!(events[1]["mailboxes"][2]["unseen"], 2);
             // It waits again, and tells of the next one too, and only it.
             waits().await;
             server.deliver("INBOX", mail("c@example.org", "Newer", "z"));

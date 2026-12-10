@@ -17,6 +17,16 @@ pub struct Stored {
     pub uid: u32,
     pub seen: bool,
     pub flagged: bool,
+    pub answered: bool,
+    pub draft: bool,
+    pub raw: String,
+}
+
+/// A message that was handed to the server to send.
+#[derive(Clone, Debug)]
+pub struct Sent {
+    pub from: String,
+    pub to: Vec<String>,
     pub raw: String,
 }
 
@@ -28,6 +38,8 @@ struct State {
     commands: Vec<String>,
     /// Whether the server says that it can move messages.
     no_move: bool,
+    /// What was handed over to send.
+    sent: Vec<Sent>,
 }
 
 #[derive(Clone)]
@@ -58,7 +70,7 @@ impl Server {
             news: Arc::new(Notify::new()),
             port: listener.local_addr().unwrap().port(),
         };
-        for name in ["INBOX", "Archive", "Trash"] {
+        for name in ["INBOX", "Archive", "Drafts", "Sent", "Trash"] {
             server
                 .state
                 .lock()
@@ -86,6 +98,8 @@ impl Server {
             user: "me@example.org".to_owned(),
             password: "secret".to_owned(),
             certificate: None,
+            smtp: None,
+            save_sent: true,
         }
     }
 
@@ -99,11 +113,103 @@ impl Server {
             uid,
             seen: false,
             flagged: false,
+            answered: false,
+            draft: false,
             raw,
         });
         drop(state);
         self.news.notify_waiters();
         uid
+    }
+
+    /// The account with a server to send with too: this one's other port.
+    pub async fn account_that_sends(&self) -> AccountParams {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = self.clone();
+        tokio::task::spawn_local(async move {
+            while let Ok((stream, _)) = listener.accept().await {
+                let server = server.clone();
+                tokio::task::spawn_local(async move { server.take_mail(stream).await });
+            }
+        });
+        AccountParams {
+            smtp: Some(crate::protocol::ServerParams {
+                host: "127.0.0.1".to_owned(),
+                port,
+                security: Security::None,
+            }),
+            ..self.account()
+        }
+    }
+
+    /// What was handed over to send, so far.
+    pub fn sent(&self) -> Vec<Sent> {
+        self.state.lock().unwrap().sent.clone()
+    }
+
+    /// Enough of SMTP to take a message from who logs in rightly. It takes
+    /// none for an address at refused.example.
+    async fn take_mail(self, stream: TcpStream) {
+        use base64::Engine as _;
+        let (read, mut write) = stream.into_split();
+        let mut lines = BufReader::new(read).lines();
+        let login = base64::engine::general_purpose::STANDARD.encode("\0me@example.org\0secret");
+        let (mut from, mut to) = (String::new(), Vec::new());
+        write.write_all(b"220 ready\r\n").await.unwrap();
+        while let Ok(Some(line)) = lines.next_line().await {
+            let between = |line: &str| {
+                line.split_once('<')
+                    .and_then(|(_, rest)| rest.split_once('>'))
+                    .map(|(address, _)| address.to_owned())
+                    .unwrap_or_default()
+            };
+            let answer = if line.starts_with("EHLO") {
+                "250-hello\r\n250-8BITMIME\r\n250 AUTH PLAIN LOGIN\r\n".to_owned()
+            } else if let Some(given) = line.strip_prefix("AUTH PLAIN ") {
+                if given == login {
+                    "235 welcome\r\n"
+                } else {
+                    "535 no\r\n"
+                }
+                .to_owned()
+            } else if line.starts_with("MAIL FROM:") {
+                from = between(&line);
+                "250 ok\r\n".to_owned()
+            } else if line.starts_with("RCPT TO:") {
+                let address = between(&line);
+                if address.ends_with("@refused.example") {
+                    "550 nobody of that name here\r\n".to_owned()
+                } else {
+                    to.push(address);
+                    "250 ok\r\n".to_owned()
+                }
+            } else if line == "DATA" {
+                write.write_all(b"354 go on\r\n").await.unwrap();
+                let mut raw = String::new();
+                while let Ok(Some(line)) = lines.next_line().await {
+                    if line == "." {
+                        break;
+                    }
+                    raw.push_str(line.strip_prefix('.').unwrap_or(&line));
+                    raw.push_str("\r\n");
+                }
+                self.state.lock().unwrap().sent.push(Sent {
+                    from: std::mem::take(&mut from),
+                    to: std::mem::take(&mut to),
+                    raw,
+                });
+                "250 taken\r\n".to_owned()
+            } else if line == "QUIT" {
+                let _ = write.write_all(b"221 bye\r\n").await;
+                return;
+            } else {
+                "500 not known\r\n".to_owned()
+            };
+            if write.write_all(answer.as_bytes()).await.is_err() {
+                return;
+            }
+        }
     }
 
     pub fn without_move(&self) {
@@ -206,6 +312,8 @@ impl Server {
                     for name in self.state.lock().unwrap().mailboxes.keys() {
                         let attribute = match name.as_str() {
                             "Archive" => "\\Archive",
+                            "Drafts" => "\\Drafts",
+                            "Sent" => "\\Sent",
                             "Trash" => "\\Trash",
                             _ => "",
                         };
@@ -278,6 +386,7 @@ impl Server {
                             match *flag {
                                 "(\\Seen)" => message.seen = on,
                                 "(\\Flagged)" => message.flagged = on,
+                                "(\\Answered)" => message.answered = on,
                                 _ => {}
                             }
                         }
@@ -331,6 +440,38 @@ impl Server {
                                 break;
                             }
                         }
+                    }
+                }
+                ["APPEND", name, ..] => {
+                    // The message follows, when the server has said to
+                    // go on: so many bytes as the command says.
+                    let size: usize = command
+                        .rsplit_once('{')
+                        .and_then(|(_, size)| size.trim_end_matches('}').parse().ok())
+                        .unwrap();
+                    write.write_all(b"+ go on\r\n").await.unwrap();
+                    let mut raw = vec![0; size];
+                    let reader = lines.get_mut();
+                    tokio::io::AsyncReadExt::read_exact(reader, &mut raw)
+                        .await
+                        .unwrap();
+                    // The line of the command ends after the message.
+                    let _ = lines.next_line().await;
+                    let mut state = self.state.lock().unwrap();
+                    let uid = state.next_uid;
+                    match state.mailboxes.get_mut(*name) {
+                        Some(messages) => {
+                            messages.push(Stored {
+                                uid,
+                                seen: command.contains("\\Seen"),
+                                flagged: false,
+                                answered: false,
+                                draft: command.contains("\\Draft"),
+                                raw: String::from_utf8(raw).unwrap(),
+                            });
+                            state.next_uid += 1;
+                        }
+                        None => status = "NO no such mailbox".to_owned(),
                     }
                 }
                 ["NOOP"] => {}

@@ -50,12 +50,13 @@ fn the_mailboxes_of_each_account_are_listed_with_what_is_not_read() {
     // Those that the server says the use of come first, under the names
     // that they have here; then the others, each before what is in it.
     assert_eq!(
-        rows(&h, 12),
+        rows(&h, 13),
         [
             "Mail",
             "",
             "me@example.org",
             "   2  Inbox",
+            "      Drafts",
             "      Sent",
             "      Archive",
             "      Trash",
@@ -116,7 +117,7 @@ fn a_mailbox_lists_its_messages_and_earlier_ones_when_asked() {
 
     // A mailbox without messages says so.
     h.keys("q");
-    h.keys("M-< C-n C-n C-n C-n C-n RET");
+    h.keys("M-< C-n C-n C-n C-n C-n C-n RET");
     h.wait_until(|h| h.screen.text().contains("There are no messages here."));
 }
 
@@ -162,7 +163,12 @@ fn a_message_is_shown_with_its_header_and_the_ones_beside_it() {
     h.keys("C-n C-n RET");
     h.wait_until(|h| h.screen.text().contains("File: report.pdf"));
     assert_eq!(
-        h.screen.row(4),
+        h.screen.row(1),
+        "To: me@example.org, Brook <brook@example.org>"
+    );
+    assert_eq!(h.screen.row(2), "Cc: dee@example.org");
+    assert_eq!(
+        h.screen.row(5),
         "File: report.pdf  (application/pdf, 2048 bytes)"
     );
 }
@@ -339,4 +345,193 @@ fn a_mailbox_is_gone_to_by_its_name() {
     h.wait_until(|h| h.mode_line().contains("*mail: me@example.org / Bills*"));
     h.keys("j").type_text("Nowhere").keys("RET");
     h.wait_until(|h| h.echo() == "There is no mailbox Nowhere.");
+}
+
+const SEPARATOR: &str = "--text follows this line--";
+
+#[test]
+fn a_message_is_written_and_sent() {
+    let mut h = harness(&["me@example.org"]);
+    start(&mut h);
+    h.keys("C");
+    assert!(
+        h.mode_line().contains("*mail: new message*"),
+        "{}",
+        h.mode_line()
+    );
+    assert_eq!(
+        rows(&h, 6),
+        [
+            "From: me@example.org",
+            "To:",
+            "Cc:",
+            "Bcc:",
+            "Subject:",
+            SEPARATOR
+        ]
+    );
+    // Point is where the first thing to write goes.
+    assert_eq!(h.screen.cursor(), Some((1, 4)));
+    // A message to nobody is not sent.
+    h.keys("C-c C-c");
+    assert!(
+        h.echo().contains("The message is to nobody"),
+        "{}",
+        h.echo()
+    );
+    h.type_text("Ada <ada@example.org>");
+    h.keys("C-n C-n C-n C-e").type_text("Tea");
+    h.keys("M->").type_text("Will you come?");
+    h.keys("C-c C-c");
+    h.wait_until(|h| h.echo() == "The message is sent.");
+    // The buffer is gone, and the one from before is back.
+    assert!(h.mode_line().contains("*mail*"), "{}", h.mode_line());
+    h.wait_until(|h| h.screen.text().contains("   Sent"));
+    h.keys("j").type_text("Sent").keys("RET");
+    h.wait_until(|h| h.screen.text().contains("Tea"));
+    h.keys("RET");
+    h.wait_until(|h| h.screen.text().contains("Will you come?"));
+    assert_eq!(h.screen.row(0), "From: me@example.org");
+    assert_eq!(h.screen.row(1), "To: Ada <ada@example.org>");
+    assert_eq!(h.screen.row(3), "Subject: Tea");
+}
+
+#[test]
+fn what_the_server_does_not_take_leaves_the_message_to_try_again() {
+    let mut h = harness(&["me@example.org"]);
+    start(&mut h);
+    h.keys("C").type_text("x@refused.example").keys("C-c C-c");
+    h.wait_until(|h| {
+        h.echo()
+            .starts_with("Mail: The mail server 127.0.0.1 did not take mail")
+    });
+    assert!(
+        h.mode_line().contains("*mail: new message*"),
+        "{}",
+        h.mode_line()
+    );
+    assert_eq!(h.screen.row(1), "To: x@refused.example");
+    // A second one beside it has a name of its own, and giving one up
+    // goes back to where it was started.
+    h.keys("C-c C-k");
+    assert_eq!(h.echo(), "The message was not sent.");
+    assert!(h.mode_line().contains("*mail*"), "{}", h.mode_line());
+    // Without the line that ends the header there is no telling them apart.
+    h.keys("C").keys("M-> C-p C-k C-k C-c C-c");
+    assert!(h.echo().contains("is gone"), "{}", h.echo());
+}
+
+#[test]
+fn a_message_is_answered_with_its_text_after_marks() {
+    let mut h = harness(&["me@example.org"]);
+    inbox(&mut h);
+    let t5 = time(&mut h, 5);
+    h.keys("R");
+    h.wait_until(|h| h.mode_line().contains("*mail: new message*"));
+    assert_eq!(
+        rows(&h, 13),
+        [
+            "From: me@example.org",
+            "To: Ada Lovelace <ada@example.org>",
+            "Cc:",
+            "Bcc:",
+            "Subject: Re: Tea on Thursday",
+            SEPARATOR,
+            "",
+            "",
+            &format!("On {t5}, Ada Lovelace wrote:"),
+            "> Hello,",
+            ">",
+            "> Will you come for tea on Thursday?",
+            ">",
+        ]
+    );
+    // Point is at the start of the text, above what is answered.
+    assert_eq!(h.screen.cursor(), Some((6, 0)));
+    h.type_text("Yes.").keys("C-c C-c");
+    h.wait_until(|h| h.echo() == "The message is sent.");
+    // The list is back, and says that the message is answered.
+    h.wait_until(|h| h.mode_line().contains("Mail-List") && h.screen.row(0).starts_with(" r "));
+
+    // An answer to an answer keeps its subject, and names the whole talk.
+    h.keys("M-< C-n R");
+    h.wait_until(|h| h.mode_line().contains("*mail: new message*"));
+    assert_eq!(h.screen.row(4), "Subject: Re: The kettle");
+    assert_eq!(
+        h.eval(
+            "(let ((params (cdr (mail:%mail-compose-request))))
+               (list (json-ref params 'in_reply_to) (json-ref params 'references)
+                     (json-ref (json-ref params 'answers) 'uid)))"
+        ),
+        "(\"4@example.org\" #(\"2@example.org\" \"4@example.org\") 4)"
+    );
+}
+
+#[test]
+fn an_answer_to_all_and_a_message_sent_on() {
+    let mut h = harness(&["me@example.org"]);
+    inbox(&mut h);
+    // To who it is from, with a copy to the others, but not to oneself.
+    h.keys("C-n C-n W");
+    h.wait_until(|h| h.mode_line().contains("*mail: new message*"));
+    assert_eq!(h.screen.row(1), "To: Cy <cy@example.org>");
+    assert_eq!(
+        h.screen.row(2),
+        "Cc: Brook <brook@example.org>, dee@example.org"
+    );
+    h.keys("C-c C-k");
+    // Sent on: its text under a line, and the message itself as a file,
+    // because it has one.
+    h.keys("F");
+    h.wait_until(|h| h.mode_line().contains("*mail: new message*"));
+    let shown = rows(&h, 14);
+    assert_eq!(shown[1], "To:");
+    assert_eq!(
+        shown[4].chars().take(40).collect::<String>(),
+        "Subject: Fwd: The report, with a rather "
+    );
+    assert_eq!(shown[5], "Attach: /tmp/fake-mail/3.eml");
+    assert_eq!(shown[6], SEPARATOR);
+    assert_eq!(shown[9], "---------- Forwarded message ----------");
+    assert_eq!(shown[10], "From: Cy <cy@example.org>");
+    assert_eq!(h.screen.cursor(), Some((1, 4)));
+}
+
+#[test]
+fn a_message_is_kept_as_a_draft_and_gone_on_with() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("notes.txt");
+    std::fs::write(&file, "notes").unwrap();
+    let mut h = harness(&["me@example.org"]);
+    start(&mut h);
+    h.keys("C").keys("C-n C-n C-n C-e").type_text("Later");
+    h.keys("M->").type_text("Not done.");
+    // A file to send with it is a line of the header.
+    h.keys("C-c C-a")
+        .type_text(&file.display().to_string())
+        .keys("RET");
+    h.wait_until(|h| h.screen.text().contains("Attach: "));
+    assert_eq!(h.screen.row(5), format!("Attach: {}", file.display()));
+    assert_eq!(h.screen.row(7), "Not done.");
+    h.keys("C-c C-d");
+    h.wait_until(|h| h.echo() == "The message is kept as a draft.");
+    h.wait_until(|h| h.screen.row(4) == "      Drafts");
+    h.keys("j").type_text("Drafts").keys("RET");
+    h.wait_until(|h| h.screen.text().contains("Later"));
+    // E goes on with it; what is no draft is not gone on with.
+    h.keys("E");
+    h.wait_until(|h| h.mode_line().contains("*mail: new message*"));
+    assert_eq!(h.screen.row(4), "Subject: Later");
+    assert_eq!(h.screen.row(6), "Not done.");
+    h.keys("M-< C-n C-e")
+        .type_text("ada@example.org")
+        .keys("C-c C-c");
+    h.wait_until(|h| h.echo() == "The message is sent.");
+    // The draft is gone from its mailbox.
+    h.keys("g");
+    h.wait_until(|h| h.screen.text().contains("There are no messages here."));
+    h.keys("j").type_text("Inbox").keys("RET");
+    h.wait_until(|h| h.screen.text().contains("Tea on Thursday"));
+    h.keys("E");
+    assert_eq!(h.echo(), "This message is not a draft.");
 }

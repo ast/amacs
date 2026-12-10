@@ -9,7 +9,11 @@ publish.workspace = true
 [dependencies]
 # IMAP over any stream: the connection is made and secured here.
 async-imap = { version = "0.12", default-features = false, features = ["runtime-tokio"] }
+# The login of SMTP is in base64.
+base64 = "0.22"
 futures-util = { version = "0.3", default-features = false }
+# Messages to send, written as the rules of mail say: headers, parts, files.
+mail-builder = { version = "2", default-features = false }
 # Messages as they are sent: headers, parts, charsets.
 mail-parser = { version = "1", features = ["full_encoding"] }
 # The certificates that the system trusts, for a server whose certificate is
