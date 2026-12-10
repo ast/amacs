@@ -517,8 +517,8 @@ is written. A word that is not understood matches nothing."
 (define-major-mode feeds-search-mode special-mode "Feeds"
   "Major mode of the list of entries of feeds: one on each line, the newest
 first, with its date, title, feed and tags. The filter is on the mode
-line. RET shows the entry, b opens it in the browser, r and u mark it read
-and unread, + and - put on and take off a tag, s changes the filter and c
+line. RET shows the entry, b opens it in the browser, ! and u mark it read
+and unread, as in the lists of mail, + and - put on and take off a tag, s changes the filter and c
 sets the default one again, g lists the entries again as the filter lets
 them through now, G fetches the feeds. An entry that is read stays listed
 until g."
@@ -743,7 +743,7 @@ list stays as it is, for C-x w."
 (for-each
  (lambda (binding) (define-key 'feeds-search-mode (car binding) (cadr binding)))
  '(("RET" feeds-show-entry) ("b" feeds-browse) ("y" feeds-copy-link)
-   ("r" feeds-mark-read) ("u" feeds-mark-unread) ("+" feeds-add-tag) ("-" feeds-remove-tag)
+   ("!" feeds-mark-read) ("u" feeds-mark-unread) ("+" feeds-add-tag) ("-" feeds-remove-tag)
    ("s" feeds-set-filter) ("c" feeds-clear-filter) ("g" feeds-redraw) ("G" feeds-fetch)
    ("n" next-line) ("p" previous-line) ("q" feeds-quit)))
 

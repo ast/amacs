@@ -81,38 +81,47 @@ how many messages a list gets at a time, 50.
 
 ## Keys
 
+They are those of mu4e in Emacs where it has a key for the thing, with two
+differences: a key acts at once, on the message of the line or on those of
+the lines of the region, where mu4e marks first and acts on `x`; and not
+read is `u`, because `?` is help in every such buffer here. The lists of
+feeds mark with the same `!` and `u`.
+
 In the list of mailboxes, `*mail*`:
 
 | Key | |
 |---|---|
 | `RET` | Show the messages of the mailbox of the line |
+| `j` | Show the messages of a mailbox that is asked for |
 | `g` | Ask the servers for the mailboxes again |
+| `n`, `p`, `q` | The next line, the one before, leave |
 
 In a list of messages:
 
 | Key | |
 |---|---|
 | `RET` | Show the message of the line |
-| `m` | List earlier messages |
+| `>` | List earlier messages |
 | `g` | Ask the server for the newest messages again |
-| `l` | Go to the list of mailboxes |
-| `r`, `u` | Mark as read, as not read |
-| `*` | Put a star on, or take it off if all have one |
-| `a`, `d`, `!` | Move to the archive, the trash, the spam |
-| `M` | Move to a mailbox that is asked for |
+| `j` | Go to a mailbox of the account that is asked for |
+| `!`, `u` | Mark as read, as not read |
+| `+`, `-` | Put a star on, take it off |
+| `r`, `d`, `S` | Move to the archive, the trash, the spam |
+| `m` | Move to a mailbox that is asked for |
+| `n`, `p`, `q` | The next line, the one before, the list of mailboxes |
 
-The last four rows are for the message of the line, or for those of the
-lines of the region. The archive, the trash and the spam are the mailboxes
-that the server says are for that.
+The archive, the trash and the spam are the mailboxes that the server says
+are for that.
 
 In a message:
 
 | Key | |
 |---|---|
 | `n`, `p` | The message after and before it in the list |
-| `l` | Go back to the list |
+| `q` | Go back to the list |
+| `SPC`, `DEL` | A screen on, a screen back |
 | `u` | Mark as not read |
-| `*`, `a`, `d`, `!`, `M` | As in the list, for this message; after a move the next one is shown |
+| `+`, `-`, `r`, `d`, `S`, `m`, `j` | As in the list, for this message; after a move the next one is shown |
 
 A message that is shown is marked as read.
 

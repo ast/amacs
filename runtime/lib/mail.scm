@@ -13,11 +13,12 @@
 ;;; The program knows of no server: the accounts are the mail-accounts
 ;;; option, and each time it starts it is told them. M-x mail lists the
 ;;; mailboxes of each account; RET on a mailbox lists its messages, and
-;;; RET on a message shows it, which marks it as read. In a list, r and
-;;; u mark messages as read and not read, * stars them, a, d and ! move
-;;; them to the archive, the trash and the spam, and M to a mailbox that is
-;;; asked for: the message of the line, or those of the region. The
-;;; program waits for new mail and tells of it.
+;;; RET on a message shows it, which marks it as read. The keys of a list
+;;; are those of mu4e in Emacs, but that they act at once: ! and u mark
+;;; messages as read and not read, + and - put a star on and take it off,
+;;; r, d and S move them to the archive, the trash and the spam, and m to
+;;; a mailbox that is asked for: the message of the line, or those of the
+;;; region. The program waits for new mail and tells of it.
 ;;;
 ;;; The words that the user sees are in Simplified Technical English.
 
@@ -60,7 +61,7 @@ echo area.")
 Who the mail is from and what it is about are given after them.")
 
 (define-option 'mail-page 50
-  "How many messages of a mailbox are listed at first, and how many more m
+  "How many messages of a mailbox are listed at first, and how many more >
 adds.")
 
 (set-face! 'mail-heading 'fg 'blue 'bold #t)
@@ -498,7 +499,7 @@ adds.")
                (cond [(mail-list-loading? view) "Getting the messages…"]
                      [(null? (mail-list-messages view)) "There are no messages here."]
                      [(mail-list-more? view)
-                      (string-append "There are earlier messages: m shows more. "
+                      (string-append "There are earlier messages: > shows more. "
                                      (number->string (length (mail-list-messages view)))
                                      " of " (number->string (mail-list-total view)) ".")]
                      [else ""])
@@ -511,25 +512,26 @@ adds.")
 (define-major-mode mail-mode special-mode "Mail"
   "Major mode of the list of mailboxes of your mail accounts. Before each
 mailbox is the number of its messages that are not read. RET shows the
-messages of the mailbox of the line, and g asks the servers for the
-mailboxes again.")
+messages of the mailbox of the line, j those of a mailbox that is asked
+for, and g asks the servers for the mailboxes again.")
 
 (define-major-mode mail-list-mode special-mode "Mail-List"
   "Major mode of the messages of a mailbox, the newest first: the time, who
 it is from and what it is about. A message that is not read is bold; * is
 one that is starred and r one that is answered. RET shows the message of
-the line, m lists earlier messages, g asks the server again and l goes to
-the list of mailboxes. These are for the message of the line, or for those
-of the region: r and u mark as read and as not read, * stars or takes the
-star off, a moves to the archive, d to the trash, ! to the spam, and M to a
-mailbox that is asked for.")
+the line, > lists earlier messages, g asks the server again, j goes to a
+mailbox that is asked for and q to the list of mailboxes. These are for the
+message of the line, or for those of the region, and are the keys of mu4e:
+! and u mark as read and as not read, + puts a star on and - takes it off,
+r moves to the archive, d to the trash, S to the spam, and m to a mailbox
+that is asked for.")
 
 (define-major-mode mail-message-mode special-mode "Mail-Message"
   "Major mode of one message of mail: who it is from and to, and what it
-says. n and p show the message after and before it in the list, and l goes
-back to the list. u marks the message as not read, * stars it or takes the
-star off, and a, d, ! and M move it to the archive, the trash, the spam or
-a mailbox that is asked for, and show the next one.")
+says. n and p show the message after and before it in the list, and q goes
+back to the list. u marks the message as not read, + puts a star on it and
+- takes it off, and r, d, S and m move it to the archive, the trash, the
+spam or a mailbox that is asked for, and show the next one.")
 
 ;; The lines of the lists are things that are pressed, not text.
 (add-hook! 'mail-mode-hook (lambda () (set-local! 'pointer-shape 'arrow)))
@@ -597,15 +599,17 @@ has."
   (let ((row (%mail-row)))
     (let ((what (and (< row (length %mail-rows)) (list-ref %mail-rows row))))
       (unless what (error "There is no mailbox on this line."))
-      (let* ((address (car what))
-             (mailbox (cdr what))
-             (name (%mail-list-buffer address mailbox)))
-        (unless (hash-table-contains? %mail-lists name)
-          (hash-table-set! %mail-lists name
-                           (%make-mail-list address mailbox '() 0 #f #f)))
-        (switch-to-buffer name)
-        (unless (eq? (major-mode) 'mail-list-mode) (mail-list-mode))
-        (%mail-load! name #f)))))
+      (%mail-open-list! (car what) (cdr what)))))
+
+(define (%mail-open-list! address mailbox)
+  ;; Shows the messages of a mailbox of an account, in its buffer.
+  (let ((name (%mail-list-buffer address mailbox)))
+    (unless (hash-table-contains? %mail-lists name)
+      (hash-table-set! %mail-lists name
+                       (%make-mail-list address mailbox '() 0 #f #f)))
+    (switch-to-buffer name)
+    (unless (eq? (major-mode) 'mail-list-mode) (mail-list-mode))
+    (%mail-load! name #f)))
 
 (define (%mail-current-list)
   (or (hash-table-ref %mail-lists (buffer-name) #f)
@@ -677,12 +681,7 @@ has."
          (name (car selected))
          (view (hash-table-ref %mail-lists name #f))
          (uids (%mail-uids (cdr selected)))
-         (flagged? (eq? key 'flagged))
-         ;; A star is put on, unless all of them have one.
-         (value (if (eq? value 'toggle)
-                    (not (every (lambda (message) (eq? (json-ref message key) #t))
-                                (cdr selected)))
-                    value)))
+         (flagged? (eq? key 'flagged)))
     (when (null? uids) (error "There is no message on this line."))
     (%mail-request
      "flag"
@@ -715,9 +714,12 @@ has."
   (%mail-flag! 'seen #f))
 
 (define-command (mail-star)
-  "Put a star on the message, or on those of the region; if all of them
-have one, take it off."
-  (%mail-flag! 'flagged 'toggle))
+  "Put a star on the message, or on those of the region."
+  (%mail-flag! 'flagged #t))
+
+(define-command (mail-unstar)
+  "Take the star off the message, or off those of the region."
+  (%mail-flag! 'flagged #f))
 
 (define (%mail-mailbox-of-role address role)
   ;; The mailbox of an account that the server says is for something.
@@ -784,25 +786,51 @@ have one, take it off."
   "Move the message, or those of the region, to the spam."
   (%mail-move! (lambda (address) (%mail-mailbox-of-role address "junk"))))
 
+(define (%mail-read-mailbox prompt address)
+  ;; A mailbox of an account that holds messages, chosen by its name.
+  (let* ((mailboxes (filter (lambda (mailbox) (not (eq? (json-ref mailbox 'selectable #t) #f)))
+                            (%mail-sorted-mailboxes
+                             (hash-table-ref %mail-mailboxes address '()))))
+         (label (lambda (mailbox)
+                  (apply string-append
+                         (append (map (lambda (part) (string-append part "/"))
+                                      (%mail-list (json-ref mailbox 'path)))
+                                 (list (%mail-mailbox-name mailbox))))))
+         (chosen (string-trim
+                  (completing-read prompt (map label mailboxes) 'mail-mailbox))))
+    (let loop ((rest mailboxes))
+      (cond [(null? rest) (error (string-append "There is no mailbox " chosen "."))]
+            [(equal? (label (car rest)) chosen) (car rest)]
+            [else (loop (cdr rest))]))))
+
 (define-command (mail-move)
   "Move the message, or those of the region, to a mailbox that is asked
 for."
-  (%mail-move!
-   (lambda (address)
-     (let* ((mailboxes (filter (lambda (mailbox) (not (eq? (json-ref mailbox 'selectable #t) #f)))
-                               (%mail-sorted-mailboxes
-                                (hash-table-ref %mail-mailboxes address '()))))
-            (label (lambda (mailbox)
-                     (apply string-append
-                            (append (map (lambda (part) (string-append part "/"))
-                                         (%mail-list (json-ref mailbox 'path)))
-                                    (list (%mail-mailbox-name mailbox))))))
-            (chosen (string-trim
-                     (completing-read "Move to mailbox: " (map label mailboxes) 'mail-mailbox))))
-       (let loop ((rest mailboxes))
-         (cond [(null? rest) (error (string-append "There is no mailbox " chosen "."))]
-               [(equal? (label (car rest)) chosen) (car rest)]
-               [else (loop (cdr rest))]))))))
+  (%mail-move! (lambda (address) (%mail-read-mailbox "Move to mailbox: " address))))
+
+(define-command (mail-jump)
+  "Show the messages of a mailbox that is asked for: one of the account
+of this list or of this message, or in the list of mailboxes of the
+account that the line is under."
+  (let ((address
+         (cond
+          [(hash-table-ref %mail-lists (buffer-name) #f) => mail-list-account]
+          [(and (equal? (buffer-name) %mail-message-buffer) %mail-shown
+                (hash-table-ref %mail-lists (car %mail-shown) #f))
+           => mail-list-account]
+          [else
+           ;; The account of the nearest mailbox at or before the line, or
+           ;; else the first account.
+           (let* ((row (%mail-row))
+                  (before (reverse (if (< row (length %mail-rows))
+                                       (list-tail (reverse %mail-rows)
+                                                  (- (length %mail-rows) row 1))
+                                       %mail-rows)))
+                  (found (filter pair? before)))
+             (cond [(pair? found) (car (car found))]
+                   [(pair? (option 'mail-accounts)) (%mail-address (car (option 'mail-accounts)))]
+                   [else (error "There are no mail accounts.")]))])))
+    (%mail-open-list! address (%mail-read-mailbox "Go to mailbox: " address))))
 
 (define (%mail-show-message! name uid)
   ;; Shows the message with a uid of the list of a buffer.
@@ -913,19 +941,24 @@ for."
            (switch-to-buffer (car %mail-shown))]
           [else (mail)])))
 
+;; The keys are those of mu4e where it has one for the thing, and u for
+;; not read, where mu4e has the key that is help here. n, p and q are as
+;; in the other lists of the editor.
 (for-each
  (lambda (binding) (define-key 'mail-mode (car binding) (cadr binding)))
- '(("RET" mail-open-mailbox) ("g" mail-refresh)))
+ '(("RET" mail-open-mailbox) ("g" mail-refresh) ("j" mail-jump)
+   ("n" next-line) ("p" previous-line) ("q" previous-buffer)))
 
 (for-each
  (lambda (binding) (define-key 'mail-list-mode (car binding) (cadr binding)))
- '(("RET" mail-open-message) ("g" mail-list-refresh) ("m" mail-list-more)
-   ("l" mail-back-to-list) ("r" mail-mark-read) ("u" mail-mark-unread)
-   ("*" mail-star) ("a" mail-archive) ("d" mail-trash) ("!" mail-junk)
-   ("M" mail-move)))
+ '(("RET" mail-open-message) ("g" mail-list-refresh) (">" mail-list-more)
+   ("j" mail-jump) ("n" next-line) ("p" previous-line) ("q" mail)
+   ("!" mail-mark-read) ("u" mail-mark-unread) ("+" mail-star) ("-" mail-unstar)
+   ("r" mail-archive) ("d" mail-trash) ("S" mail-junk) ("m" mail-move)))
 
 (for-each
  (lambda (binding) (define-key 'mail-message-mode (car binding) (cadr binding)))
- '(("n" mail-next-message) ("p" mail-previous-message) ("l" mail-back-to-list)
-   ("u" mail-mark-unread) ("*" mail-star) ("a" mail-archive) ("d" mail-trash)
-   ("!" mail-junk) ("M" mail-move)))
+ '(("n" mail-next-message) ("p" mail-previous-message) ("q" mail-back-to-list)
+   ("j" mail-jump) ("SPC" scroll-up-command) ("DEL" scroll-down-command)
+   ("u" mail-mark-unread) ("+" mail-star) ("-" mail-unstar)
+   ("r" mail-archive) ("d" mail-trash) ("S" mail-junk) ("m" mail-move)))

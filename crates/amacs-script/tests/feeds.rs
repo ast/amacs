@@ -160,9 +160,9 @@ fn tags_are_changed_and_kept() {
     write_feeds(dir.path());
     let mut h = harness(dir.path());
     fetch(&mut h);
-    // r on a region of two lines marks both read. They stay listed, as in
+    // ! on a region of two lines marks both read. They stay listed, as in
     // elfeed, until g draws the list anew.
-    h.keys("M-< C-SPC n n r");
+    h.keys("M-< C-SPC n n !");
     let marked = rows(&h);
     assert_eq!(marked.len(), 3, "{marked:?}");
     assert!(

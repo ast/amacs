@@ -86,14 +86,14 @@ fn a_mailbox_lists_its_messages_and_earlier_ones_when_asked() {
         [
             format!("   {t5}  Ada Lovelace          Tea on Thursday"),
             format!("*  {t4}  Brook                 Re: The kettle"),
-            "There are earlier messages: m shows more. 2 of 5.".to_owned(),
+            "There are earlier messages: > shows more. 2 of 5.".to_owned(),
         ]
     );
     // What is not read is bold.
     assert!(h.screen.face_at(0, 45).bold);
     assert!(!h.screen.face_at(1, 45).bold);
 
-    h.keys("m");
+    h.keys(">");
     h.wait_until(|h| h.screen.text().contains("The report"));
     assert_eq!(
         rows(&h, 5)[2..],
@@ -101,21 +101,21 @@ fn a_mailbox_lists_its_messages_and_earlier_ones_when_asked() {
             // What it is about is cut to the room that the window has.
             format!("   {t3}  Cy                    The report, with a rather long …"),
             format!(" r {t2}  Ada Lovelace          The kettle"),
-            "There are earlier messages: m shows more. 4 of 5.".to_owned(),
+            "There are earlier messages: > shows more. 4 of 5.".to_owned(),
         ]
     );
-    h.keys("m");
+    h.keys(">");
     h.wait_until(|h| h.screen.text().contains("(no subject)"));
     assert_eq!(
         h.screen.row(4),
         format!("   {t1}  nobody@example.org    (no subject)")
     );
     assert_eq!(h.screen.row(5), "");
-    h.keys("m");
+    h.keys(">");
     assert_eq!(h.echo(), "There are no earlier messages.");
 
     // A mailbox without messages says so.
-    h.keys("l");
+    h.keys("q");
     h.keys("M-< C-n C-n C-n C-n C-n RET");
     h.wait_until(|h| h.screen.text().contains("There are no messages here."));
 }
@@ -155,9 +155,9 @@ fn a_message_is_shown_with_its_header_and_the_ones_beside_it() {
     assert_eq!(h.echo(), "This is the first message of the list.");
 
     // A message with a file names it, and l goes back to the list.
-    h.keys("l");
+    h.keys("q");
     h.wait_until(|h| h.mode_line().contains("Mail-List"));
-    h.keys("m");
+    h.keys(">");
     h.wait_until(|h| h.screen.text().contains("The report"));
     h.keys("C-n C-n RET");
     h.wait_until(|h| h.screen.text().contains("File: report.pdf"));
@@ -223,13 +223,13 @@ fn messages_are_marked_as_read_and_not_and_starred() {
         (0..5).map(|row| bold(&h, row)).collect::<Vec<_>>(),
         [true, false, true, false, false]
     );
-    // r marks the message of the line as read, and goes to the next line.
-    h.keys("r");
+    // ! marks the message of the line as read, and goes to the next line.
+    h.keys("!");
     h.wait_until(|h| !bold(h, 0));
     assert_eq!(h.screen.cursor(), Some((1, 0)));
-    // Its star goes: all that were named have one.
+    // Its star goes.
     assert!(h.screen.row(1).starts_with("*  "), "{}", h.screen.row(1));
-    h.keys("*");
+    h.keys("-");
     h.wait_until(|h| h.screen.row(1).starts_with("   "));
     // The messages of the region, which reaches into the line after.
     h.keys("C-SPC C-n C-n u");
@@ -238,13 +238,13 @@ fn messages_are_marked_as_read_and_not_and_starred() {
         (0..5).map(|row| bold(&h, row)).collect::<Vec<_>>(),
         [false, false, true, true, false]
     );
-    // A star for both of the region, of which one had none.
-    h.keys("M-< C-SPC C-n C-n *");
+    // A star for both of the region.
+    h.keys("M-< C-SPC C-n C-n +");
     h.wait_until(|h| h.screen.row(1).starts_with("*  "));
     assert!(h.screen.row(0).starts_with("*  "), "{}", h.screen.row(0));
     assert!(h.screen.row(2).starts_with("   "), "{}", h.screen.row(2));
     // The list of mailboxes follows: two are not read again.
-    h.keys("l");
+    h.keys("q");
     h.wait_until(|h| h.screen.row(3) == "   2  Inbox");
 }
 
@@ -252,11 +252,11 @@ fn messages_are_marked_as_read_and_not_and_starred() {
 fn messages_are_moved_to_the_archive_the_trash_and_where_asked() {
     let mut h = harness(&["me@example.org"]);
     inbox(&mut h);
-    h.keys("a");
+    h.keys("r");
     h.wait_until(|h| h.echo() == "Moved the message to Archive.");
     assert_eq!(told(&h, 0), "Brook                 Re: The kettle");
     // Two at once, to a mailbox that is asked for.
-    h.keys("C-SPC C-n C-n M");
+    h.keys("C-SPC C-n C-n m");
     h.type_text("Folders/Bills").keys("RET");
     h.wait_until(|h| h.echo() == "Moved 2 messages to Bills.");
     assert_eq!(told(&h, 0), "Ada Lovelace          The kettle");
@@ -270,7 +270,7 @@ fn messages_are_moved_to_the_archive_the_trash_and_where_asked() {
     h.wait_until(|h| h.echo() == "Moved the message to Trash.");
     assert_eq!(told(&h, 0), "nobody@example.org    (no subject)");
     // Past the last message there is nothing to move.
-    h.keys("C-n C-n a");
+    h.keys("C-n C-n r");
     assert_eq!(h.echo(), "There is no message on this line.");
 }
 
@@ -280,12 +280,12 @@ fn a_message_that_is_shown_is_read_and_can_be_marked_and_moved_from_there() {
     inbox(&mut h);
     h.keys("RET");
     h.wait_until(|h| h.screen.text().contains("Will you come"));
-    h.keys("l");
+    h.keys("q");
     h.wait_until(|h| h.mode_line().contains("Mail-List") && !bold(h, 0));
     // Not read again, from the message itself.
     h.keys("RET");
     h.wait_until(|h| h.screen.text().contains("Will you come"));
-    h.keys("u l");
+    h.keys("u q");
     h.wait_until(|h| h.mode_line().contains("Mail-List") && bold(h, 0));
     // A message that is moved makes room for the next of the list.
     h.keys("RET");
@@ -293,7 +293,7 @@ fn a_message_that_is_shown_is_read_and_can_be_marked_and_moved_from_there() {
     h.keys("d");
     h.wait_until(|h| h.screen.text().contains("Subject: Re: The kettle"));
     assert_eq!(h.echo(), "Moved the message to Trash.");
-    h.keys("l");
+    h.keys("q");
     h.wait_until(|h| h.mode_line().contains("Mail-List"));
     assert_eq!(told(&h, 0), "Brook                 Re: The kettle");
 
@@ -301,7 +301,7 @@ fn a_message_that_is_shown_is_read_and_can_be_marked_and_moved_from_there() {
     h.eval("(set-option! 'mail-mark-read #f)");
     h.keys("C-n RET");
     h.wait_until(|h| h.screen.text().contains("Subject: The report"));
-    h.keys("l");
+    h.keys("q");
     h.wait_until(|h| h.mode_line().contains("Mail-List"));
     assert!(bold(&h, 1));
 }
@@ -317,6 +317,26 @@ fn mail_that_comes_is_said_and_listed() {
     assert!(bold(&h, 0));
     assert_eq!(told(&h, 1), "Ada Lovelace          Tea on Thursday");
     // And the list of mailboxes counts it.
-    h.keys("l");
+    h.keys("q");
     h.wait_until(|h| h.screen.row(3) == "   4  Inbox");
+}
+
+#[test]
+fn a_mailbox_is_gone_to_by_its_name() {
+    let mut h = harness(&["me@example.org"]);
+    inbox(&mut h);
+    // From a list, to another mailbox of its account.
+    h.keys("j").type_text("Sent").keys("RET");
+    h.wait_until(|h| h.mode_line().contains("*mail: me@example.org / Sent*"));
+    h.wait_until(|h| h.screen.text().contains("There are no messages here."));
+    // From the list of mailboxes, one of the account that the line is
+    // under; and n and p move there as in the other lists.
+    h.keys("q");
+    h.wait_until(|h| h.mode_line().contains("*mail*"));
+    h.keys("M-< n n n n p");
+    assert_eq!(h.screen.cursor(), Some((3, 0)));
+    h.keys("j").type_text("Folders/Bills").keys("RET");
+    h.wait_until(|h| h.mode_line().contains("*mail: me@example.org / Bills*"));
+    h.keys("j").type_text("Nowhere").keys("RET");
+    h.wait_until(|h| h.echo() == "There is no mailbox Nowhere.");
 }

@@ -1189,10 +1189,11 @@ is wrong, the keys and what the lines say; the editor's side is
 
 `M-x mail` lists the mailboxes of your mail accounts, with how many
 messages of each are not read; `RET` lists the messages of a mailbox, the
-newest first, and `RET` there shows one and marks it as read. In a list,
-`r` and `u` mark the message of the line, or those of the region, as read
-and not read, `*` stars them, and `a`, `d`, `!` and `M` move them to the
-archive, the trash, the spam or a mailbox that is asked for. Mail that
+newest first, and `RET` there shows one and marks it as read. The keys of
+a list are those of mu4e: `!` and `u` mark the message of the line, or
+those of the region, as read and not read, `+` and `-` put a star on and
+take it off, and `r`, `d`, `S` and `m` move them to the archive, the
+trash, the spam or a mailbox that is asked for. Mail that
 comes is said in the echo area and by the desktop. Writing mail is not
 there yet.
 
@@ -1245,8 +1246,8 @@ words what the title must match.
 `RET` shows an entry, with its HTML laid out as text, and marks it read; in
 it, `TAB` goes from link to link, `RET` follows one and `n` and `p` go to the
 next and the previous entry. `b` opens the page in the browser and `y`
-copies its address. Read and unread are tags like any other: `r` and `u`
-take `unread` off and put it on, `+` and `-` any tag, on the entry of the
+copies its address. Read and unread are tags like any other: `!` and `u`
+take `unread` off and put it on, as in the lists of mail, `+` and `-` any tag, on the entry of the
 line or on those of the region. An entry that is read stays listed until
 `g` draws the list again.
 
