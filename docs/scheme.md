@@ -32,9 +32,10 @@ The dialect is R7RS-small with these differences:
   long it is slower: each result is brought to lowest terms, which takes
   time that grows with the square of the length, some 40 ms at a hundred
   thousand bits and two seconds near the limit. It can be interrupted,
-  as any code can.
+  as any code can, and so can `rationalize` and a root of a long number.
+  Only the reading of one long fraction, from text, cannot.
   Nothing is divided by an exact zero, a float neither: `(/ 1.5 0)` is an
-  error, as `(log 0)` and `(atan 0 0)` are, while `(/ 1.5 0.0)` is
+  error, as `(log 0)`, `(log 5 1)` and `(atan 0 0)` are, while `(/ 1.5 0.0)` is
   `+inf.0`, because a float zero may be a small number that was rounded.
   A result is exact where the argument is exact and the result is known
   to be: `(cos 0)` is `1`, `(log 1)` is `0`, `(sqrt 4)` is `2` and
@@ -49,8 +50,9 @@ The dialect is R7RS-small with these differences:
   zero is a real number again: `(* +i +i)` is `-1.0`. `+ - * / = expt exp
   log sqrt sin cos tan asin acos atan square` take them, and so do
   `real-part`, `imag-part`, `magnitude`, `angle`, `conjugate`,
-  `make-rectangular` and `make-polar`; of the others only `zero?` does,
-  and `atan` only with one argument. `(sqrt -4)` is `+2.0i`, and `(log -1)`
+  `make-rectangular` and `make-polar`, `number->string`, `inexact`, and
+  the questions `number?`, `complex?`, `zero?`, `nan?`, `finite?`,
+  `infinite?`, `exact?` and `inexact?`; `atan` only with one argument. `(sqrt -4)` is `+2.0i`, and `(log -1)`
   is `+3.141592653589793i`. The editor does not take complex numbers.
 - `call/cc` gives an escape procedure: it works while the call that made it
   is in progress, and is an error where it is called after that.

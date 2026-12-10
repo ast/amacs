@@ -121,15 +121,30 @@ fn integer_value(core: &mut Core, value: BigInt) -> Value {
     }
 }
 
+/// A real number, for a procedure that takes such; an error that names
+/// the procedure for what is none.
 pub(crate) fn num(core: &Core, who: &str, value: Value) -> Result<Num, Error> {
+    real(core, value).ok_or_else(|| {
+        let expected = if is_complex(core, value) {
+            "a real number"
+        } else {
+            "a number"
+        };
+        wrong(core, who, expected, value)
+    })
+}
+
+/// A real number, or `None` for what is none: for asking, where what is
+/// no number is no error and no message is to be made of it.
+pub(crate) fn real(core: &Core, value: Value) -> Option<Num> {
     match value {
-        Value::Int(value) => Ok(Num::Int(value)),
-        Value::Float(value) => Ok(Num::Float(value)),
-        _ => match core.object(value) {
-            Some(Object::Exact(exact)) => Ok(Num::Exact((**exact).clone())),
-            Some(Object::Complex(..)) => Err(wrong(core, who, "a real number", value)),
-            _ => Err(wrong(core, who, "a number", value)),
+        Value::Int(value) => Some(Num::Int(value)),
+        Value::Float(value) => Some(Num::Float(value)),
+        Value::Obj(_) => match core.object(value) {
+            Some(Object::Exact(exact)) => Some(Num::Exact((**exact).clone())),
+            _ => None,
         },
+        _ => None,
     }
 }
 
@@ -233,6 +248,11 @@ impl C {
         if a == 0.0 && b == 0.0 {
             return C(0.0, b);
         }
+        // An infinite imaginary part takes the root out along the
+        // diagonal, whatever the real part is.
+        if b.is_infinite() {
+            return C(f64::INFINITY, b);
+        }
         let m = self.magnitude();
         if (m + a.abs()).is_infinite() && a.is_finite() && b.is_finite() {
             // The root of a quarter of it, doubled: the distance from
@@ -274,24 +294,46 @@ impl C {
         C(-self.1, self.0)
     }
 
+    fn conjugate(self) -> C {
+        C(self.0, -self.1)
+    }
+
+    /// The roots of one less the number and of one more than it, which
+    /// the inverse sine and cosine are made of. The square of the number
+    /// is never taken: it is beyond a float for a large number, and
+    /// nothing beside the one for a small.
+    fn roots_about_one(self) -> (C, C) {
+        let one = C(1.0, 0.0);
+        (one.sub(self).sqrt(), one.add(self).sqrt())
+    }
+
+    // The three that follow are Kahan's, from "Branch cuts for complex
+    // elementary functions" (1987).
+
     fn asin(self) -> C {
-        // -i ln(iz + sqrt(1 - z^2))
-        let root = C(1.0, 0.0).sub(self.mul(self)).sqrt();
-        let C(re, im) = self.i_times().add(root).ln();
-        C(im, -re)
+        let (less, more) = self.roots_about_one();
+        C(
+            self.0.atan2(less.mul(more).0),
+            less.conjugate().mul(more).1.asinh(),
+        )
     }
 
     fn acos(self) -> C {
-        let C(re, im) = self.asin();
-        C(std::f64::consts::FRAC_PI_2 - re, -im)
+        let (less, more) = self.roots_about_one();
+        C(
+            2.0 * less.0.atan2(more.0),
+            more.conjugate().mul(less).1.asinh(),
+        )
     }
 
     fn atan(self) -> C {
-        // i/2 (ln(1 - iz) - ln(1 + iz))
-        let one = C(1.0, 0.0);
-        let iz = self.i_times();
-        let diff = one.sub(iz).ln().sub(one.add(iz).ln());
-        C(-diff.1 / 2.0, diff.0 / 2.0)
+        // -i atanh(iz), and of w = x + iy the inverse hyperbolic tangent
+        // is a quarter of ln(1 + 4x / ((1 - x)^2 + y^2)) with half the
+        // angle of the point (1 - x)(1 + x) - y^2, 2y.
+        let C(x, y) = self.i_times();
+        let re = (4.0 * x / ((1.0 - x) * (1.0 - x) + y * y)).ln_1p() / 4.0;
+        let im = (2.0 * y).atan2((1.0 - x) * (1.0 + x) - y * y) / 2.0;
+        C(im, -re)
     }
 
     /// A power by repeated squaring, for a whole number of times.
@@ -324,9 +366,9 @@ impl C {
 fn parts(core: &Core, who: &str, value: Value) -> Result<(C, bool), Error> {
     match core.object(value) {
         Some(Object::Complex(re, im)) if matches!(value, Value::Obj(_)) => Ok((C(*re, *im), false)),
-        _ => match num(core, who, value) {
-            Ok(number) => Ok((C(number.float(), 0.0), true)),
-            Err(_) => Err(wrong(core, who, "a number", value)),
+        _ => match real(core, value) {
+            Some(number) => Ok((C(number.float(), 0.0), true)),
+            None => Err(wrong(core, who, "a number", value)),
         },
     }
 }
@@ -856,13 +898,22 @@ fn round_ratio(value: &BigRational) -> BigInt {
 /// terms are the same, with integers only and in a loop: the fractions
 /// of the library would bring each step to lowest terms, and a procedure
 /// that calls itself for each term has not the stack for a long fraction.
-fn simplest_positive(low: &BigRational, high: &BigRational) -> BigRational {
+fn simplest_positive(
+    low: &BigRational,
+    high: &BigRational,
+    stop: &AtomicBool,
+) -> Result<BigRational, Error> {
     let (mut low, mut high) = (
         (low.numer().clone(), low.denom().clone()),
         (high.numer().clone(), high.denom().clone()),
     );
     let mut terms = Vec::new();
     let last = loop {
+        // As many turns as the fractions have terms in common, each a
+        // division of long numbers.
+        if stop.load(atomic::Ordering::Relaxed) {
+            return Err(Error::new("interrupted"));
+        }
         let (floor, rest) = low.0.div_mod_floor(&low.1);
         if rest.is_zero() {
             break floor;
@@ -878,19 +929,26 @@ fn simplest_positive(low: &BigRational, high: &BigRational) -> BigRational {
     // Put together from the last term: each step is in lowest terms.
     let (mut numer, mut denom) = (last, BigInt::one());
     for term in terms.into_iter().rev() {
+        if stop.load(atomic::Ordering::Relaxed) {
+            return Err(Error::new("interrupted"));
+        }
         (numer, denom) = (term * &numer + denom, numer);
     }
-    BigRational::new_raw(numer, denom)
+    Ok(BigRational::new_raw(numer, denom))
 }
 
-fn simplest_between(low: &BigRational, high: &BigRational) -> BigRational {
-    if low.is_positive() {
-        simplest_positive(low, high)
+fn simplest_between(
+    low: &BigRational,
+    high: &BigRational,
+    stop: &AtomicBool,
+) -> Result<BigRational, Error> {
+    Ok(if low.is_positive() {
+        simplest_positive(low, high, stop)?
     } else if high.is_negative() {
-        -simplest_positive(&-high, &-low)
+        -simplest_positive(&-high, &-low, stop)?
     } else {
         BigRational::zero()
-    }
+    })
 }
 
 /// An exact integer's square root and what is left, where the integer is
@@ -918,6 +976,28 @@ fn sqrt_ratio(value: &BigRational) -> f64 {
     let half = (128 + denom.bits()).saturating_sub(numer.bits()) / 2 + 1;
     let (root, _) = integer_sqrt(&((numer << (2 * half)) / denom));
     ratio_float(&fraction(&root, &(BigInt::one() << half)))
+}
+
+/// The square root of a real number that is not negative, as a float:
+/// also of an exact one that is too large or too small to be a float
+/// itself, though its root is not.
+fn float_sqrt(number: &Num) -> f64 {
+    match number {
+        Num::Exact(value) if !ratio_float(value).is_normal() => sqrt_ratio(value),
+        other => other.float().sqrt(),
+    }
+}
+
+/// The natural logarithm of a positive real number, as a float. An exact
+/// one too large or too small for a float is taken apart first: the
+/// logarithm of a fraction is that of its top less that of its bottom.
+fn float_ln(number: &Num) -> f64 {
+    match number {
+        Num::Exact(value) if value.is_positive() && !ratio_float(value).is_normal() => {
+            ln_integer(value.numer()) - ln_integer(value.denom())
+        }
+        other => other.float().ln(),
+    }
 }
 
 /// An exact square root of an exact number, where there is one.
@@ -960,20 +1040,70 @@ fn exact_power(base: &BigRational, power: &BigInt) -> Result<Num, Error> {
 /// The exact root of that degree of an exact number that is not
 /// negative, where there is one: the number of which the base is that
 /// power.
-fn exact_root(value: &BigRational, degree: &BigInt) -> Option<BigRational> {
+fn exact_root(
+    value: &BigRational,
+    degree: &BigInt,
+    stop: &AtomicBool,
+) -> Result<Option<BigRational>, Error> {
     if value.is_negative() {
-        return None;
+        return Ok(None);
     }
-    let degree = degree.to_u32().filter(|degree| *degree > 0)?;
-    let root = |part: &BigInt| {
-        let root = part.nth_root(degree);
-        (Pow::pow(&root, degree) == *part).then_some(root)
+    let Some(degree) = degree.to_u32().filter(|degree| *degree > 0) else {
+        return Ok(None);
+    };
+    let root = |part: &BigInt| -> Result<Option<BigInt>, Error> {
+        let root = integer_root(part, degree, stop)?;
+        Ok((Pow::pow(&root, degree) == *part).then_some(root))
     };
     // The roots of two numbers with no common divisor have none either.
-    Some(BigRational::new_raw(
-        root(value.numer())?,
-        root(value.denom())?,
-    ))
+    let Some(numer) = root(value.numer())? else {
+        return Ok(None);
+    };
+    Ok(root(value.denom())?.map(|denom| BigRational::new_raw(numer, denom)))
+}
+
+/// The largest integer whose power of that degree is at most `value`,
+/// which is not negative.
+///
+/// By Newton's way, from a first guess that the logarithm gives and that
+/// is right in its top thirty bits: each step doubles those, and each is
+/// a power and a division of long numbers, between which `stop` is looked
+/// at. The library starts from a power of two and takes a step for each
+/// part in `degree` that the guess is off by, which for a long number
+/// and a high degree is seconds that nothing can end.
+fn integer_root(value: &BigInt, degree: u32, stop: &AtomicBool) -> Result<BigInt, Error> {
+    if degree == 1 || value.is_zero() || value.is_one() {
+        return Ok(value.clone());
+    }
+    // Two to that power is more already.
+    if u64::from(degree) >= value.bits() {
+        return Ok(BigInt::one());
+    }
+    // The root in bits, with the bits of it that a float holds.
+    let bits = ln_integer(value) / std::f64::consts::LN_2 / f64::from(degree);
+    let whole = bits.floor();
+    let top = ((bits - whole).exp2() * (1u64 << 52) as f64).ceil() as u64;
+    // Not below the root: the float is off by less than this.
+    let top = BigInt::from(top + (top >> 30) + 1);
+    let shift = whole as i64 - 52;
+    let mut root = if shift >= 0 {
+        top << shift as u64
+    } else {
+        (top >> (-shift) as u64) + 1
+    };
+    // From above, each step comes nearer and never goes below; the first
+    // that does not come nearer has found it.
+    loop {
+        if stop.load(atomic::Ordering::Relaxed) {
+            return Err(Error::new("interrupted"));
+        }
+        let power: BigInt = Pow::pow(&root, degree - 1);
+        let next = (&root * (degree - 1) + value / power) / degree;
+        if next >= root {
+            return Ok(root);
+        }
+        root = next;
+    }
 }
 
 /// Integer division of exact integers, as the procedures of that name do
@@ -1026,6 +1156,13 @@ fn whole_division(
     // A float among them. What is left over is worked out by itself and
     // not from the quotient, which is rounded.
     let (x, y) = (a.float(), b.float());
+    // An exact integer beyond the floats, with a float: there is no float
+    // to say what is left over.
+    if x.is_infinite() || y.is_infinite() {
+        return Err(Error::new(format!(
+            "{name}: an integer too large for a float cannot be divided with a float"
+        )));
+    }
     let rest = x % y;
     let rest = if floor && rest != 0.0 && (rest < 0.0) != (y < 0.0) {
         rest + y
@@ -1035,16 +1172,14 @@ fn whole_division(
     // The quotient is the dividend less what is left over, divided: that
     // is a whole number but for the rounding of floats, and is made one.
     // The quotient of the two floats would be rounded before its whole
-    // part is taken, to one too many for long numbers. Not by an
-    // infinity, which leaves all of it over.
-    let quotient = if y.is_infinite() {
-        if floor {
-            (x / y).floor()
-        } else {
-            (x / y).trunc()
-        }
+    // part is taken, to one too many for long numbers. Where the
+    // difference is beyond a float, half of it is taken and the result
+    // doubled, which loses nothing.
+    let whole = x - rest;
+    let quotient = if whole.is_finite() {
+        (whole / y).round()
     } else {
-        ((x - rest) / y).round()
+        ((x / 2.0 - rest / 2.0) / y * 2.0).round()
     };
     Ok((Value::Float(quotient), Value::Float(rest)))
 }
@@ -1330,12 +1465,12 @@ pub(super) fn install(core: &mut Core) {
             if let Some(z) = complex_of(core, args[0]) {
                 return Ok(Value::Bool(of_complex(z)));
             }
-            match num(core, name, args[0]) {
-                Ok(number) => Ok(Value::Bool(test(&number))),
+            match real(core, args[0]) {
+                Some(number) => Ok(Value::Bool(test(&number))),
                 // Asking whether a number is exact is an error for what is
                 // no number; asking whether it is an integer is not.
-                Err(error) if strict => Err(error),
-                Err(_) => Ok(Value::Bool(false)),
+                None if strict => Err(wrong(core, name, "a number", args[0])),
+                None => Ok(Value::Bool(false)),
             }
         });
     }
@@ -1648,7 +1783,7 @@ pub(super) fn install(core: &mut Core) {
                 add_ratios(&x, &y, true, stop)?,
                 add_ratios(&x, &y, false, stop)?,
             );
-            let simplest = simplest_between(&low, &high);
+            let simplest = simplest_between(&low, &high, stop)?;
             Ok(if inexact {
                 Value::Float(ratio_float(&simplest))
             } else {
@@ -1761,25 +1896,22 @@ pub(super) fn install(core: &mut Core) {
                 [Value::Int(0)] | [Value::Int(0), _] => {
                     return Err(Error::new("log: zero has no logarithm"));
                 }
+                // Nor is there one to the base 0 or 1 of any number: it
+                // would be a division by the exact zero that the
+                // logarithm of 1 is.
+                [_, Value::Int(0 | 1)] => {
+                    return Err(Error::new("log: the base cannot be an exact 0 or 1"));
+                }
                 [Value::Int(1)] => return Ok(Value::Int(0)),
-                // To the base 1 there is none of any number.
-                [Value::Int(1), base] if *base != Value::Int(1) && *base != Value::Int(0) => {
+                [Value::Int(1), base] => {
                     complex_arg(core, "log", *base)?;
                     return Ok(Value::Int(0));
                 }
                 _ => {}
             }
-            // An exact number too large or too small for a float is taken
-            // apart first: the logarithm of a fraction is that of its top
-            // less that of its bottom.
-            let ln = |n: &Num| match n {
-                Num::Exact(value) if value.is_positive() && !ratio_float(value).is_normal() => {
-                    ln_integer(value.numer()) - ln_integer(value.denom())
-                }
-                other => other.float().ln(),
-            };
+            let ln = float_ln;
             let negative = |core: &Core, value: Value| {
-                num(core, "log", value).is_ok_and(|n| n.signum() == Ordering::Less)
+                real(core, value).is_some_and(|n| n.signum() == Ordering::Less)
             };
             if any_complex(core, args) || args.iter().any(|arg| negative(core, *arg)) {
                 // That of a negative real number is that of the number
@@ -1820,8 +1952,8 @@ pub(super) fn install(core: &mut Core) {
                     return Err(Error::new("atan: the point 0 0 has no angle"));
                 }
                 [Value::Int(0), x]
-                    if num(core, "atan", *x)
-                        .is_ok_and(|x| x.is_exact() && x.signum() == Ordering::Greater) =>
+                    if real(core, *x)
+                        .is_some_and(|x| x.is_exact() && x.signum() == Ordering::Greater) =>
                 {
                     return Ok(Value::Int(0));
                 }
@@ -1863,12 +1995,7 @@ pub(super) fn install(core: &mut Core) {
                 return Ok(complex_value(core, z.sqrt()));
             }
             let number = num(core, "sqrt", args[0])?;
-            let root = |number: &Num| match number {
-                // Too large or too small for a float, though its root is
-                // not.
-                Num::Exact(value) if !ratio_float(value).is_normal() => sqrt_ratio(value),
-                other => other.float().sqrt(),
-            };
+            let root = float_sqrt;
             if number.signum() == Ordering::Less {
                 // The square root of a negative number is imaginary.
                 let root = root(&number.negated());
@@ -1923,7 +2050,7 @@ pub(super) fn install(core: &mut Core) {
             // which are exact where the base has such a root: 8 to the
             // power of 2/3 is 4.
             if let (Some(base), Num::Exact(power)) = (base.ratio(), &power) {
-                if let Some(root) = exact_root(&base, power.denom()) {
+                if let Some(root) = exact_root(&base, power.denom(), &core.interrupt)? {
                     return Ok(exact_power(&root, power.numer())?.value(core));
                 }
                 // The square root of a negative number is imaginary, and
@@ -1935,7 +2062,7 @@ pub(super) fn install(core: &mut Core) {
                 {
                     let root = match exact_sqrt(&-&base) {
                         Some(root) => ratio_float(&root),
-                        None => Num::Exact(-base).float().sqrt(),
+                        None => float_sqrt(&Num::Exact(-base)),
                     };
                     let sign = if times.rem_euclid(4) == 1 { 1.0 } else { -1.0 };
                     return Ok(complex_value(core, C(0.0, sign * root.powi(times))));
@@ -1946,15 +2073,29 @@ pub(super) fn install(core: &mut Core) {
             // not: by its root, or by its logarithm, which are worked
             // out from its parts.
             if let Num::Exact(value) = &base
-                && value.is_positive()
+                && !value.is_zero()
                 && !x.is_normal()
                 && y.is_finite()
             {
-                return Ok(Value::Float(if y == 0.5 {
-                    sqrt_ratio(value)
+                let size = Num::Exact(value.abs());
+                let power = if y == 0.5 {
+                    float_sqrt(&size)
                 } else {
-                    (y * (ln_integer(value.numer()) - ln_integer(value.denom()))).exp()
-                }));
+                    (y * float_ln(&size)).exp()
+                };
+                // Of a negative base, that of the base without its sign,
+                // turned by half a turn for each one in the power: a
+                // whole power gives a sign, a half an imaginary number.
+                return Ok(if value.is_positive() {
+                    Value::Float(power)
+                } else if y.fract() == 0.0 {
+                    Value::Float(if y % 2.0 == 0.0 { power } else { -power })
+                } else if y == 0.5 {
+                    complex_value(core, C(0.0, power))
+                } else {
+                    let turn = std::f64::consts::PI * y;
+                    complex_value(core, C(power * turn.cos(), power * turn.sin()))
+                });
             }
             if y == 0.5 {
                 // The square root, which is rounded as it should be and
@@ -2107,7 +2248,10 @@ pub(super) fn install(core: &mut Core) {
                 let number = num(core, "angle", args[0])?;
                 Ok(if matches!(number, Num::Float(value) if value.is_nan()) {
                     Value::Float(f64::NAN)
-                } else if number.signum() == Ordering::Less {
+                } else if number.signum() == Ordering::Less
+                    || matches!(number, Num::Float(value) if value.is_sign_negative())
+                {
+                    // The negative zero too, as the point on that side.
                     Value::Float(std::f64::consts::PI)
                 } else if number.is_exact() {
                     Value::Int(0)

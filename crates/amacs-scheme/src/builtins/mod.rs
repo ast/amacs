@@ -20,9 +20,7 @@ pub(crate) type Outcome = Result<Value, Error>;
 
 /// See [`crate::exact_to_float`].
 pub(crate) fn to_float(core: &Core, value: Value) -> Option<f64> {
-    numbers::num(core, "", value)
-        .ok()
-        .map(|number| number.float())
+    numbers::real(core, value).map(|number| number.float())
 }
 
 pub(crate) fn install(core: &mut Core) {

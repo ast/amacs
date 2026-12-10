@@ -164,3 +164,121 @@ fn too_many_calls_under_a_handler_come_to_the_guard_and_the_afters() {
         "(caught (after) 11)"
     );
 }
+
+/// Runs a program and sets the request to stop after a while, as the
+/// editor does for C-g. What the program came to, and how long it took.
+fn interrupted_after(source: &str, millis: u64) -> (String, std::time::Duration) {
+    let mut vm = amacs_scheme::Vm::new();
+    let stop = vm.interrupt_handle();
+    let started = std::time::Instant::now();
+    let timer = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(millis));
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    });
+    let result = common::run_in(&mut vm, source);
+    timer.join().expect("the timer ends");
+    (result, started.elapsed())
+}
+
+#[test]
+fn long_arithmetic_can_be_interrupted() {
+    for source in [
+        "(rationalize (/ (expt 3 600000) (expt 7 350000)) (/ 1 (expt 10 300000)))",
+        "(let loop () (expt (+ (expt 3 600000) 1) 1/1001) (loop))",
+    ] {
+        let (result, took) = interrupted_after(source, 200);
+        assert!(result.contains("interrupted"), "{source}: {result}");
+        assert!(took.as_secs() < 20, "{source} took {took:?}");
+    }
+}
+
+#[test]
+fn roots_of_long_numbers_are_exact_where_there_is_one() {
+    assert_eq!(
+        run(
+            "(list (expt (expt 7 3000) 1/1000) (expt (expt 12345678901234567890 77) 1/77)
+                   (expt (/ (expt 2 900) (expt 3 600)) 1/300) (expt 8 2/3) (expt 1 1/4000000000)
+                   (exact? (expt (+ (expt 7 3000) 1) 1/1000))
+                   (expt 2 1/4000000000) (expt 1000000 1/3) (expt 999999 1/3))"
+        ),
+        "(343 12345678901234567890 8/9 4 1 #f 1.0000000001732867 100 99.99996666665552)"
+    );
+}
+
+#[test]
+fn powers_and_roots_of_negative_numbers_beyond_the_floats() {
+    assert_eq!(
+        run(
+            "(list (expt (- (* 2 (expt 10 400))) 1/2) (expt (- (expt 10 400)) 0.5)
+                   (expt (- (expt 10 400)) 0.0) (expt (- (/ 1 (expt 10 400))) 3.0))"
+        ),
+        "(+1.414213562373095e+200i +1.0e+200i 1.0 -0.0)"
+    );
+    // A third of a half turn.
+    let third = run("(let ((z (expt (- (expt 10 400)) 1/3)))
+                       (list (round (/ (real-part z) 1e130)) (round (/ (imag-part z) 1e130))))");
+    assert_eq!(third, "(1077.0 1866.0)");
+}
+
+#[test]
+fn whole_division_of_floats_near_their_end() {
+    assert_eq!(
+        run(
+            "(list (call-with-values (lambda () (floor/ 1.7e308 -1e308)) list)
+                   (floor-quotient 1.5e308 -1e308)
+                   (call-with-values (lambda () (floor/ -1.7e308 1e308)) list)
+                   (call-with-values (lambda () (truncate/ 1.7e308 -1e308)) list)
+                   (call-with-values (lambda () (floor/ 7. -2.)) list))"
+        ),
+        "((-2.0 -3.000000000000001e+307) -2.0 (-2.0 3.000000000000001e+307) (-1.0 6.999999999999999e+307) (-4.0 -1.0))"
+    );
+    assert!(run("(quotient (expt 10 400) 2.)").contains("too large for a float"));
+    assert!(run("(modulo (expt 10 400) 7.)").contains("too large for a float"));
+    assert!(run("(floor/ 5. +inf.0)").contains("expected integers"));
+}
+
+#[test]
+fn inverse_functions_of_complex_numbers_small_and_large() {
+    assert_eq!(
+        run(
+            "(list (asin 1e-20+1e-20i) (atan 1e-20+1e-20i) (imag-part (acos 1e-20+1e-20i))
+                   (asin 2) (acos 2)
+                   (round (imag-part (asin 1e200))) (round (imag-part (acos -1e200)))
+                   (sqrt (make-rectangular 1 +inf.0)) (angle -0.0) (angle 0.0) (angle 0))"
+        ),
+        "(1.0e-20+1.0e-20i 1.0e-20+1.0e-20i -1.0e-20 1.5707963267948966-1.3169578969248166i \
+         +1.3169578969248166i -461.0 -461.0 +inf.0+inf.0i 3.141592653589793 0.0 0)"
+    );
+    // The same within a few last places as the functions of real numbers
+    // where those are defined, and back from the forward functions.
+    assert_eq!(
+        run("(define (near? a b) (< (magnitude (- a b)) 1e-12))
+             (define zs (list 0.5+0.25i -0.5+2i 3-0.1i -2-3i 0.001+0.001i))
+             (list (every (lambda (z) (near? (sin (asin z)) z)) zs)
+                   (every (lambda (z) (near? (cos (acos z)) z)) zs)
+                   (every (lambda (z) (near? (tan (atan z)) z)) zs)
+                   (near? (atan 1+0.000000000001i) (atan 1)))"),
+        "(#t #t #t #t)"
+    );
+}
+
+#[test]
+fn logarithms_to_a_base_that_is_none() {
+    assert!(run("(log 5 0)").contains("the base cannot be an exact 0 or 1"));
+    assert!(run("(log 2 1)").contains("the base cannot be an exact 0 or 1"));
+    assert_eq!(run("(list (log 1 7) (log 8 2) (log 1))"), "(0 3.0 0)");
+}
+
+#[test]
+fn asking_what_is_no_number_makes_no_message() {
+    // A long string is not written out to be thrown away: that took a
+    // millisecond and more each time.
+    let started = std::time::Instant::now();
+    assert_eq!(
+        run("(define s (make-string 3000000 #\\a))
+             (let loop ((n 0))
+               (if (< n 20000) (begin (integer? s) (rational? s) (loop (+ n 1))) 'done))"),
+        "done"
+    );
+    assert!(started.elapsed().as_secs() < 20, "{:?}", started.elapsed());
+}
