@@ -419,7 +419,7 @@ the output that the editor takes, unless parameterize says otherwise.")
 (set-documentation! 'current-error-port
   "The port for errors, which is the same output as current-output-port.")
 (define current-input-port
-  (make-parameter (open-input-string "")))
+  (make-parameter (%no-input-port)))
 (set-documentation! 'current-input-port
   "The port that read and its like read from when they are given none:
 one with nothing in it, unless parameterize says otherwise.")
@@ -457,6 +457,10 @@ string, instead of letting it out."
 ;; that asks its user for a char or a line, can still call them by.
 (define %port-read-char read-char)
 (define %port-read-string read-string)
+;; And the one that opens a file by a name as the system takes it, for a
+;; program that has names of its own, as an editor with a working
+;; directory has.
+(define %open-binary-input-file open-binary-input-file)
 
 (define (features)
   "What this Scheme provides."

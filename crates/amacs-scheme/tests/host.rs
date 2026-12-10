@@ -204,6 +204,47 @@ fn running_code_can_be_interrupted() {
 }
 
 #[test]
+fn arithmetic_with_long_fractions_can_be_interrupted() {
+    let mut vm = Vm::new();
+    // Two fractions near the largest that there may be, whose product
+    // takes seconds to bring to lowest terms.
+    run_in(
+        &mut vm,
+        "(define x (/ (+ (expt 3 580000) 1) (+ (expt 7 330000) 1)))
+         (define y (/ (+ (expt 5 400000) 2) (+ (expt 11 270000) 3)))
+         (define cleaned #f)",
+    );
+    let interrupt = vm.interrupt_handle();
+    let setter = interrupt.clone();
+    let thread = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        setter.store(true, Ordering::Relaxed);
+    });
+    let started = std::time::Instant::now();
+    // As for any code that is stopped: a handler of errors does not take
+    // it, and what is to be done on the way out is done.
+    let report = vm
+        .eval(
+            "(guard (e (#t 'caught))
+               (dynamic-wind (lambda () #f)
+                             (lambda () (integer? (* x y)))
+                             (lambda () (set! cleaned #t))))",
+            "host",
+        )
+        .unwrap_err();
+    thread.join().unwrap();
+    assert_eq!(report.message, "interrupted");
+    assert!(
+        started.elapsed() < std::time::Duration::from_millis(1500),
+        "it took {:?}",
+        started.elapsed()
+    );
+    assert_eq!(run_in(&mut vm, "cleaned"), "#t");
+    assert!(!interrupt.load(Ordering::Relaxed));
+    assert_eq!(run_in(&mut vm, "(+ 1/2 1/3)"), "5/6");
+}
+
+#[test]
 fn fuel_bounds_how_long_code_runs() {
     let mut vm = Vm::new();
     vm.fuel = Some(10_000);

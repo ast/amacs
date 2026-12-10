@@ -33,6 +33,7 @@ fn new_port(core: &mut Core, kind: PortKind) -> Value {
         kind,
         open: true,
         fold_case: false,
+        shared: false,
     })))
 }
 
@@ -290,6 +291,23 @@ pub(crate) fn install(core: &mut Core) {
         },
     );
     core.define_native(
+        "%no-input-port",
+        0,
+        Some(0),
+        "A port with nothing to read, which stays open when it is closed: what current-input-port holds at first.",
+        |core, _| {
+            let port = new_port(
+                core,
+                PortKind::TextIn {
+                    text: Rc::from(""),
+                    pos: 0,
+                },
+            );
+            port_mut(core, "%no-input-port", port)?.shared = true;
+            Ok(port)
+        },
+    );
+    core.define_native(
         "%console-port",
         0,
         Some(0),
@@ -328,8 +346,13 @@ pub(crate) fn install(core: &mut Core) {
                 };
                 return Err(wrong(core, name, wanted, args[0]));
             }
+            // Everybody reads from it when given no other: closed, it
+            // would be closed for all.
+            if port.shared {
+                return Ok(Value::Void);
+            }
             match &mut port.kind {
-                // The console is everybody's: it is the output of the
+                // The console is everybody's too: it is the output of the
                 // session, which a closed port would end for all.
                 PortKind::Console => return Ok(Value::Void),
                 // What was left to read is of no use to anyone.

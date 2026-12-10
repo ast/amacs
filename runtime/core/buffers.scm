@@ -96,6 +96,18 @@ deletes, or not narrowed. The body may widen or narrow as it likes.")
 abandons the running command."
   (await (%read-key prompt)))
 
+(define (open-input-file name)
+  "A port that reads the text of a file, which is read whole now. The name
+is one of the editor's, as `read-file` takes it: relative to the working
+directory, with a leading ~ as the home directory."
+  (open-input-string (read-file name)))
+
+(define (open-binary-input-file name)
+  "A port that reads the bytes of a file of this machine, which is read
+whole now. The name is relative to the working directory, and a leading ~
+is the home directory."
+  (%open-binary-input-file (expand-file-name name)))
+
 (define (read-char . prompt-or-port)
   "With a prompt, a string: waits for a key that stands for a char and
 returns the char; any other key is an error. With a port, or with nothing

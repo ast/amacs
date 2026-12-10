@@ -31,7 +31,8 @@ The dialect is R7RS-small with these differences:
   quick up to that size. With two fractions whose tops and bottoms are both
   long it is slower: each result is brought to lowest terms, which takes
   time that grows with the square of the length, some 40 ms at a hundred
-  thousand bits and two seconds near the limit, and is not interrupted.
+  thousand bits and two seconds near the limit. It can be interrupted,
+  as any code can.
   Nothing is divided by an exact zero, a float neither: `(/ 1.5 0)` is an
   error, as `(log 0)` and `(atan 0 0)` are, while `(/ 1.5 0.0)` is
   `+inf.0`, because a float zero may be a small number that was rounded.
@@ -69,6 +70,19 @@ The dialect is R7RS-small with these differences:
   whose clauses apply raises again with `raise`, after its body is left,
   so that cannot be continued from.
 - Strings cannot be changed in place, and positions in them count chars.
+- A vector, a bytevector or a list that is written in the code is one
+  object for all the times that the code runs: changed in place, it stays
+  changed. R7RS calls that an error; nothing here stops it.
+- In the editor some names of files mean what the editor means by them:
+  `open-input-file` and `open-binary-input-file` take a name relative to
+  the working directory and a leading `~`, as `read-file` does, and
+  `file-exists?` and `delete-file` are the editor's own (a link that
+  leads nowhere exists, and a directory is deleted with all in it).
+  Closing the port that `current-input-port` holds at first closes
+  nothing, as with the output.
+- `#!fold-case` holds for the rest of its text, also for keywords such as
+  `#:Width`, for the names that a `module` form after it keeps to itself,
+  and for what follows a form that waits.
 - Ports read strings, bytevectors and files, and write to strings and
   bytevectors; a file is read whole when its port is opened, and there are
   no ports that write files (the editor has `write-file`). `display` and

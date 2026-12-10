@@ -2507,3 +2507,86 @@ fn what_is_raised_leaves_nothing_before_a_handler_has_dealt_with_it() {
     );
     assert_eq!(run_in(&mut vm, "log"), "(outer inner)");
 }
+
+#[test]
+fn names_read_without_regard_to_case_are_keywords_and_the_private_names_of_a_module_too() {
+    check(&[
+        (
+            "#!fold-case
+             (DEFINE (Frame #:KEY (Width 1)) WIDTH)
+             (frame #:WIDTH 5)",
+            "5",
+        ),
+        (
+            "#!fold-case\n(list '#:Abc (keyword? '#:ABC) (eq? '#:abc '#:ABC))",
+            "(#:abc #t #t)",
+        ),
+        ("(eq? '#:abc '#:ABC)", "#f"),
+    ]);
+    // The directive is before the module form: the names that the module
+    // keeps to itself are found as they are read, folded.
+    let mut vm = Vm::new();
+    run_in(
+        &mut vm,
+        "#!fold-case
+         (MODULE Loud (EXPORT Shout))
+         (DEFINE (Quiet) 'quiet)
+         (DEFINE (SHOUT) (QUIET))",
+    );
+    assert_eq!(
+        run_in(&mut vm, "(list (shout) (loud:quiet))"),
+        "(quiet quiet)"
+    );
+    assert!(run_in(&mut vm, "(quiet)").contains("unbound variable: quiet"));
+}
+
+#[test]
+fn whole_division_of_floats_and_numbers_at_the_edges_of_the_floats() {
+    check(&[
+        // The quotient of two long floats, which would be one too many
+        // if it were rounded before its whole part is taken.
+        (
+            "(call-with-values (lambda () (floor/ 18014398509481982. 3.)) list)",
+            "(6004799503160660.0 2.0)",
+        ),
+        (
+            "(floor-quotient 18014398509481984. 3.)",
+            "6004799503160661.0",
+        ),
+        (
+            "(list (floor-quotient -7. 2.) (floor-remainder -7. 2.) (truncate-quotient -7. 2.)
+                   (truncate-remainder -7. 2.) (floor-quotient 7. -2.) (floor-remainder 7. -2.)
+                   (quotient 7. 2) (modulo -7 2.))",
+            "(-4.0 1.0 -3.0 -1.0 -4.0 -1.0 3.0 1.0)",
+        ),
+        // An infinite magnitude at an angle of nothing is real.
+        (
+            "(list (make-polar +inf.0 0.0) (make-polar 2 0.0) (make-polar -inf.0 0.0))",
+            "(+inf.0 2.0 -inf.0)",
+        ),
+        // Powers and angles of exact numbers that no float holds.
+        ("(expt (expt 10 400) 0.5)", "1.0e+200"),
+        ("(< 9.99e99 (expt (expt 10 400) 0.25) 1.01e100)", "#t"),
+        (
+            "(< 0.99e-100 (expt (/ 1 (expt 10 400)) 0.25) 1.01e-100)",
+            "#t",
+        ),
+        ("(expt (expt 10 400) 2.0)", "+inf.0"),
+        (
+            "(let ((huge (expt 10 400)))
+               (list (atan huge huge) (atan (- huge) 1) (atan 1 (- huge)) (atan huge (* 2 huge))
+                     (= (atan (- huge) (- huge)) (atan -1 -1))))",
+            "(0.7853981633974483 -1.5707963267948966 3.141592653589793 0.4636476090008061 #t)",
+        ),
+        // The port that everybody reads from is not closed for all.
+        (
+            "(begin (close-port (current-input-port)) (close-input-port (current-input-port))
+                    (list (eof-object? (read-char)) (input-port-open? (current-input-port))))",
+            "(#t #t)",
+        ),
+        (
+            "(let ((port (open-input-string \"abc\"))) (close-port port) (input-port-open? port))",
+            "#f",
+        ),
+    ]);
+}

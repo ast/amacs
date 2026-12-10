@@ -252,6 +252,9 @@ pub struct Port {
     /// Whether `read` takes names from it without regard to case, as
     /// after `#!fold-case` in its text.
     pub fold_case: bool,
+    /// Whether the port is everybody's, as the first value of
+    /// `current-input-port` is: closing it closes nothing.
+    pub shared: bool,
 }
 
 pub enum PortKind {

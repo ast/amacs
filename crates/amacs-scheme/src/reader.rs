@@ -525,6 +525,12 @@ impl Reader<'_> {
                 if name.is_empty() {
                     return Err(self.error(start, "a keyword needs a name after #:"));
                 }
+                // Folded as the names are that it is to match.
+                let name = if self.fold_case {
+                    fold_case(&name)
+                } else {
+                    name
+                };
                 let symbol = self.symbols.intern(&name);
                 Ok(Syntax::new(Datum::Keyword(symbol), self.span(start)))
             }

@@ -103,6 +103,11 @@ pub struct Core {
     /// The same for one argument.
     pub(crate) call1: Handle,
     pub(crate) interrupt_tag: Symbol,
+    /// Set from outside to stop the code that runs. The machine looks at
+    /// it at every call; a procedure of the host that may take long, as
+    /// arithmetic with long fractions does, looks at it too and gives up,
+    /// and leaves it set for the machine to see.
+    pub(crate) interrupt: Arc<AtomicBool>,
     /// For each entry of [`Intrinsic::ALL`]: the variable that holds the
     /// procedure, and the procedure. Code compiled to the instruction
     /// checks that the variable still holds it.
@@ -237,6 +242,7 @@ impl Core {
             call0,
             call1,
             interrupt_tag,
+            interrupt: Arc::default(),
             intrinsics: Vec::new(),
             intrinsic_slots: Intrinsics::new(),
             intact: 0,
@@ -499,6 +505,17 @@ impl Core {
     }
 }
 
+/// What the start of a source text says of the rest of it, for a rest
+/// that is run by itself, as after a form that waited.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Carried {
+    /// The module that the text is the code of, as a `module` form said.
+    pub module: Option<Symbol>,
+    /// Whether names are read without regard to case, as `#!fold-case`
+    /// said.
+    pub fold_case: bool,
+}
+
 /// How running some code ended.
 #[derive(Debug)]
 pub enum Outcome {
@@ -640,10 +657,11 @@ impl Core {
 impl Vm {
     /// An interpreter with the standard procedures defined.
     pub fn new() -> Self {
+        let core = Core::new();
         let mut vm = Self {
-            core: Core::new(),
+            interrupt: core.interrupt.clone(),
+            core,
             fiber: Fiber::new(),
-            interrupt: Arc::default(),
             max_depth: 200_000,
             fuel: None,
         };
@@ -688,40 +706,46 @@ impl Vm {
         name: &str,
         each: impl FnMut(Result<Outcome, Report>, usize) -> bool,
     ) {
-        self.eval_each_in(source, name, None, each);
+        self.eval_each_in(source, name, Carried::default(), each);
     }
 
     /// The same for a text that is the rest of one whose start has run
     /// already, as when a form of a file waited for something: its code is
-    /// that of the module of that name, if one is given, which the start
-    /// of the text said. Returns the name of the module that the text is
-    /// of when its forms have run, for what may be left of it in turn.
+    /// read and compiled as the start of the text said. Returns what the
+    /// text says when its forms have run, for what may be left of it in
+    /// turn.
     pub fn eval_each_in(
         &mut self,
         source: &str,
         name: &str,
-        module: Option<Symbol>,
+        carried: Carried,
         mut each: impl FnMut(Result<Outcome, Report>, usize) -> bool,
-    ) -> Option<Symbol> {
+    ) -> Carried {
         let file = self.core.sources.add(name, source);
-        if let Some(module) = module.and_then(|name| self.core.modules.get(&name)) {
+        let module = carried.module.and_then(|name| self.core.modules.get(&name));
+        if let Some(module) = module {
             self.core.file_modules.insert(file, module.clone());
         }
-        self.eval_forms(source, file, &mut each);
-        self.core.file_modules.get(&file).map(|module| module.name)
+        let mut fold_case = carried.fold_case;
+        self.eval_forms(source, file, &mut fold_case, &mut each);
+        Carried {
+            module: self.core.file_modules.get(&file).map(|module| module.name),
+            fold_case,
+        }
     }
 
     fn eval_forms(
         &mut self,
         source: &str,
         file: u32,
+        fold_case: &mut bool,
         each: &mut impl FnMut(Result<Outcome, Report>, usize) -> bool,
     ) {
-        let (mut pos, mut fold_case) = (0, false);
+        let mut pos = 0;
         loop {
             // A form is read when the ones before it have run, so that a
             // mistake further down does not stop what comes before it.
-            let next = read_next(source, file, pos, &mut self.core.symbols, &mut fold_case);
+            let next = read_next(source, file, pos, &mut self.core.symbols, fold_case);
             let form = match next {
                 Ok(Some((form, after))) => {
                     pos = after;
@@ -885,6 +909,17 @@ impl Vm {
     /// Hands an error to whoever in the program handles errors. Fails with
     /// the error if nobody does.
     fn throw(&mut self, error: Error) -> Result<(), Error> {
+        // A procedure of the host that gave up because the code is to be
+        // stopped has left the request standing: it is the interruption
+        // that goes out, which no handler of errors takes, and not the
+        // procedure's own word for it.
+        let error = match error.payload {
+            None if self.interrupt.load(Ordering::Relaxed) => match self.attend() {
+                Err(interrupted) => interrupted,
+                Ok(()) => error,
+            },
+            _ => error,
+        };
         let payload = match error.payload {
             Some(payload) => payload,
             None => {

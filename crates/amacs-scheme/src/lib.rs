@@ -32,7 +32,7 @@ mod vm;
 pub use error::{Error, ErrorKind, Report};
 pub use source::Location;
 pub use value::{Foreign, Handle, Object, Symbol, Value};
-pub use vm::{Core, Outcome, Rooted, Vm};
+pub use vm::{Carried, Core, Outcome, Rooted, Vm};
 
 /// Definitions written in Scheme itself, loaded into every interpreter.
 pub(crate) const PRELUDE: &str = include_str!("prelude.scm");

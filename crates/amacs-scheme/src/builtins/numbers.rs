@@ -11,6 +11,7 @@
 //! is zero is a real number again.
 
 use std::cmp::Ordering;
+use std::sync::atomic::{self, AtomicBool};
 
 use num_bigint::BigInt;
 use num_integer::Integer;
@@ -426,7 +427,11 @@ impl Op {
 /// as long as those are sure of the quotient, and then all of them are
 /// done to the long numbers at once, which makes them some 60 bits
 /// shorter in two passes. The library's way takes a pass for each bit.
-pub(crate) fn gcd(a: &BigInt, b: &BigInt) -> BigInt {
+///
+/// It still takes time that grows with the square of the length, seconds
+/// for the longest numbers there may be. So it looks at `stop` in each
+/// step, and gives up with an error when that is set.
+fn gcd_until(a: &BigInt, b: &BigInt, stop: &AtomicBool) -> Result<BigInt, Error> {
     /// What the factors of a step stay below, to be of 64 bits.
     const FACTOR: i128 = 1 << 62;
     let (mut a, mut b) = (a.abs(), b.abs());
@@ -436,6 +441,9 @@ pub(crate) fn gcd(a: &BigInt, b: &BigInt) -> BigInt {
     // Here and after each step, a is not less than b and neither is
     // negative.
     while b.bits() > 64 {
+        if stop.load(atomic::Ordering::Relaxed) {
+            return Err(Error::new("interrupted"));
+        }
         let shift = a.bits().saturating_sub(126);
         let top = |value: &BigInt| (value >> shift).to_i128().unwrap_or(0);
         let (mut x, mut y) = (top(&a), top(&b));
@@ -480,44 +488,68 @@ pub(crate) fn gcd(a: &BigInt, b: &BigInt) -> BigInt {
         };
     }
     let Some(mut x) = b.to_u64().filter(|small| *small != 0) else {
-        return a;
+        return Ok(a);
     };
     let mut y = (&a % &b).to_u64().unwrap_or(0);
     while y != 0 {
         (x, y) = (y, x % y);
     }
-    BigInt::from(x)
+    Ok(BigInt::from(x))
+}
+
+/// The greatest common divisor, where nothing can stop the work: of the
+/// numbers of a text that is read, which are short.
+pub(crate) fn gcd(a: &BigInt, b: &BigInt) -> BigInt {
+    static NEVER: AtomicBool = AtomicBool::new(false);
+    gcd_until(a, b, &NEVER).unwrap_or_default()
 }
 
 /// The sum of two fractions, or the first less the second, in lowest
 /// terms. The common divisors are looked for among the bottoms and not
 /// in the sum of the products, which is twice as long (Knuth, volume 2,
 /// 4.5.1).
-fn add_ratios(x: &BigRational, y: &BigRational, subtract: bool) -> BigRational {
-    let common = gcd(x.denom(), y.denom());
+fn add_ratios(
+    x: &BigRational,
+    y: &BigRational,
+    subtract: bool,
+    stop: &AtomicBool,
+) -> Result<BigRational, Error> {
+    let common = gcd_until(x.denom(), y.denom(), stop)?;
     let (x_bottom, y_bottom) = (x.denom() / &common, y.denom() / &common);
     let (left, right) = (x.numer() * &y_bottom, y.numer() * &x_bottom);
     let top = if subtract { left - right } else { left + right };
     if common.is_one() {
-        return BigRational::new_raw(top, x_bottom * y_bottom);
+        return Ok(BigRational::new_raw(top, x_bottom * y_bottom));
     }
-    let rest = gcd(&top, &common);
-    BigRational::new_raw(top / &rest, x_bottom * (y.denom() / &rest))
+    let rest = gcd_until(&top, &common, stop)?;
+    Ok(BigRational::new_raw(
+        top / &rest,
+        x_bottom * (y.denom() / &rest),
+    ))
 }
 
 /// The product of two fractions in lowest terms: only a top and the
 /// bottom of the other can have a common divisor.
-fn multiply_ratios(x: &BigRational, y: &BigRational) -> BigRational {
-    let (first, second) = (gcd(x.numer(), y.denom()), gcd(y.numer(), x.denom()));
-    BigRational::new_raw(
+fn multiply_ratios(
+    x: &BigRational,
+    y: &BigRational,
+    stop: &AtomicBool,
+) -> Result<BigRational, Error> {
+    let first = gcd_until(x.numer(), y.denom(), stop)?;
+    let second = gcd_until(y.numer(), x.denom(), stop)?;
+    Ok(BigRational::new_raw(
         (x.numer() / &first) * (y.numer() / &second),
         (x.denom() / &second) * (y.denom() / &first),
-    )
+    ))
 }
 
 /// One fraction divided by another that is not zero, in lowest terms.
-fn divide_ratios(x: &BigRational, y: &BigRational) -> BigRational {
-    multiply_ratios(x, &over(y.denom().clone(), y.numer().clone()))
+fn divide_ratios(
+    x: &BigRational,
+    y: &BigRational,
+    stop: &AtomicBool,
+) -> Result<BigRational, Error> {
+    multiply_ratios(x, &over(y.denom().clone(), y.numer().clone()), stop)
 }
 
 /// A fraction of a top and a bottom that have no common divisor, the
@@ -574,7 +606,7 @@ fn both_exact(a: &Num, b: &Num) -> Option<(BigRational, BigRational)> {
         .flatten()
 }
 
-fn arithmetic(op: Op, a: &Num, b: &Num) -> Result<Num, Error> {
+fn arithmetic(op: Op, a: &Num, b: &Num, stop: &AtomicBool) -> Result<Num, Error> {
     if let (Num::Int(x), Num::Int(y)) = (a, b) {
         let small = match op {
             Op::Add => x.checked_add(*y),
@@ -615,7 +647,7 @@ fn arithmetic(op: Op, a: &Num, b: &Num) -> Result<Num, Error> {
                 ),
                 Op::Mul => {
                     let (whole, part) = if x.is_integer() { (&x, &y) } else { (&y, &x) };
-                    let common = gcd(whole.numer(), part.denom());
+                    let common = gcd_until(whole.numer(), part.denom(), stop)?;
                     BigRational::new_raw(
                         whole.numer() / &common * part.numer(),
                         part.denom() / &common,
@@ -626,9 +658,9 @@ fn arithmetic(op: Op, a: &Num, b: &Num) -> Result<Num, Error> {
         Some((x, y)) => sized(
             op.name(),
             match op {
-                Op::Add => add_ratios(&x, &y, false),
-                Op::Sub => add_ratios(&x, &y, true),
-                Op::Mul => multiply_ratios(&x, &y),
+                Op::Add => add_ratios(&x, &y, false, stop)?,
+                Op::Sub => add_ratios(&x, &y, true, stop)?,
+                Op::Mul => multiply_ratios(&x, &y, stop)?,
             },
         ),
         None => {
@@ -659,8 +691,8 @@ pub(crate) fn stepped(
         return Ok(Value::Int(value));
     }
     let (start, step) = (num(core, who, start)?, num(core, who, step)?);
-    let way = arithmetic(Op::Mul, &Num::Int(index), &step)?;
-    Ok(arithmetic(Op::Add, &start, &way)?.value(core))
+    let way = arithmetic(Op::Mul, &Num::Int(index), &step, &core.interrupt)?;
+    Ok(arithmetic(Op::Add, &start, &way, &core.interrupt)?.value(core))
 }
 
 /// Folds integers of 64 bits with an operation, as long as they all are
@@ -681,7 +713,7 @@ fn small_fold(args: &[Value], start: i64, op: Op) -> Option<i64> {
     Some(total)
 }
 
-fn divide(a: &Num, b: &Num) -> Result<Num, Error> {
+fn divide(a: &Num, b: &Num, stop: &AtomicBool) -> Result<Num, Error> {
     match (a, b) {
         (Num::Int(x), Num::Int(y)) if *y != 0 && x.checked_rem(*y) == Some(0) => {
             return Ok(Num::Int(x / y));
@@ -702,27 +734,28 @@ fn divide(a: &Num, b: &Num) -> Result<Num, Error> {
             if rest.is_zero() {
                 Ok(Num::Exact(BigRational::from_integer(quotient)))
             } else {
-                sized("/", fraction(x.numer(), y.numer()))
+                let common = gcd_until(x.numer(), y.numer(), stop)?;
+                sized("/", over(x.numer() / &common, y.numer() / &common))
             }
         }
         // A fraction by an integer, or an integer by a fraction: only
         // the two tops, or the integer and the other's top, can have a
         // common divisor.
         Some((x, y)) if y.is_integer() => {
-            let common = gcd(x.numer(), y.numer());
+            let common = gcd_until(x.numer(), y.numer(), stop)?;
             sized(
                 "/",
                 over(x.numer() / &common, x.denom() * (y.numer() / &common)),
             )
         }
         Some((x, y)) if x.is_integer() => {
-            let common = gcd(x.numer(), y.numer());
+            let common = gcd_until(x.numer(), y.numer(), stop)?;
             sized(
                 "/",
                 over(x.numer() / &common * y.denom(), y.numer() / &common),
             )
         }
-        Some((x, y)) => sized("/", divide_ratios(&x, &y)),
+        Some((x, y)) => sized("/", divide_ratios(&x, &y, stop)?),
         None => Ok(Num::Float(a.float() / b.float())),
     }
 }
@@ -999,10 +1032,19 @@ fn whole_division(
     } else {
         rest
     };
-    let quotient = if floor {
-        (x / y).floor()
+    // The quotient is the dividend less what is left over, divided: that
+    // is a whole number but for the rounding of floats, and is made one.
+    // The quotient of the two floats would be rounded before its whole
+    // part is taken, to one too many for long numbers. Not by an
+    // infinity, which leaves all of it over.
+    let quotient = if y.is_infinite() {
+        if floor {
+            (x / y).floor()
+        } else {
+            (x / y).trunc()
+        }
     } else {
-        (x / y).trunc()
+        ((x - rest) / y).round()
     };
     Ok((Value::Float(quotient), Value::Float(rest)))
 }
@@ -1027,7 +1069,7 @@ pub(super) fn install(core: &mut Core) {
             };
             let mut total = num(core, name, *first)?;
             for arg in rest {
-                total = arithmetic(op, &total, &num(core, name, *arg)?)?;
+                total = arithmetic(op, &total, &num(core, name, *arg)?, &core.interrupt)?;
             }
             Ok(total.value(core))
         });
@@ -1053,7 +1095,7 @@ pub(super) fn install(core: &mut Core) {
             }
             let mut total = first;
             for arg in &args[1..] {
-                total = arithmetic(Op::Sub, &total, &num(core, "-", *arg)?)?;
+                total = arithmetic(Op::Sub, &total, &num(core, "-", *arg)?, &core.interrupt)?;
             }
             Ok(total.value(core))
         },
@@ -1069,11 +1111,11 @@ pub(super) fn install(core: &mut Core) {
             }
             let first = num(core, "/", args[0])?;
             if args.len() == 1 {
-                return Ok(divide(&Num::Int(1), &first)?.value(core));
+                return Ok(divide(&Num::Int(1), &first, &core.interrupt)?.value(core));
             }
             let mut total = first;
             for arg in &args[1..] {
-                total = divide(&total, &num(core, "/", *arg)?)?;
+                total = divide(&total, &num(core, "/", *arg)?, &core.interrupt)?;
             }
             Ok(total.value(core))
         },
@@ -1423,23 +1465,23 @@ pub(super) fn install(core: &mut Core) {
         });
     }
     // Each with what it is of no numbers, and how it takes one more in.
-    type Join = fn(&BigInt, &BigInt) -> BigInt;
+    type Join = fn(&BigInt, &BigInt, &AtomicBool) -> Result<BigInt, Error>;
     let divisors: [(&str, i64, Join, &str); 2] = [
         (
             "gcd",
             0,
-            |a, b| gcd(a, b),
+            gcd_until,
             "(gcd integer ...) The greatest common divisor.",
         ),
         (
             "lcm",
             1,
-            |a, b| {
-                if a.is_zero() || b.is_zero() {
+            |a, b, stop| {
+                Ok(if a.is_zero() || b.is_zero() {
                     BigInt::zero()
                 } else {
-                    (a / gcd(a, b) * b).abs()
-                }
+                    (a / gcd_until(a, b, stop)? * b).abs()
+                })
             },
             "(lcm integer ...) The least common multiple.",
         ),
@@ -1458,7 +1500,7 @@ pub(super) fn install(core: &mut Core) {
                     other => other.integer(),
                 }
                 .ok_or_else(|| wrong(core, name, "an integer", *arg))?;
-                result = fold(&result, &integer);
+                result = fold(&result, &integer, &core.interrupt)?;
                 if result.bits() > EXACT_BITS {
                     sized(name, BigRational::from_integer(result.clone()))?;
                 }
@@ -1601,7 +1643,12 @@ pub(super) fn install(core: &mut Core) {
                 other => other.ratio().expect("exact"),
             };
             let (x, y) = (exact(&x), exact(&y).abs());
-            let simplest = simplest_between(&add_ratios(&x, &y, true), &add_ratios(&x, &y, false));
+            let stop = &core.interrupt;
+            let (low, high) = (
+                add_ratios(&x, &y, true, stop)?,
+                add_ratios(&x, &y, false, stop)?,
+            );
+            let simplest = simplest_between(&low, &high);
             Ok(if inexact {
                 Value::Float(ratio_float(&simplest))
             } else {
@@ -1784,11 +1831,26 @@ pub(super) fn install(core: &mut Core) {
                 let z = complex_arg(core, "atan", args[0])?;
                 return Ok(complex_value(core, z.atan()));
             }
-            let y = num(core, "atan", args[0])?.float();
-            Ok(Value::Float(match args.get(1) {
-                Some(x) => y.atan2(num(core, "atan", *x)?.float()),
-                None => y.atan(),
-            }))
+            let y = num(core, "atan", args[0])?;
+            let Some(x) = args.get(1) else {
+                return Ok(Value::Float(y.float().atan()));
+            };
+            let x = num(core, "atan", *x)?;
+            // Two exact numbers of which one is beyond what a float
+            // holds: the angle is that of their quotient, which may not
+            // be, in the quarter that their signs say.
+            if x.is_exact()
+                && y.is_exact()
+                && x.signum() != Ordering::Equal
+                && (x.float().is_infinite() || y.float().is_infinite())
+            {
+                let sign = |n: &Num| if n.signum() == Ordering::Less { -1.0 } else { 1.0 };
+                let (up, along) = (sign(&y), sign(&x));
+                let size = |n: Num| if n.signum() == Ordering::Less { n.negated() } else { n };
+                let slope = divide(&size(y), &size(x), &core.interrupt)?.float();
+                return Ok(Value::Float((up * slope).atan2(along)));
+            }
+            Ok(Value::Float(y.float().atan2(x.float())))
         },
     );
     core.define_native(
@@ -1880,6 +1942,20 @@ pub(super) fn install(core: &mut Core) {
                 }
             }
             let (x, y) = (base.float(), power.float());
+            // An exact base beyond what a float holds, whose power is
+            // not: by its root, or by its logarithm, which are worked
+            // out from its parts.
+            if let Num::Exact(value) = &base
+                && value.is_positive()
+                && !x.is_normal()
+                && y.is_finite()
+            {
+                return Ok(Value::Float(if y == 0.5 {
+                    sqrt_ratio(value)
+                } else {
+                    (y * (ln_integer(value.numer()) - ln_integer(value.denom()))).exp()
+                }));
+            }
             if y == 0.5 {
                 // The square root, which is rounded as it should be and
                 // has no real part for a negative number.
@@ -1906,7 +1982,7 @@ pub(super) fn install(core: &mut Core) {
                 return Ok(complex_value(core, z.mul(z)));
             }
             let number = num(core, "square", args[0])?;
-            Ok(arithmetic(Op::Mul, &number, &number)?.value(core))
+            Ok(arithmetic(Op::Mul, &number, &number, &core.interrupt)?.value(core))
         },
     );
     core.define_native(
@@ -1980,7 +2056,10 @@ pub(super) fn install(core: &mut Core) {
                 return Ok(args[0]);
             }
             let a = angle.float();
-            Ok(complex_value(core, C(m * a.cos(), m * a.sin())))
+            // A part that is nothing times the magnitude is nothing, an
+            // infinite magnitude too, which times zero is no number.
+            let times = |part: f64| if part == 0.0 { part } else { m * part };
+            Ok(complex_value(core, C(times(a.cos()), times(a.sin()))))
         },
     );
     core.define_native(

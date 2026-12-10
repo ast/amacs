@@ -63,12 +63,16 @@ pub fn defined_names(core: &mut Core, file: u32, pos: usize) -> Vec<Symbol> {
         return Vec::new();
     };
     let mut names = Vec::new();
-    let (mut pos, mut fold_case) = (pos, false);
+    // Read from the start, though only the forms from `pos` on count: a
+    // `#!fold-case` before them says how their names are read.
+    let (from, mut pos, mut fold_case) = (pos, 0, false);
     while let Ok(Some((form, after))) =
         read_next(&text, file, pos, &mut core.symbols, &mut fold_case)
     {
         pos = after;
-        defined_by(core, &form, &mut names);
+        if after > from {
+            defined_by(core, &form, &mut names);
+        }
     }
     names
 }

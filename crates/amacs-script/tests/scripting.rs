@@ -283,6 +283,44 @@ fn what_follows_a_form_that_waits_is_still_code_of_the_module() {
 }
 
 #[test]
+fn what_follows_a_form_that_waits_is_still_read_without_regard_to_case() {
+    let mut h = Harness::new(70, 8);
+    h.eval(
+        "#!fold-case
+         (DEFINE Answer (read-string \"Name: \"))
+         (DEFINE (Shouted) (STRING-UPCASE ANSWER))",
+    );
+    assert_eq!(h.echo(), "Name:");
+    h.type_text("four").keys("RET");
+    assert_eq!(h.eval("(shouted)"), "\"FOUR\"");
+}
+
+#[test]
+fn a_port_on_a_file_takes_the_name_as_the_editor_does() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("notes.txt"), "first line\nsecond\n").unwrap();
+    std::fs::write(dir.path().join("bytes.bin"), [0_u8, 255, 7]).unwrap();
+    let mut h = Harness::new(70, 8);
+    // The working directory is that of the buffer's file.
+    h.eval(&format!("(find-file {:?})", dir.path().join("notes.txt")));
+    assert_eq!(
+        h.eval("(let ((port (open-input-file \"notes.txt\"))) (list (read-line port) (read-line port)))"),
+        "(\"first line\" \"second\")"
+    );
+    assert_eq!(
+        h.eval("(call-with-input-file \"./notes.txt\" read-line)"),
+        "\"first line\""
+    );
+    assert_eq!(
+        h.eval("(read-bytevector 8 (open-binary-input-file \"bytes.bin\"))"),
+        "#u8(0 255 7)"
+    );
+    let missing =
+        h.eval("(guard (e (#t (error-object-message e))) (open-input-file \"none.txt\"))");
+    assert!(missing.contains("cannot read"), "{missing}");
+}
+
+#[test]
 fn a_file_whose_bytes_are_not_its_text_is_read_and_written_by_a_handler() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("notes.md.rev");
