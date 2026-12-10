@@ -453,6 +453,10 @@ or a zip file, one on each line with its size and time. A member that is
 text can be read but not saved back; members can be copied out."
   (set-buffer-read-only! #t))
 
+;; Its lines are things that are pressed, not text: the pointer is an
+;; arrow over them.
+(add-hook! 'archive-mode-hook (lambda () (set-local! 'pointer-shape 'arrow)))
+
 ;; Writes the members into the current buffer and puts point on the row
 ;; with an index, or the nearest there is.
 (define (%archive-show state members index)

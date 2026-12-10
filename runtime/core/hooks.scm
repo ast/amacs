@@ -22,6 +22,10 @@
 ;;;                      directory, with the buffer's name and the directory
 ;;;   after-make-frame-hook  after a client opened a window or a terminal
 ;;;                      on the editor, with that frame the current one
+;;;   pointer-move-hook  after the pointer came to another cell of a
+;;;                      window of the system with no button held;
+;;;                      (mouse-position) says where, and
+;;;                      (set-pointer-shape! 'hand) what it looks like there
 ;;; Every mode also has a hook named after it, such as `rust-mode-hook`.
 
 (define %hooks (make-hash-table))

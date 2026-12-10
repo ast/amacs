@@ -183,3 +183,51 @@ fn headings_are_places_to_go_and_can_change_level() {
         with_point(&mut h)
     );
 }
+
+#[test]
+fn the_pointer_is_a_hand_over_a_link_and_says_when_a_command_waits() {
+    use amacs_proto::{MouseEvent, PointerShape};
+
+    let mut h = setup("see https://example.org here\nplain\nlast https://example.org\n");
+    let shape = |h: &mut Harness| {
+        h.session
+            .editor_mut()
+            .take_pointer_shape()
+            .map(|(_, shape)| shape)
+    };
+    let move_to = |h: &mut Harness, col, row| {
+        h.mouse(MouseEvent::Move { col, row });
+    };
+    assert_eq!(shape(&mut h), None, "over text, as it is at first");
+    move_to(&mut h, 6, 0);
+    assert_eq!(shape(&mut h), Some(PointerShape::Hand));
+    move_to(&mut h, 12, 0);
+    assert_eq!(shape(&mut h), None, "along the link it stays one");
+    move_to(&mut h, 1, 0);
+    assert_eq!(shape(&mut h), Some(PointerShape::Text));
+    move_to(&mut h, 3, 1);
+    assert_eq!(shape(&mut h), None);
+    // The blank after a link that ends its line is no link.
+    move_to(&mut h, 20, 2);
+    assert_eq!(shape(&mut h), Some(PointerShape::Hand));
+    move_to(&mut h, 40, 2);
+    assert_eq!(shape(&mut h), Some(PointerShape::Text));
+
+    // A command waits for a program: after a moment the pointer says so,
+    // also over a link, and no longer when the program is done.
+    h.eval(
+        r#"(define-command (slow)
+             "Run a program and wait for it."
+             (run-process "sh" '("-c" "sleep 0.8"))
+             (message "the program is done"))
+           (global-set-key "C-c q" 'slow)"#,
+    );
+    move_to(&mut h, 6, 0);
+    assert_eq!(shape(&mut h), Some(PointerShape::Hand));
+    h.keys("C-c q");
+    assert_eq!(shape(&mut h), None, "not at once: most programs are quick");
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert_eq!(shape(&mut h), Some(PointerShape::Progress));
+    h.wait_until(|h| h.echo() == "the program is done");
+    assert_eq!(shape(&mut h), Some(PointerShape::Hand));
+}

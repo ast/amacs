@@ -524,6 +524,10 @@ them through now, G fetches the feeds. An entry that is read stays listed
 until g."
   (set-buffer-read-only! #t))
 
+;; Its lines are things that are pressed, not text: the pointer is an
+;; arrow over them.
+(add-hook! 'feeds-search-mode-hook (lambda () (set-local! 'pointer-shape 'arrow)))
+
 (define (%feeds-show-progress!)
   (when (member %feeds-buffer (buffer-list))
     (with-current-buffer %feeds-buffer

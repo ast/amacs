@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use crate::{DrawOp, InputEvent};
 
 /// Changes whenever a message changes shape. Client and server must agree.
-pub const PROTOCOL_VERSION: u32 = 17;
+pub const PROTOCOL_VERSION: u32 = 18;
 
 /// The most bytes of text that the clipboard or the primary selection is
 /// given, taken from, or that a drop of text carries. A kill ring is not
@@ -224,6 +224,11 @@ pub enum PointerShape {
     Copy,
     /// Something is carried that cannot be put where the pointer is.
     NoDrop,
+    /// Over what a press follows to somewhere else, as a link.
+    Hand,
+    /// The editor is waiting for a program to finish, and what is done
+    /// meanwhile waits with it.
+    Progress,
 }
 
 /// What a drag out of the editor carries.

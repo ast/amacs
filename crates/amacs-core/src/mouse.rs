@@ -4,6 +4,7 @@
 //! ask the editor where the pointer is and where its button went down.
 
 use std::ops::Range;
+use std::time::{Duration, Instant};
 
 use amacs_proto::{DragPayload, DropKind, Key, KeyCode, Mods, MouseEvent, NamedKey, PointerShape};
 use amacs_text::Text;
@@ -28,9 +29,11 @@ pub(crate) struct Mouse {
     /// the frontend has yet to be told of it.
     carried: Option<DragPayload>,
     carried_changed: bool,
-    /// What code said the pointer looks like while its button is held,
-    /// as a mode that drags things does: gone when the button is let go.
-    held_shape: Option<PointerShape>,
+    /// What code said the pointer looks like where it is and with what
+    /// it is doing, as a mode that drags things does, or one that knows
+    /// what is under the pointer: gone when the pointer does the next
+    /// thing but drag on.
+    said_shape: Option<PointerShape>,
     /// What the frontend was last told the pointer looks like.
     shown_shape: PointerShape,
 }
@@ -43,10 +46,25 @@ impl Default for Mouse {
             press: None,
             carried: None,
             carried_changed: false,
-            held_shape: None,
+            said_shape: None,
             shown_shape: PointerShape::default(),
         }
     }
+}
+
+/// How long a command waits for a program before the pointer says so: a
+/// program that is done at once does not make the pointer flicker.
+const WAITING_SHOWN_AFTER: Duration = Duration::from_millis(250);
+
+/// Whether a command is waiting for a program, as the pointer knows it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum Waiting {
+    #[default]
+    No,
+    /// Since then, and the pointer does not say so yet.
+    Since(Instant),
+    /// And the pointer says so.
+    Shown,
 }
 
 /// The last press of a button.
@@ -100,7 +118,7 @@ impl Editor {
                 clicks,
             } => {
                 self.frame_mut().mouse.press = None;
-                self.frame_mut().mouse.held_shape = None;
+                self.frame_mut().mouse.said_shape = None;
                 self.frame_mut().mouse.cell = (col, row);
                 self.frame_mut().mouse.mods = mods;
                 if self.in_minibuffer() || self.key_prompt.is_some() {
@@ -174,9 +192,15 @@ impl Editor {
                 // Let go, the pointer carries nothing, whatever became of
                 // what it was pressed on, and looks as it does where it is.
                 self.set_drag_payload(None);
-                self.frame_mut().mouse.held_shape = None;
+                self.frame_mut().mouse.said_shape = None;
             }
-            MouseEvent::Move { col, row } => self.frame_mut().mouse.cell = (col, row),
+            MouseEvent::Move { col, row } => {
+                // What was said of the place that it was at is not said of
+                // this one. Code that knows what is here says so.
+                self.frame_mut().mouse.cell = (col, row);
+                self.frame_mut().mouse.said_shape = None;
+                self.run_hook("pointer-move-hook", Vec::new());
+            }
             MouseEvent::DragOut => {
                 // What the pointer carried is another program's now, and no
                 // release will come. The buffer that the button was pressed
@@ -185,23 +209,26 @@ impl Editor {
                     self.run_mouse_key(Key::named(NamedKey::DragOut));
                 }
                 self.frame_mut().mouse.press = None;
-                self.frame_mut().mouse.held_shape = None;
+                self.frame_mut().mouse.said_shape = None;
                 self.set_drag_payload(None);
             }
         }
     }
 
-    /// Says what the pointer looks like while its button is held, as a
-    /// command that drags something does at each move: `None` for what it
-    /// looks like anyway. It is forgotten when the button is let go.
+    /// Says what the pointer looks like where it is now: as a command
+    /// that drags something does at each move, and what is on the hook
+    /// for the pointer's moves does for what is under it. `None` is for
+    /// what it looks like anyway. It is forgotten when the pointer moves
+    /// on with no button held, and when a button is pressed or let go.
     pub fn set_pointer_shape(&mut self, shape: Option<PointerShape>) {
-        self.frame_mut().mouse.held_shape = shape;
+        self.frame_mut().mouse.said_shape = shape;
     }
 
     /// A frame whose pointer looks other than its frontend was last told,
     /// and what it looks like now. `None` when there is no such frame
     /// left.
     pub fn take_pointer_shape(&mut self) -> Option<(FrameId, PointerShape)> {
+        self.note_waiting(Instant::now());
         let frames: Vec<FrameId> = self.frames.keys().collect();
         frames.into_iter().find_map(|id| {
             let shape = self.pointer_shape_in(id);
@@ -213,18 +240,44 @@ impl Editor {
         })
     }
 
+    /// Takes note of whether a command is waiting for a program, and for
+    /// how long: after a moment of it the pointer says so.
+    fn note_waiting(&mut self, now: Instant) {
+        match (self.holds_input(), self.waiting) {
+            (true, Waiting::No) => self.waiting = Waiting::Since(now),
+            (true, Waiting::Since(since)) if now.duration_since(since) >= WAITING_SHOWN_AFTER => {
+                self.waiting = Waiting::Shown;
+            }
+            (false, _) => self.waiting = Waiting::No,
+            _ => {}
+        }
+    }
+
+    /// When the pointer is to say that a command is waiting, if it is
+    /// waiting and the pointer does not say so yet.
+    pub(crate) fn waiting_deadline(&self) -> Option<Instant> {
+        match self.waiting {
+            Waiting::Since(since) => Some(since + WAITING_SHOWN_AFTER),
+            _ => None,
+        }
+    }
+
     /// What the pointer of a frame looks like: what the code that drags
-    /// with it says, and else what is under it. Over the text of a window
+    /// with it says; that the editor waits for a program, if it does;
+    /// what code said of the place; and else what is under it. Over the
+    /// text of a window
     /// that is what the buffer's `pointer-shape` says, and over a mode
     /// line and the numbers of the lines an arrow. Under the windows,
     /// where the questions are answered, it is over text.
     fn pointer_shape_in(&self, id: FrameId) -> PointerShape {
         let frame = &self.frames[id];
         let mouse = &frame.mouse;
-        if let Some(shape) = mouse.held_shape
-            && mouse.press.as_ref().is_some_and(|press| press.held)
-        {
-            return shape;
+        let held = mouse.press.as_ref().is_some_and(|press| press.held);
+        match mouse.said_shape {
+            Some(shape) if held => return shape,
+            _ if self.waiting == Waiting::Shown => return PointerShape::Progress,
+            Some(shape) => return shape,
+            None => {}
         }
         let (col, row) = mouse.cell;
         let under = frame.layout.leaves().into_iter().find(|leaf| {

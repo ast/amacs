@@ -548,6 +548,10 @@ in another window, t gives it its next state, f and b show the next and
 the span before, . today, g makes the agenda anew, and q leaves it."
   (set-buffer-read-only! #t))
 
+;; Its lines are things that are pressed, not text: the pointer is an
+;; arrow over them.
+(add-hook! 'org-agenda-mode-hook (lambda () (set-local! 'pointer-shape 'arrow)))
+
 (define (%org-agenda-line entry time label #:optional end)
   ;; The text of the line of an item.
   (let* ((category (string-pad-right (string-append (org-entry-category entry) ":") 12))

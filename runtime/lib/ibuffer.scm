@@ -312,6 +312,10 @@ by the optional argument."
   "Major mode of the buffer list: the buffers grouped by project, with keys
 that mark them and act on the marked ones. Start it with C-x C-b.")
 
+;; Its lines are things that are pressed, not text: the pointer is an
+;; arrow over them.
+(add-hook! 'ibuffer-mode-hook (lambda () (set-local! 'pointer-shape 'arrow)))
+
 (define-command (ibuffer)
   "List the buffers, grouped by project, with point on the current one.
 m marks, D kills, S saves the marked buffers; RET switches to the buffer

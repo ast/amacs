@@ -925,7 +925,7 @@ pub const API: &[ApiFn] = api! {
             ed.set_drag_payload(payload);
             Ok(Value::Void)
         };
-    "set-pointer-shape!" (1, Some(1)) "Say what the pointer looks like while its button is held, in a window of the system: the symbol grabbing while it carries something that would be moved to where it is, copy where that would be copied, no-drop where it cannot be put, arrow or text, or #f for what it looks like anyway. A command that drags something says so at each move; when the button is let go it is forgotten. What the pointer looks like with no button held is the pointer-shape option of the buffer under it." =>
+    "set-pointer-shape!" (1, Some(1)) "Say what the pointer looks like where it is now, in a window of the system: the symbol hand over what a press follows, as a link; grabbing while it carries something that would be moved to where it is, copy where that would be copied, no-drop where it cannot be put; arrow, text or progress; or #f for what it looks like anyway. A command that drags something says so at each move, and a procedure on pointer-move-hook says so for what is under the pointer, which (mouse-position) gives. It is forgotten when the pointer moves on with no button held, and when a button is pressed or let go. Unsaid, the pointer looks as the pointer-shape option of the buffer under it says." =>
         |ed, args| {
             use amacs_proto::PointerShape;
             let shape = match &args[0] {
@@ -936,9 +936,11 @@ pub const API: &[ApiFn] = api! {
                     "grabbing" => PointerShape::Grabbing,
                     "copy" => PointerShape::Copy,
                     "no-drop" => PointerShape::NoDrop,
+                    "hand" => PointerShape::Hand,
+                    "progress" => PointerShape::Progress,
                     _ => {
                         return Err(CmdError::msg(
-                            "set-pointer-shape! takes text, arrow, grabbing, copy, no-drop or #f",
+                            "set-pointer-shape! takes text, arrow, hand, grabbing, copy, no-drop, progress or #f",
                         ));
                     }
                 }),

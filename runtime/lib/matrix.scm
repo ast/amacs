@@ -643,6 +643,10 @@ the talks with one person and the other rooms, the one last written in
 first. Each has the number of messages that are not read; a number with @
 is of messages that name you. RET shows the room of the line.")
 
+;; Its lines are things that are pressed, not text: the pointer is an
+;; arrow over them.
+(add-hook! 'matrix-rooms-mode-hook (lambda () (set-local! 'pointer-shape 'arrow)))
+
 (define-major-mode matrix-room-mode special-mode "Matrix-Room"
   "Major mode of a Matrix room or of a thread in one: its messages, the
 newest last. RET writes a message of a line and c one of more lines, p

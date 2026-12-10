@@ -217,6 +217,8 @@ pub struct Editor {
     /// tell when a size changes.
     window_sizes: HashMap<WindowId, (BufferId, usize, usize)>,
     this_command: Option<String>,
+    /// Whether a command is waiting for a program, for the pointer.
+    pub(crate) waiting: crate::mouse::Waiting,
     /// How many commands have been started. One that finds more of them
     /// started at its end than at its start has run another inside it,
     /// as `M-x` does: that one ends the user's command, when it has run,
@@ -314,6 +316,7 @@ impl Editor {
             last_drop_text: String::new(),
             window_sizes: HashMap::new(),
             this_command: None,
+            waiting: crate::mouse::Waiting::default(),
             commands_started: 0,
             last_command: None,
             default_directory: std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/")),
@@ -1003,6 +1006,7 @@ impl Editor {
             self.auto_revert_due,
             self.extend_deadline(),
             self.held_notice_deadline(),
+            self.waiting_deadline(),
         ]
         .into_iter()
         .flatten()

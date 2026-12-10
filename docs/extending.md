@@ -96,6 +96,8 @@ editor runs `pre-command-hook` and `post-command-hook` around every command,
 `change-major-mode-hook` in a buffer that was given another major mode,
 which has taken away the options that the buffer had for itself and left
 its minor modes on,
+`pointer-move-hook` when the pointer has come to another cell of a window
+of the system with no button held,
 `window-size-change-hook` when the text area of a window changes size or
 comes to show another buffer, `after-make-frame-hook` when a client has
 opened a window or a terminal on the editor, with that frame the current
@@ -877,6 +879,15 @@ what letting go would do, at each move: `(set-pointer-shape! 'grabbing)`
 where what is carried would be moved, `'copy` where it would be copied,
 `'no-drop` where it cannot go, and `#f` for the look of the place. It is
 forgotten when the button is let go.
+
+With no button held, `pointer-move-hook` runs when the pointer has come to
+another cell, and a procedure on it says what is special about the place:
+`(mouse-position)` gives the window and the position, and
+`(set-pointer-shape! 'hand)` makes the pointer a hand there, until it
+moves on. So it is over links, in every mode that has them
+(`runtime/lib/links.scm`). When a command has waited for a program for a
+quarter of a second, the pointer says that the editor is busy, until the
+program is done.
 
 `Z` compresses or uncompresses the marked files, each where it is:
 `runtime/lib/archive.scm` is the code. A compressed file is uncompressed,

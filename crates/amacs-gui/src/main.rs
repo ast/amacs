@@ -523,6 +523,8 @@ impl App {
             PointerShape::Grabbing => CursorIcon::Grabbing,
             PointerShape::Copy => CursorIcon::Copy,
             PointerShape::NoDrop => CursorIcon::NoDrop,
+            PointerShape::Hand => CursorIcon::Pointer,
+            PointerShape::Progress => CursorIcon::Progress,
         };
         // A theme without the picture has the arrow.
         if pointer.set_cursor(&self.wayland, icon).is_err() {

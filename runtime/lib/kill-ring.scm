@@ -90,6 +90,10 @@
   "Major mode of the buffer that shows the kill ring."
   (set-buffer-read-only! #t))
 
+;; Its lines are things that are pressed, not text: the pointer is an
+;; arrow over them.
+(add-hook! 'kill-ring-mode-hook (lambda () (set-local! 'pointer-shape 'arrow)))
+
 ;; Draws the ring as it is now, with point on the entry of an index, or on
 ;; the last one if there are fewer.
 (define (%refresh! index)

@@ -33,6 +33,9 @@ the window does not show all of; SPC and DEL move a window down and up. o
 opens the file with the program of the desktop, and q closes the buffer. A
 terminal shows no pictures: there, only o is of use.")
 
+;; A picture is no text to put point in: the pointer is an arrow over it.
+(add-hook! 'image-mode-hook (lambda () (set-local! 'pointer-shape 'arrow)))
+
 (define (%image-buffer-name path)
   ;; The name of the buffer of a file: that of the file, or all of its
   ;; path where another file of that name is shown.

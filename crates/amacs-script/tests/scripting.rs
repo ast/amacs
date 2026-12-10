@@ -1086,7 +1086,7 @@ fn the_editor_can_be_asked_about_itself() {
     );
     assert_eq!(
         h.eval("(procedure-location add-hook!)"),
-        "\"runtime/core/hooks.scm:37:1\""
+        "\"runtime/core/hooks.scm:41:1\""
     );
     assert_eq!(
         h.eval("(describe 'read-string)"),

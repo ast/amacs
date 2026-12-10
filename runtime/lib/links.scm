@@ -205,6 +205,19 @@ was."
       (error "There is no link at point"))
     (open-link (caddr link))))
 
+;; Over a link the pointer is a hand: a press with Control or of the
+;; middle button follows it.
+(add-hook! 'pointer-move-hook
+  (lambda ()
+    (let ((at (mouse-position)))
+      (when at
+        (with-selected-window (car at)
+          (let ((link (guard (e (#t #f)) (link-at (cadr at)))))
+            ;; Not in what is blank after a link that ends its line, where
+            ;; the nearest char is the link's last.
+            (when (and link (< (cadr at) (cadr link)))
+              (set-pointer-shape! 'hand))))))))
+
 (define-command (open-link-at-mouse)
   "Put point where the button was pressed, and follow the link there if
 there is one."

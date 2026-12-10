@@ -129,6 +129,10 @@ each line with its name, its status, the system's id, its buffer and its
 program."
   (set-buffer-read-only! #t))
 
+;; Its lines are things that are pressed, not text: the pointer is an
+;; arrow over them.
+(add-hook! 'process-list-mode-hook (lambda () (set-local! 'pointer-shape 'arrow)))
+
 (define (%process-status-label process)
   (let ((status (process-exit-status process)))
     (cond [(eq? status 'running) "run"]
