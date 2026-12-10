@@ -925,6 +925,32 @@ pub const API: &[ApiFn] = api! {
             ed.set_drag_payload(payload);
             Ok(Value::Void)
         };
+    "set-pointer-shape!" (1, Some(1)) "Say what the pointer looks like while its button is held, in a window of the system: the symbol grabbing while it carries something that would be moved to where it is, copy where that would be copied, no-drop where it cannot be put, arrow or text, or #f for what it looks like anyway. A command that drags something says so at each move; when the button is let go it is forgotten. What the pointer looks like with no button held is the pointer-shape option of the buffer under it." =>
+        |ed, args| {
+            use amacs_proto::PointerShape;
+            let shape = match &args[0] {
+                Value::Bool(false) => None,
+                Value::Sym(name) => Some(match name.as_str() {
+                    "text" => PointerShape::Text,
+                    "arrow" => PointerShape::Arrow,
+                    "grabbing" => PointerShape::Grabbing,
+                    "copy" => PointerShape::Copy,
+                    "no-drop" => PointerShape::NoDrop,
+                    _ => {
+                        return Err(CmdError::msg(
+                            "set-pointer-shape! takes text, arrow, grabbing, copy, no-drop or #f",
+                        ));
+                    }
+                }),
+                _ => {
+                    return Err(CmdError::msg(
+                        "set-pointer-shape! takes a symbol or #f",
+                    ));
+                }
+            };
+            ed.set_pointer_shape(shape);
+            Ok(Value::Void)
+        };
     "last-drop-text" (0, Some(0)) "The text last dropped on a window by another program, which the command bound to <drop-text> takes from here." =>
         |ed, _| Ok(Value::from(ed.last_drop_text()));
     "last-drop" (0, Some(0)) "The list of file names last dropped on a window by another program, which the command bound to <drop> takes from here." =>

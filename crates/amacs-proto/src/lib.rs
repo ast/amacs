@@ -17,7 +17,8 @@ pub use key::{Key, KeyCode, Mods, NamedKey, ParseKeyError, parse_keys};
 pub use screen::{Band, Screen};
 pub use wire::{
     Answer, Ask, ClientMsg, DragPayload, EvalFailure, FileSpec, FrameRequest, PROTOCOL_VERSION,
-    SELECTION_MAX, ServerMsg, SubpixelOrder, pid_path, read_msg, socket_path, write_msg,
+    PointerShape, SELECTION_MAX, ServerMsg, SubpixelOrder, pid_path, read_msg, socket_path,
+    write_msg,
 };
 
 use serde::{Deserialize, Serialize};
@@ -101,4 +102,7 @@ pub enum MouseEvent {
     /// server said it carries ([`ServerMsg::DragPayload`]), which is
     /// another program's to take now: no release follows.
     DragOut,
+    /// The pointer came to another cell with no button held. It does
+    /// nothing but say where the pointer is, for what it looks like there.
+    Move { col: u16, row: u16 },
 }

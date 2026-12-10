@@ -418,6 +418,10 @@ optional argument is the full name of a file to put point on."
   "Major mode of the file manager: a listing of a directory, with keys that
 act on the files. Start it with M-x dired.")
 
+;; The rows are files that are pressed and carried, not text that point
+;; is put in: the pointer is an arrow over them.
+(add-hook! 'dired-mode-hook (lambda () (set-local! 'pointer-shape 'arrow)))
+
 (define-command (dired)
   "Show a directory in the file manager."
   (dired-open (read-directory-name "Directory: ")))
@@ -1254,13 +1258,19 @@ it is one of them, and say where they would go."
            (target (%dired-drop-target))
            (directory (and target (cadr target))))
       (%dired-show-drop-row target)
+      ;; The pointer says what letting go here would do, as the echo
+      ;; area does.
       (cond
        [(and directory (pair? (%dired-drop-pairs paths directory)))
+        (set-pointer-shape! (if (memq 'control (mouse-modifiers)) 'copy 'grabbing))
         (message (%dired-drop-verb) " " (%dired-describe paths) " to "
                  (abbreviate-file-name directory) "/")]
        [(and target (not directory) (caddr %dired-drag))
+        (set-pointer-shape! 'grabbing)
         (message "Open " (%dired-describe paths) " in that window")]
-       [else (message "Nowhere to put " (%dired-describe paths) " here")]))))
+       [else
+        (set-pointer-shape! 'no-drop)
+        (message "Nowhere to put " (%dired-describe paths) " here")]))))
 
 (define-command (dired-mouse-drop)
   "Move the files that were dragged to the directory that the pointer is

@@ -227,6 +227,7 @@ const TAB_WIDTH: &str = "tab-width";
 pub(crate) const LARGE_FILE_THRESHOLD: &str = "large-file-threshold";
 pub(crate) const PERSISTENT_UNDO: &str = "persistent-undo";
 pub(crate) const BUFFER_SECRET: &str = "buffer-secret";
+const POINTER_SHAPE: &str = "pointer-shape";
 const FONT_FAMILY: &str = "font-family";
 const FONT_SIZE: &str = "font-size";
 const SUBPIXEL_ORDER: &str = "subpixel-order";
@@ -381,6 +382,11 @@ impl ScriptState {
                 crate::display::BODY_WIDTH,
                 Value::Bool(false),
                 "How many columns wide the column is that the text of a buffer is shown in, in the middle of its window, or #f for text across the window. In a column the lines are broken between words and there are no line numbers. A mode gives it to its buffer with set-local!, as writing-mode does.",
+            ),
+            (
+                POINTER_SHAPE,
+                Value::Sym("text".to_owned()),
+                "What the pointer looks like over the text of a buffer, in a window of the system: the symbol text, the bar that says a press puts point there, or arrow, for a buffer whose lines are pressed as things, as the rows of a listing are. A mode gives it to its buffer with set-local!.",
             ),
             (
                 "lsp-idle-delay",
@@ -838,6 +844,15 @@ impl Editor {
         self.option_in(buffer, BUFFER_SECRET) == Some(Value::Bool(true))
     }
 
+    /// What the pointer looks like over the text of a buffer, as its
+    /// `pointer-shape` says.
+    pub(crate) fn buffer_pointer_shape(&self, buffer: BufferId) -> amacs_proto::PointerShape {
+        match self.option_in(buffer, POINTER_SHAPE) {
+            Some(Value::Sym(shape)) if shape == "arrow" => amacs_proto::PointerShape::Arrow,
+            _ => amacs_proto::PointerShape::Text,
+        }
+    }
+
     fn option_in(&self, buffer: BufferId, name: &str) -> Option<Value> {
         let def = self.script.options.get(name)?;
         let value = self.buffers[buffer]
@@ -857,6 +872,13 @@ impl Editor {
         {
             return Err(CmdError::msg(
                 "body-width must be #f or a number of columns from 1 to 10000",
+            ));
+        }
+        if name == POINTER_SHAPE
+            && !matches!(value, Value::Sym(shape) if shape == "text" || shape == "arrow")
+        {
+            return Err(CmdError::msg(
+                "pointer-shape must be the symbol text or the symbol arrow",
             ));
         }
         if name == TAB_WIDTH && !matches!(value, Value::Int(1..=64)) {

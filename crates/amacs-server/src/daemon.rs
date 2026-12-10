@@ -394,6 +394,20 @@ impl Server {
                 self.send(id, ServerMsg::DragPayload(payload));
             }
         }
+        // And what they look like, where that is other than it was.
+        loop {
+            let changed = self.session.editor_mut().take_pointer_shape();
+            let Some((frame, shape)) = changed else {
+                break;
+            };
+            let client = self
+                .conns
+                .iter()
+                .find_map(|(id, conn)| (conn.frame == Some(frame)).then_some(*id));
+            if let Some(id) = client {
+                self.send(id, ServerMsg::PointerShape(shape));
+            }
+        }
     }
 
     fn current_frame(&self) -> FrameId {

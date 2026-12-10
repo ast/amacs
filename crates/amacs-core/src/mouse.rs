@@ -5,7 +5,7 @@
 
 use std::ops::Range;
 
-use amacs_proto::{DragPayload, DropKind, Key, KeyCode, Mods, MouseEvent, NamedKey};
+use amacs_proto::{DragPayload, DropKind, Key, KeyCode, Mods, MouseEvent, NamedKey, PointerShape};
 use amacs_text::Text;
 
 use crate::buffer::BufferId;
@@ -28,6 +28,11 @@ pub(crate) struct Mouse {
     /// the frontend has yet to be told of it.
     carried: Option<DragPayload>,
     carried_changed: bool,
+    /// What code said the pointer looks like while its button is held,
+    /// as a mode that drags things does: gone when the button is let go.
+    held_shape: Option<PointerShape>,
+    /// What the frontend was last told the pointer looks like.
+    shown_shape: PointerShape,
 }
 
 impl Default for Mouse {
@@ -38,6 +43,8 @@ impl Default for Mouse {
             press: None,
             carried: None,
             carried_changed: false,
+            held_shape: None,
+            shown_shape: PointerShape::default(),
         }
     }
 }
@@ -93,6 +100,7 @@ impl Editor {
                 clicks,
             } => {
                 self.frame_mut().mouse.press = None;
+                self.frame_mut().mouse.held_shape = None;
                 self.frame_mut().mouse.cell = (col, row);
                 self.frame_mut().mouse.mods = mods;
                 if self.in_minibuffer() || self.key_prompt.is_some() {
@@ -164,9 +172,11 @@ impl Editor {
                     }
                 }
                 // Let go, the pointer carries nothing, whatever became of
-                // what it was pressed on.
+                // what it was pressed on, and looks as it does where it is.
                 self.set_drag_payload(None);
+                self.frame_mut().mouse.held_shape = None;
             }
+            MouseEvent::Move { col, row } => self.frame_mut().mouse.cell = (col, row),
             MouseEvent::DragOut => {
                 // What the pointer carried is another program's now, and no
                 // release will come. The buffer that the button was pressed
@@ -175,9 +185,61 @@ impl Editor {
                     self.run_mouse_key(Key::named(NamedKey::DragOut));
                 }
                 self.frame_mut().mouse.press = None;
+                self.frame_mut().mouse.held_shape = None;
                 self.set_drag_payload(None);
             }
         }
+    }
+
+    /// Says what the pointer looks like while its button is held, as a
+    /// command that drags something does at each move: `None` for what it
+    /// looks like anyway. It is forgotten when the button is let go.
+    pub fn set_pointer_shape(&mut self, shape: Option<PointerShape>) {
+        self.frame_mut().mouse.held_shape = shape;
+    }
+
+    /// A frame whose pointer looks other than its frontend was last told,
+    /// and what it looks like now. `None` when there is no such frame
+    /// left.
+    pub fn take_pointer_shape(&mut self) -> Option<(FrameId, PointerShape)> {
+        let frames: Vec<FrameId> = self.frames.keys().collect();
+        frames.into_iter().find_map(|id| {
+            let shape = self.pointer_shape_in(id);
+            let shown = &mut self.frames[id].mouse.shown_shape;
+            (*shown != shape).then(|| {
+                *shown = shape;
+                (id, shape)
+            })
+        })
+    }
+
+    /// What the pointer of a frame looks like: what the code that drags
+    /// with it says, and else what is under it. Over the text of a window
+    /// that is what the buffer's `pointer-shape` says, and over a mode
+    /// line and the numbers of the lines an arrow. Under the windows,
+    /// where the questions are answered, it is over text.
+    fn pointer_shape_in(&self, id: FrameId) -> PointerShape {
+        let frame = &self.frames[id];
+        let mouse = &frame.mouse;
+        if let Some(shape) = mouse.held_shape
+            && mouse.press.as_ref().is_some_and(|press| press.held)
+        {
+            return shape;
+        }
+        let (col, row) = mouse.cell;
+        let under = frame.layout.leaves().into_iter().find(|leaf| {
+            let rect = self.windows[*leaf].rect;
+            (rect.x..rect.x + rect.w).contains(&col) && (rect.y..rect.y + rect.h).contains(&row)
+        });
+        let Some(window) = under else {
+            return PointerShape::Text;
+        };
+        let rect = self.windows[window].rect;
+        let (gutter, _) = self.text_area_of(window);
+        if row + 1 == rect.y + rect.h || usize::from(col - rect.x) < gutter {
+            return PointerShape::Arrow;
+        }
+        self.buffer_pointer_shape(self.windows[window].buffer)
     }
 
     /// What another program drags is over a cell, or with `None` has left

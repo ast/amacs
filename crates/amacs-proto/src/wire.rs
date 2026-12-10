@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use crate::{DrawOp, InputEvent};
 
 /// Changes whenever a message changes shape. Client and server must agree.
-pub const PROTOCOL_VERSION: u32 = 16;
+pub const PROTOCOL_VERSION: u32 = 17;
 
 /// The most bytes of text that the clipboard or the primary selection is
 /// given, taken from, or that a drop of text carries. A kill ring is not
@@ -203,6 +203,27 @@ pub enum ServerMsg {
         primary: bool,
         number: u64,
     },
+    /// What the pointer looks like over this client's frame from now on.
+    /// It is [`PointerShape::Text`] until the server says otherwise.
+    PointerShape(PointerShape),
+}
+
+/// What the pointer looks like over a frame, which says what a press
+/// there would do, or what the button that is held is doing.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PointerShape {
+    /// Over text, which a press puts point in and a drag selects.
+    #[default]
+    Text,
+    /// Over what is pressed as a thing and not as text: a mode line, the
+    /// numbers of the lines, the rows of a listing.
+    Arrow,
+    /// Something is carried, and would be moved to where the pointer is.
+    Grabbing,
+    /// Something is carried, and would be copied to where the pointer is.
+    Copy,
+    /// Something is carried that cannot be put where the pointer is.
+    NoDrop,
 }
 
 /// What a drag out of the editor carries.

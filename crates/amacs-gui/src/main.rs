@@ -22,8 +22,8 @@ use amacs_gui::keys;
 use amacs_gui::render::Fonts;
 use amacs_gui::transfer::{self, Transfers};
 use amacs_proto::{
-    ClientMsg, FileSpec, FrameRequest, InputEvent, MouseEvent, ServerMsg, SubpixelOrder, read_msg,
-    socket_path, write_msg,
+    ClientMsg, FileSpec, FrameRequest, InputEvent, MouseEvent, PointerShape, ServerMsg,
+    SubpixelOrder, read_msg, socket_path, write_msg,
 };
 use anyhow::{Context, Result, anyhow, bail};
 use clipboard::{Selections, Which};
@@ -57,7 +57,9 @@ use smithay_client_toolkit::registry::{ProvidesRegistryState, RegistryState};
 use smithay_client_toolkit::seat::keyboard::{
     KeyEvent, KeyboardHandler, Keysym, Modifiers, RawModifiers,
 };
-use smithay_client_toolkit::seat::pointer::{PointerEvent, PointerEventKind, PointerHandler};
+use smithay_client_toolkit::seat::pointer::{
+    CursorIcon, PointerEvent, PointerEventKind, PointerHandler, ThemeSpec, ThemedPointer,
+};
 use smithay_client_toolkit::seat::{Capability, SeatHandler, SeatState};
 use smithay_client_toolkit::shell::WaylandSurface;
 use smithay_client_toolkit::shell::xdg::XdgShell;
@@ -216,7 +218,21 @@ struct App {
     /// another's clipboard.
     seat: Option<wl_seat::WlSeat>,
     keyboard: Option<wl_keyboard::WlKeyboard>,
-    pointer: Option<wl_pointer::WlPointer>,
+    pointer: Option<ThemedPointer>,
+    /// What the pointer looks like over the window, as the server says:
+    /// over text until it says otherwise.
+    pointer_shape: PointerShape,
+    /// Whether the pointer is over the window, and whether it is not
+    /// shown there: it is in the way of the text while keys are typed,
+    /// and comes back when it is moved.
+    pointer_inside: bool,
+    pointer_hidden: bool,
+    /// The cell that the server was last told the pointer is at, with no
+    /// button held.
+    hover: Option<(u16, u16)>,
+    /// What makes the surface that the pointer's picture is on.
+    compositor: CompositorState,
+    wayland: WaylandConnection,
     /// What keeps and watches the selections where the compositor has it.
     data_control: Option<DataControl>,
     /// What takes drags and drops, and keeps the clipboard where there is
@@ -299,7 +315,17 @@ impl App {
                 .ok();
         }
         if info.as_ref().is_some_and(|info| info.has_pointer) && self.pointer.is_none() {
-            self.pointer = self.seat_state.get_pointer(qh, seat).ok();
+            let surface = self.compositor.create_surface(qh);
+            self.pointer = self
+                .seat_state
+                .get_pointer_with_theme::<Self, ()>(
+                    qh,
+                    seat,
+                    self.shm.wl_shm(),
+                    surface,
+                    ThemeSpec::default(),
+                )
+                .ok();
         }
         let kept = self.control_watches() || self.data_device.is_some();
         if let Some(control) = &mut self.data_control {
@@ -327,9 +353,10 @@ impl App {
         if let Some(keyboard) = self.keyboard.take() {
             keyboard.release();
         }
-        if let Some(pointer) = self.pointer.take() {
-            pointer.release();
-        }
+        // Which lets go of it.
+        self.pointer = None;
+        self.pointer_inside = false;
+        self.hover = None;
         self.leave_selections();
         if let Some(control) = &mut self.data_control {
             control.leave();
@@ -470,6 +497,36 @@ impl App {
     fn key(&mut self, event: &KeyEvent) {
         if let Some(key) = keys::translate(event.keysym, self.modifiers) {
             self.send(InputEvent::Key(key));
+            // The pointer is not in the way of what is typed.
+            if self.pointer_inside && !self.pointer_hidden && self.dragging.is_none() {
+                self.pointer_hidden = true;
+                self.show_pointer();
+            }
+        }
+    }
+
+    /// Makes the pointer look as it should over the window: as the
+    /// server says, or not there at all while keys are typed. A window
+    /// has to say so each time the pointer comes over it, or the pointer
+    /// keeps the look of whatever it was over before.
+    fn show_pointer(&self) {
+        let Some(pointer) = &self.pointer else {
+            return;
+        };
+        if self.pointer_hidden {
+            let _ = pointer.hide_cursor();
+            return;
+        }
+        let icon = match self.pointer_shape {
+            PointerShape::Text => CursorIcon::Text,
+            PointerShape::Arrow => CursorIcon::Default,
+            PointerShape::Grabbing => CursorIcon::Grabbing,
+            PointerShape::Copy => CursorIcon::Copy,
+            PointerShape::NoDrop => CursorIcon::NoDrop,
+        };
+        // A theme without the picture has the arrow.
+        if pointer.set_cursor(&self.wayland, icon).is_err() {
+            let _ = pointer.set_cursor(&self.wayland, CursorIcon::Default);
         }
     }
 
@@ -495,6 +552,10 @@ impl App {
                     Which::Clipboard
                 };
                 self.set_selection(which, text, secret, number);
+            }
+            FromServer::Message(ServerMsg::PointerShape(shape)) => {
+                self.pointer_shape = shape;
+                self.show_pointer();
             }
             FromServer::Message(ServerMsg::SelectionMade { primary, number }) => {
                 let which = if primary {
@@ -654,6 +715,12 @@ fn run() -> Result<ExitCode> {
         seat: None,
         keyboard: None,
         pointer: None,
+        pointer_shape: PointerShape::default(),
+        pointer_inside: false,
+        pointer_hidden: false,
+        hover: None,
+        compositor,
+        wayland: wayland.clone(),
         data_control: DataControl::bind(&globals, &qh),
         data_device_manager: DataDeviceManagerState::bind(&globals, &qh).ok(),
         data_device: None,
@@ -851,10 +918,10 @@ impl SeatHandler for App {
         {
             keyboard.release();
         }
-        if capability == Capability::Pointer
-            && let Some(pointer) = self.pointer.take()
-        {
-            pointer.release();
+        if capability == Capability::Pointer {
+            self.pointer = None;
+            self.pointer_inside = false;
+            self.hover = None;
         }
     }
 
@@ -898,6 +965,19 @@ fn button_number(button: u32) -> Option<u8> {
 /// milliseconds.
 const MULTI_CLICK_MS: u32 = 400;
 
+impl App {
+    /// Tells the server which cell the pointer is at with no button
+    /// held, when that is another than it was last told: what the
+    /// pointer looks like depends on what is under it.
+    fn hover_at(&mut self, cell: (u16, u16)) {
+        if self.hover != Some(cell) {
+            self.hover = Some(cell);
+            let (col, row) = cell;
+            self.send(InputEvent::Mouse(MouseEvent::Move { col, row }));
+        }
+    }
+}
+
 impl PointerHandler for App {
     fn pointer_frame(
         &mut self,
@@ -909,6 +989,16 @@ impl PointerHandler for App {
         for event in events {
             let (col, row) = self.cell_at(event.position.0, event.position.1);
             match &event.kind {
+                PointerEventKind::Enter { .. } => {
+                    self.pointer_inside = true;
+                    self.pointer_hidden = false;
+                    self.show_pointer();
+                    self.hover_at((col, row));
+                }
+                PointerEventKind::Leave { .. } => {
+                    self.pointer_inside = false;
+                    self.hover = None;
+                }
                 PointerEventKind::Axis { vertical, .. } => {
                     let lines = if vertical.value120 != 0 {
                         vertical.value120 * WHEEL_LINES / 120
@@ -968,8 +1058,15 @@ impl PointerHandler for App {
                     }));
                 }
                 PointerEventKind::Motion { .. } => {
+                    if self.pointer_hidden {
+                        self.pointer_hidden = false;
+                        self.show_pointer();
+                    }
                     if self.drag_out_at(event.position) {
                         continue;
+                    }
+                    if self.dragging.is_none() {
+                        self.hover_at((col, row));
                     }
                     if let Some((button, cell)) = self.dragging
                         && cell != (col, row)

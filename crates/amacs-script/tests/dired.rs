@@ -856,3 +856,54 @@ fn files_that_are_dragged_can_leave_the_window() {
     assert!(h.session.eval("(set-drag-payload! 'pictures '())").is_err());
     assert!(h.session.eval("(set-drag-payload! 'files 5)").is_err());
 }
+
+#[test]
+fn the_pointer_looks_like_what_a_press_or_letting_go_would_do() {
+    use amacs_proto::{Mods, MouseEvent, PointerShape};
+
+    let (_dir, mut h) = setup();
+    let shape = |h: &mut Harness| {
+        h.session
+            .editor_mut()
+            .take_pointer_shape()
+            .map(|(_, shape)| shape)
+    };
+    let move_to = |h: &mut Harness, col, row| {
+        h.mouse(MouseEvent::Move { col, row });
+    };
+    // Over the rows of a listing it is an arrow: they are pressed and
+    // carried as things. So it is over a mode line. Under the windows,
+    // where questions are answered, it is over text.
+    assert_eq!(shape(&mut h), Some(PointerShape::Arrow));
+    assert_eq!(shape(&mut h), None, "it is said once");
+    move_to(&mut h, 30, 14);
+    assert_eq!(shape(&mut h), None);
+    move_to(&mut h, 5, 15);
+    assert_eq!(shape(&mut h), Some(PointerShape::Text));
+    move_to(&mut h, 30, 5);
+    assert_eq!(shape(&mut h), Some(PointerShape::Arrow));
+
+    // A file is carried: over a directory it would be moved there, or
+    // copied with Control held; over its own directory it has nowhere
+    // to go.
+    h.press("<mouse-1>", 30, 5).drag_to(30, 3).drag_to(30, 2);
+    assert_eq!(shape(&mut h), Some(PointerShape::Grabbing));
+    h.mouse(MouseEvent::Drag {
+        col: 31,
+        row: 2,
+        mods: Mods::CTRL,
+    });
+    assert_eq!(shape(&mut h), Some(PointerShape::Copy));
+    h.drag_to(30, 4);
+    assert_eq!(shape(&mut h), Some(PointerShape::NoDrop));
+    // Let go, it is the pointer over a listing again.
+    h.release(30, 4, Mods::empty());
+    assert_eq!(shape(&mut h), Some(PointerShape::Arrow));
+
+    // And over the text of another buffer, without a move, the bar.
+    h.eval("(switch-to-buffer \"*scratch*\")");
+    assert_eq!(shape(&mut h), Some(PointerShape::Text));
+    let refused =
+        h.eval("(guard (e (#t (error-object-message e))) (set-local! 'pointer-shape 'hand))");
+    assert!(refused.contains("pointer-shape must be"), "{refused}");
+}

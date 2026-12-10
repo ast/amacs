@@ -867,6 +867,17 @@ while its button is held, and `<drag-out>` is the key that is run when it
 has left the window with that, for the mode to forget its own drag.
 `dired-mouse-drag` and `dired-drag-out` are the model.
 
+What the pointer looks like, in a window of the system, says what a press
+would do. Over the text of a buffer it is what the buffer's `pointer-shape`
+option says: `text`, the bar, or `arrow` for a buffer whose lines are
+pressed as things, which a mode sets with `(set-local! 'pointer-shape
+'arrow)` as `dired-mode` does. Over a mode line and the numbers of the
+lines it is an arrow. While a button is held, the command that drags says
+what letting go would do, at each move: `(set-pointer-shape! 'grabbing)`
+where what is carried would be moved, `'copy` where it would be copied,
+`'no-drop` where it cannot go, and `#f` for the look of the place. It is
+forgotten when the button is let go.
+
 `Z` compresses or uncompresses the marked files, each where it is:
 `runtime/lib/archive.scm` is the code. A compressed file is uncompressed,
 and any other is compressed the way the `archive-compress-extension` option

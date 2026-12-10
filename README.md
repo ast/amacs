@@ -1655,6 +1655,13 @@ the region; a second click takes the word and a third the line, and
 dragging on from there adds to it. Past the top or bottom of the window the
 text follows the pointer.
 
+The pointer shows what a press would do: a bar over text, an arrow over a
+mode line, the numbers of the lines and the rows of a file listing. While
+files are dragged in a listing it is a closed hand where they would be
+moved to, a copy sign where they would be copied, and a no-entry sign
+where they cannot go. It is hidden while you type and comes back when it
+is moved.
+
 Buttons are keys, `<mouse-1>` to `<mouse-3>` and what is done with them
 held, so modes and the init file bind them as they bind other keys:
 `docs/extending.md` says how.
