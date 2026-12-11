@@ -1252,7 +1252,9 @@ it, and none is fetched from the net. The files that came with a message are nam
 under its header: `o` or `RET` on a name opens the file, and `e` saves it.
 
 The editor does not speak IMAP or SMTP itself. A program beside it does,
-`amacs-mail`, and the two talk in lines of JSON. It keeps the messages that
+`amacs-mail`, and the two talk in lines of JSON. The Nix package installs it
+with the editor; in a checkout `just build-mail` builds it. It has to be on
+the `PATH`. It keeps the messages that
 it fetched under `~/.cache/amacs/mail`, each a file as it was sent, and
 nothing else. `docs/mail.md` has the setting up at length, the keys and
 what the lines say; the editor's side is `runtime/lib/mail.scm`.

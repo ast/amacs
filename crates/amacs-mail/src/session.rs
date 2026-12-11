@@ -13,6 +13,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Mutex as SyncMutex;
 use std::sync::PoisonError;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use async_imap::extensions::idle::IdleResponse;
@@ -49,6 +50,14 @@ const IDLE_FOR: Duration = Duration::from_secs(9 * 60);
 /// failed: at first, and at most.
 const RETRY_FIRST: Duration = Duration::from_secs(5);
 const RETRY_MOST: Duration = Duration::from_secs(300);
+
+/// How long a server has to let the program in, to answer one request,
+/// and to say goodbye. A server that is silent for longer is taken to be
+/// gone: without an end to the waiting, one that stalls would hold up
+/// every request of its account for good.
+const CONNECT_IN: Duration = Duration::from_secs(30);
+const ANSWER_IN: Duration = Duration::from_secs(300);
+const GOODBYE_IN: Duration = Duration::from_secs(5);
 
 /// Uids as a command names several: with commas, and a colon for those
 /// that follow each other.
@@ -153,8 +162,10 @@ pub struct Account {
     session: tokio::sync::Mutex<Option<Session<Stream>>>,
     /// The uidvalidity that each mailbox had when it was last opened.
     validity: SyncMutex<HashMap<String, u32>>,
-    /// Told when the account is no longer one of the program's.
-    closed: tokio::sync::Notify,
+    /// Whether the account is no longer one of the program's, and what
+    /// tells the one that waits for that.
+    closed: AtomicBool,
+    ended: tokio::sync::Notify,
 }
 
 /// A sentence for what the library says went wrong.
@@ -204,7 +215,23 @@ fn received(fetch: &Fetch) -> i64 {
 
 /// Reads what a server says first.
 async fn greet(client: &mut Client<Stream>, host: &str) -> Result<(), String> {
+    use async_imap::imap_proto::{Response, Status};
     match client.read_response().await {
+        // A server that is too busy, or that lets this address in no
+        // more, says goodbye at once.
+        Ok(Some(response))
+            if matches!(
+                response.parsed(),
+                Response::Data {
+                    status: Status::Bye,
+                    ..
+                }
+            ) =>
+        {
+            Err(format!(
+                "The mail server {host} does not take connections now."
+            ))
+        }
         Ok(Some(_)) => Ok(()),
         Ok(None) => Err(format!("The mail server {host} closed the connection.")),
         Err(error) => Err(format!("The mail server {host} did not answer: {error}.")),
@@ -219,12 +246,30 @@ impl Account {
             cache,
             session: tokio::sync::Mutex::new(None),
             validity: SyncMutex::default(),
-            closed: tokio::sync::Notify::new(),
+            closed: AtomicBool::new(false),
+            ended: tokio::sync::Notify::new(),
         })
     }
 
-    /// Connects and logs in.
+    /// Connects and logs in, if the server does so in time.
     async fn connect(&self) -> Result<Session<Stream>, String> {
+        if self.closed.load(Ordering::Relaxed) {
+            return Err(format!(
+                "The account {} is not in use any more.",
+                self.params.address
+            ));
+        }
+        match tokio::time::timeout(CONNECT_IN, self.connect_now()).await {
+            Ok(connected) => connected,
+            Err(_) => Err(format!(
+                "The mail server {} did not answer in {} seconds.",
+                self.params.host,
+                CONNECT_IN.as_secs()
+            )),
+        }
+    }
+
+    async fn connect_now(&self) -> Result<Session<Stream>, String> {
         let params = &self.params;
         let tcp = dial(params).await?;
         let client = if starts_secure(params) {
@@ -267,25 +312,57 @@ impl Account {
         what: &str,
         run: impl AsyncFn(&mut Session<Stream>) -> Result<T, async_imap::error::Error>,
     ) -> Result<T, String> {
+        self.run(what, 2, run).await
+    }
+
+    /// As [`Account::with`], for what must not be done twice: to put a
+    /// message into a mailbox, to move messages. Whether the connection
+    /// is still there is asked first, with something that changes
+    /// nothing, and then the thing is tried once: when a connection breaks
+    /// in the middle, nobody knows whether the server did it.
+    async fn once<T>(
+        &self,
+        what: &str,
+        run: impl AsyncFn(&mut Session<Stream>) -> Result<T, async_imap::error::Error>,
+    ) -> Result<T, String> {
+        self.ready().await?;
+        self.run(what, 1, run).await
+    }
+
+    async fn run<T>(
+        &self,
+        what: &str,
+        attempts: u8,
+        run: impl AsyncFn(&mut Session<Stream>) -> Result<T, async_imap::error::Error>,
+    ) -> Result<T, String> {
         let mut slot = self.session.lock().await;
-        for attempt in 0..2 {
+        for attempt in 1..=attempts {
             let fresh = slot.is_none();
             if fresh {
                 *slot = Some(self.connect().await?);
             }
             let session = slot.as_mut().expect("just made");
-            match run(session).await {
-                Ok(value) => return Ok(value),
-                Err(error) if broken(&error) => {
+            match tokio::time::timeout(ANSWER_IN, run(session)).await {
+                Ok(Ok(value)) => return Ok(value),
+                Ok(Err(error)) if broken(&error) => {
                     *slot = None;
-                    if fresh || attempt == 1 {
+                    if fresh || attempt == attempts {
                         return Err(problem(what, &error));
                     }
                 }
-                Err(error) => return Err(problem(what, &error)),
+                Ok(Err(error)) => return Err(problem(what, &error)),
+                // What the connection is in the middle of is not known:
+                // the next request gets a new one.
+                Err(_) => {
+                    *slot = None;
+                    return Err(format!(
+                        "{what}: the mail server did not answer in {} seconds.",
+                        ANSWER_IN.as_secs()
+                    ));
+                }
             }
         }
-        unreachable!("the second attempt returns")
+        unreachable!("the last attempt returns")
     }
 
     /// Connects, if that is not done: to say early that an account works.
@@ -312,8 +389,14 @@ impl Account {
                     .iter()
                     .any(|attribute| matches!(attribute, NameAttribute::NoSelect));
                 let (messages, unseen) = if selectable {
-                    let status = session.status(name.name(), "(MESSAGES UNSEEN)").await?;
-                    (status.exists, status.unseen.unwrap_or(0))
+                    match session.status(name.name(), "(MESSAGES UNSEEN)").await {
+                        Ok(status) => (status.exists, status.unseen.unwrap_or(0)),
+                        Err(error) if broken(&error) => return Err(error),
+                        // One mailbox that the server does not count, as
+                        // one that went a moment ago or that this user
+                        // may not read, is no reason to list none.
+                        Err(_) => (0, 0),
+                    }
                 } else {
                     (0, 0)
                 };
@@ -505,6 +588,9 @@ impl Account {
                     }
                     _ => return Err("There is no place to keep the file: save it.".to_owned()),
                 };
+                // Two files of a message can have one name: each has a
+                // directory of its own, by its place among them.
+                let dir = dir.join(index.to_string());
                 std::fs::create_dir_all(&dir).map_err(|error| {
                     format!("The directory {} cannot be made: {error}.", dir.display())
                 })?;
@@ -603,7 +689,7 @@ impl Account {
         }
         let set = uid_set(uids);
         let moved = self
-            .with("The messages cannot be moved", async |session| {
+            .once("The messages cannot be moved", async |session| {
                 session.select(mailbox).await?;
                 let capabilities = session.capabilities().await?;
                 if capabilities.has_str("MOVE") {
@@ -650,7 +736,7 @@ impl Account {
 
     /// Puts a message into a mailbox, with flags.
     async fn append(&self, mailbox: &str, flags: &str, raw: &[u8]) -> Result<(), String> {
-        self.with(
+        self.once(
             "The message cannot be put into the mailbox",
             async |session| session.append(mailbox, Some(flags), None, raw).await,
         )
@@ -669,7 +755,7 @@ impl Account {
             ));
         };
         let outgoing = compose::build(params, false)?;
-        smtp::send(
+        let sent = smtp::send(
             smtp,
             &self.tls,
             &self.params.user,
@@ -677,8 +763,18 @@ impl Account {
             &outgoing.from,
             &outgoing.recipients,
             &outgoing.raw,
-        )
-        .await?;
+        );
+        match tokio::time::timeout(ANSWER_IN, sent).await {
+            Ok(sent) => sent?,
+            Err(_) => {
+                return Err(format!(
+                    "The mail server {} did not answer in {} seconds. Whether it took the \
+                     message is not known: look in the mailbox of what was sent.",
+                    smtp.host,
+                    ANSWER_IN.as_secs()
+                ));
+            }
+        }
         // It is sent. From here a failure is told, and is not one of the
         // sending.
         let mut notes = Vec::new();
@@ -748,20 +844,38 @@ impl Account {
         let opened = session.examine(INBOX).await.map_err(failed)?;
         // The uid that the next message gets: what has that or more is new.
         let mut next = opened.uid_next.unwrap_or(1);
-        *retry = RETRY_FIRST;
+        let late = || {
+            format!(
+                "The mail server did not answer in {} seconds.",
+                CONNECT_IN.as_secs()
+            )
+        };
         loop {
             let mut idle = session.idle();
-            idle.init().await.map_err(failed)?;
+            tokio::time::timeout(CONNECT_IN, idle.init())
+                .await
+                .map_err(|_| late())?
+                .map_err(failed)?;
             let (wait, _stop) = idle.wait_with_timeout(IDLE_FOR);
             let response = wait.await.map_err(failed)?;
-            session = idle.done().await.map_err(failed)?;
-            if !matches!(response, IdleResponse::NewData(_)) {
-                continue;
-            }
+            session = tokio::time::timeout(CONNECT_IN, idle.done())
+                .await
+                .map_err(|_| late())?
+                .map_err(failed)?;
+            // The server waited as asked: a failure after this is a new
+            // one. Before it, as with a server that cannot wait at all,
+            // each try is later than the one before.
+            *retry = RETRY_FIRST;
+            let told = matches!(response, IdleResponse::NewData(_));
             // What happened is asked for, not read off what the server
-            // sent: a message came, went, or was marked.
+            // sent: a message came, went, or was marked. It is asked also
+            // when the server said nothing in all that time, for what it
+            // said while the connection was not waiting.
             let opened = session.examine(INBOX).await.map_err(failed)?;
             let now = opened.uid_next.unwrap_or(next);
+            if !told && now <= next {
+                continue;
+            }
             if now > next {
                 let fetched: Vec<Fetch> = session
                     .uid_fetch(format!("{next}:*"), LIST_ITEMS)
@@ -789,16 +903,29 @@ impl Account {
     }
 
     /// Says goodbye to the server, if there is a connection.
+    /// A request that is under way is waited for, but not for long.
     pub async fn close(&self) {
-        self.closed.notify_waiters();
-        if let Some(mut session) = self.session.lock().await.take() {
-            let _ = session.logout().await;
-        }
+        self.closed.store(true, Ordering::Relaxed);
+        // Kept for the one that waits, if it does not wait yet.
+        self.ended.notify_one();
+        let _ = tokio::time::timeout(GOODBYE_IN, async {
+            if let Some(mut session) = self.session.lock().await.take() {
+                let _ = session.logout().await;
+            }
+        })
+        .await;
+    }
+
+    /// Whether the account is closed.
+    pub fn is_closed(&self) -> bool {
+        self.closed.load(Ordering::Relaxed)
     }
 
     /// Returns when the account is closed.
     pub async fn ended(&self) {
-        self.closed.notified().await;
+        if !self.closed.load(Ordering::Relaxed) {
+            self.ended.notified().await;
+        }
     }
 }
 
@@ -998,7 +1125,7 @@ mod tests {
                 .await
                 .unwrap();
             assert!(
-                kept.ends_with("me@example.org/INBOX/7/1.files/_notes.txt"),
+                kept.ends_with("me@example.org/INBOX/7/1.files/0/_notes.txt"),
                 "{kept}"
             );
             assert_eq!(

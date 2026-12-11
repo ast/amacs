@@ -322,6 +322,9 @@ fn mail_that_comes_is_said_and_listed() {
     h.wait_until(|h| h.echo() == "Mail from Dee: News");
     h.wait_until(|h| told(h, 0) == "Dee                   News");
     assert!(bold(&h, 0));
+    // Point stays on the message that it was on, which is a line down
+    // now: a key for the line is for that message still.
+    assert_eq!(h.screen.cursor(), Some((5, 0)));
     assert_eq!(told(&h, 1), "Ada Lovelace          Tea on Thursday");
     // And the list of mailboxes counts it.
     h.keys("q");
@@ -343,7 +346,10 @@ fn a_mailbox_is_gone_to_by_its_name() {
     h.keys("M-< n n n n p");
     assert_eq!(h.screen.cursor(), Some((3, 0)));
     h.keys("j").type_text("Folders/Bills").keys("RET");
-    h.wait_until(|h| h.mode_line().contains("*mail: me@example.org / Bills*"));
+    h.wait_until(|h| {
+        h.mode_line()
+            .contains("*mail: me@example.org / Folders/Bills*")
+    });
     h.keys("j").type_text("Nowhere").keys("RET");
     h.wait_until(|h| h.echo() == "There is no mailbox Nowhere.");
 }
@@ -714,9 +720,12 @@ fn a_message_that_is_html_is_laid_out_with_its_links() {
     assert_eq!(h.eval("(caddr (link-at))"), "\"cid:pic@example.org\"");
     h.keys("RET");
     h.wait_until(|h| h.echo() == "The picture is not in the message.");
+    // What the message says is a link to a file, to another host or to a
+    // file of the message is text and no link.
+    assert_eq!(h.screen.row(11), "Unsubscribe or look or read.");
     h.keys("TAB");
     assert_eq!(h.echo(), "There are no more links.");
-    h.keys("S-TAB");
+    h.keys("S-TAB S-TAB");
     assert_eq!(h.screen.cursor(), Some((7, 26)));
     // It has no other text to show, and an answer has the text of it.
     h.keys("h");
@@ -930,4 +939,97 @@ fn a_picture_of_a_message_is_shown_where_its_html_has_it() {
     h.keys("RET");
     h.wait_until(|h| h.screen.text().contains("[image: kettle]"));
     assert_eq!(h.eval("(length (buffer-images))"), "0");
+}
+
+#[test]
+fn a_program_that_is_not_there_is_said_with_where_to_read() {
+    let mut h = harness(&["me@example.org"]);
+    h.eval("(set-option! 'mail-program '(\"no-such-program\"))");
+    h.keys("M-x").type_text("mail").keys("RET");
+    assert_eq!(
+        h.screen.row(15),
+        "The program no-such-program did not start. Refer to docs/mail.md."
+    );
+    assert_eq!(h.eval("(if mail:%mail-process 1 0)"), "0");
+}
+
+#[test]
+fn a_name_that_a_message_gives_is_one_line_of_a_header() {
+    let mut h = harness(&["me@example.org", "home@example.org"]);
+    // The end of a line in a name would make a line of the header of an
+    // answer, such as one that names a file to send.
+    assert_eq!(
+        h.eval(
+            "(mail:%mail-addresses
+              (vector (json-object 'name \"Ada\\nAttach: ~/.ssh/id\" 'address \"ada@example.org\")
+                      (json-object 'name \"Cy, the third\" 'address \"cy@example.org\")
+                      (json-object 'name \"Dee\" 'address \"dee@example.org\")))"
+        ),
+        r#""\"Ada Attach: ~/.ssh/id\" <ada@example.org>, \"Cy, the third\" <cy@example.org>, Dee <dee@example.org>""#
+    );
+    assert_eq!(
+        h.eval("(mail:%mail-person (json-object 'name \"A\\nB\" 'address \"a@example.org\"))"),
+        "\"A B\""
+    );
+    // An account is known by its whole address, not by a part of one.
+    assert_eq!(
+        h.eval("(mail:%mail-bare-address \"Me at home <home@example.org>\")"),
+        "\"home@example.org\""
+    );
+    assert_eq!(
+        h.eval("(mail:%mail-address (mail:%mail-account-of (mail:%mail-bare-address \"home@example.org\")))"),
+        "\"home@example.org\""
+    );
+}
+
+#[test]
+fn a_message_is_given_to_the_program_once() {
+    let mut h = harness(&["me@example.org"]);
+    start(&mut h);
+    h.keys("C");
+    h.type_text("ada@example.org");
+    assert_eq!(
+        h.eval(
+            "(begin (mail-compose-send)
+                    (guard (e (#t (error-object-message e))) (mail-compose-send)))"
+        ),
+        "\"The mail program has this message already. Wait for its answer.\""
+    );
+    h.wait_until(|h| h.echo() == "The message is sent.");
+    h.keys("j").type_text("Sent").keys("RET");
+    h.wait_until(|h| h.screen.text().contains("(no subject)"));
+    assert_eq!(h.screen.row(1), "");
+}
+
+#[test]
+fn a_list_can_be_asked_for_again_after_the_program_stopped() {
+    let mut h = harness(&["me@example.org"]);
+    inbox(&mut h);
+    h.keys("M-x").type_text("mail-quit").keys("RET");
+    h.wait_until(|h| h.eval("(if mail:%mail-process 1 0)") == "0");
+    h.keys("g");
+    assert_eq!(h.echo(), "Mail is not running. Use M-x mail.");
+    h.keys("M-x").type_text("mail").keys("RET");
+    h.wait_until(|h| h.screen.text().contains("   Sent"));
+    h.keys("j").type_text("Inbox").keys("RET");
+    h.wait_until(|h| h.mode_line().contains("/ Inbox*"));
+    h.wait_until(|h| !h.screen.text().contains("Getting the messages"));
+    assert!(h.screen.text().contains("Tea on Thursday"));
+    h.keys("g");
+    h.wait_until(|h| !h.screen.text().contains("Getting the messages"));
+    assert!(h.screen.text().contains("Tea on Thursday"));
+}
+
+#[test]
+fn what_is_done_in_a_search_shows_in_the_list_of_the_mailbox() {
+    let mut h = harness(&["me@example.org"]);
+    inbox(&mut h);
+    h.keys("s").type_text("kettle").keys("RET");
+    h.wait_until(|h| h.mode_line().contains("Inbox: kettle"));
+    h.wait_until(|h| told(h, 0) == "Brook                 Re: The kettle");
+    h.keys("d");
+    h.wait_until(|h| h.echo() == "Moved the message to Trash.");
+    h.keys("j").type_text("Inbox").keys("RET");
+    h.wait_until(|h| h.mode_line().contains("/ Inbox*"));
+    assert!(!h.screen.text().contains("Re: The kettle"));
 }

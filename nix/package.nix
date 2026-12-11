@@ -45,9 +45,9 @@ rustPlatform.buildRustPackage (finalAttrs: {
 
   nativeBuildInputs = [ pkg-config ];
 
-  # Every program of the workspace, among them the one for Matrix, which
-  # `default-members` in Cargo.toml leaves out of a plain `cargo build`
-  # because it takes long to build.
+  # Every program of the workspace, among them the ones for Matrix and for
+  # mail, which `default-members` in Cargo.toml leaves out of a plain
+  # `cargo build`.
   cargoBuildFlags = [ "--workspace" ];
 
   # The Wayland client reads keymaps with libxkbcommon, and talks to the

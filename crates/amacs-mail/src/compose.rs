@@ -156,13 +156,26 @@ pub fn build(params: &OutgoingParams, draft: bool) -> Result<Outgoing, String> {
     if draft && !bcc.is_empty() {
         message = message.bcc(addresses(&bcc));
     }
-    if let Some(answered) = &params.in_reply_to {
+    // The ids are those of messages that came, and are written into the
+    // header as they are: one with the end of a line or a space in it
+    // would be a line of its own there, and is left out.
+    let id = |id: &&String| {
+        !id.is_empty()
+            && !id
+                .chars()
+                .any(|c| c.is_control() || c.is_whitespace() || matches!(c, '<' | '>'))
+    };
+    if let Some(answered) = params.in_reply_to.as_ref().filter(id) {
         message = message.in_reply_to(answered.as_str());
     }
-    if !params.references.is_empty() {
-        message = message.references(MessageId::new_list(
-            params.references.iter().map(String::as_str),
-        ));
+    let references: Vec<&str> = params
+        .references
+        .iter()
+        .filter(id)
+        .map(String::as_str)
+        .collect();
+    if !references.is_empty() {
+        message = message.references(MessageId::new_list(references.into_iter()));
     }
     for file in &params.attachments {
         let path = Path::new(file);
@@ -226,6 +239,22 @@ mod tests {
         ] {
             assert!(people(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn an_id_that_would_be_a_line_of_the_header_is_left_out() {
+        let mut params = params();
+        params.in_reply_to = Some("a@b>\r\nBcc: evil@example.org\r\nX: <c".to_owned());
+        params.references = vec![
+            "1@example.org".to_owned(),
+            "a@b\rBcc: evil@example.org".to_owned(),
+            "with space@example.org".to_owned(),
+        ];
+        let outgoing = build(&params, false).unwrap();
+        let text = String::from_utf8(outgoing.raw).unwrap();
+        assert!(!text.contains("evil"), "{text}");
+        assert!(!text.contains("In-Reply-To"), "{text}");
+        assert!(text.contains("References: <1@example.org>\r\n"), "{text}");
     }
 
     #[test]

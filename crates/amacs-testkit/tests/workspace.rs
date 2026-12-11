@@ -4,11 +4,11 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 /// The crates that `cargo build` and `cargo test` take without
-/// `--workspace` are written out by name, so that the program for Matrix
-/// can be left out. A new crate that is not added to the list would be
-/// built and tested by nothing that is run every day.
+/// `--workspace` are written out by name, so that the programs for Matrix
+/// and for mail can be left out. A new crate that is not added to the list
+/// would be built and tested by nothing that is run every day.
 #[test]
-fn every_crate_but_the_one_for_matrix_is_a_default_member() {
+fn every_crate_but_the_programs_to_choose_is_a_default_member() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let manifest = std::fs::read_to_string(root.join("Cargo.toml")).unwrap();
     let list = manifest
@@ -30,7 +30,7 @@ fn every_crate_but_the_one_for_matrix_is_a_default_member() {
         .map(|entry| entry.unwrap())
         .filter(|entry| entry.path().join("Cargo.toml").is_file())
         .map(|entry| entry.file_name().into_string().unwrap())
-        .filter(|name| name != "amacs-matrix")
+        .filter(|name| !matches!(name.as_str(), "amacs-matrix" | "amacs-mail"))
         .map(|name| format!("crates/{name}"))
         .collect();
     assert_eq!(listed, there);

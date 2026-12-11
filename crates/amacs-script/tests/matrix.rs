@@ -542,3 +542,14 @@ fn the_passphrase_is_the_secret_of_the_address_or_is_asked_for() {
     h.keys("RET");
     h.wait_until(|h| !h.screen.text().contains("stopped") && h.screen.text().contains("Tea"));
 }
+
+#[test]
+fn a_program_that_is_not_there_is_said_with_where_to_read() {
+    let mut h = harness("@me:example.org");
+    h.eval("(set-option! 'matrix-program '(\"no-such-program\"))");
+    h.keys("M-x").type_text("matrix").keys("RET");
+    assert_eq!(
+        h.screen.row(15),
+        "The program no-such-program did not start. Refer to docs/matrix.md."
+    );
+}

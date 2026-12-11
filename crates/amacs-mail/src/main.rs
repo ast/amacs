@@ -39,6 +39,10 @@ use protocol::{
 };
 use session::Account;
 
+/// How long the program goes on after the editor is gone, to end what is
+/// under way and to say goodbye to the servers.
+const GOODBYE: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// What all requests share.
 struct App {
     out: Output,
@@ -62,8 +66,10 @@ impl App {
     /// is told how each one goes, and its mailboxes when it is ready.
     async fn start(self: &Arc<Self>, params: StartParams) -> Result<Value, String> {
         let mut accounts = self.accounts.lock().await;
-        for old in accounts.drain() {
-            old.1.close().await;
+        // The accounts from before are closed beside the new ones: a
+        // server that is slow to say goodbye holds nothing up.
+        for (_, old) in accounts.drain() {
+            tokio::task::spawn_local(async move { old.close().await });
         }
         for params in params.accounts {
             let address = params.address.clone();
@@ -83,6 +89,8 @@ impl App {
                     Err(problem) => Err(problem),
                 };
                 match listed {
+                    // Closed while it connected: nothing more is said of it.
+                    Ok(_) if account.is_closed() => {}
                     Ok(mailboxes) => {
                         app.out.account(&address, State::Ready, None);
                         app.out.mailboxes(&address, &mailboxes);
@@ -262,10 +270,18 @@ async fn main() {
                     app.out.answer(&request.id, &outcome);
                 });
             }
+            // The editor is gone: the servers are told so, while what is
+            // under way goes on, for a short time.
+            let goodbye = async {
+                let accounts: Vec<_> = app.accounts.lock().await.drain().collect();
+                for (_, account) in accounts {
+                    account.close().await;
+                }
+            };
+            let _ = tokio::time::timeout(GOODBYE, goodbye).await;
         })
         .await;
-    // The editor is gone: the servers are told so.
-    for (_, account) in app.accounts.lock().await.drain() {
-        account.close().await;
-    }
+    // Not by the end of `main`: that waits for what is still under way,
+    // and for the thread that reads the input.
+    std::process::exit(0);
 }

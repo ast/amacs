@@ -184,6 +184,13 @@ this order:
   a list whose lines are of different mailboxes.
 - Signing and decrypting with gpg, as `crypt.scm` does. Gmail, which wants
   OAuth2.
+- Found by the review of 2026-12-11 and left: a page of earlier messages
+  asks the server for all the uids below one (`UID SEARCH UID 1:n`), which
+  is slow in a very large mailbox; words with other letters than ASCII
+  go to the server between quotes, where a strict server wants a literal
+  (the bridge takes them); the cache only grows, since what is moved or
+  deleted is not removed from it; a draft of an answer that is sent later
+  does not mark the message that it answers.
 - The server of the tests (`crates/amacs-mail/src/testserver.rs`) has no
   TLS: that a certificate is believed by its SHA-256 and no other is
   tried by hand only.

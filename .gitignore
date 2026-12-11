@@ -4,3 +4,5 @@
 /.direnv
 # The init file of this machine, with what is private: see the justfile.
 /init.local.scm
+# What the justfile builds on this machine besides the editor.
+/.env

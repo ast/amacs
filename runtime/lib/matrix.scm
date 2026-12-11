@@ -711,11 +711,15 @@ it are read too, and the ones after it are not read yet.")
       (set! %matrix-state-note #f)
       (set! %matrix-verified #t)
       (set! %matrix-process
-            (make-process "matrix" (option 'matrix-program)
-                          #:filter %matrix-filter
-                          #:stderr %matrix-stderr
-                          #:sentinel %matrix-sentinel
-                          #:directory 'local))
+            ;; A checkout does not build the program unless it is asked to.
+            (guard (e (#t (error (string-append
+                                  "The program " (car (option 'matrix-program))
+                                  " did not start. Refer to docs/matrix.md."))))
+              (make-process "matrix" (option 'matrix-program)
+                            #:filter %matrix-filter
+                            #:stderr %matrix-stderr
+                            #:sentinel %matrix-sentinel
+                            #:directory 'local)))
       (%matrix-request "start"
                        (json-object 'user user
                                     'homeserver (or (option 'matrix-homeserver) 'null)

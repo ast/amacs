@@ -16,7 +16,9 @@ editor runs what the option `matrix-program` names, `amacs-matrix` on the
 `PATH` unless changed. In a checkout it is not built by `just build` or
 `cargo build`, because the Matrix SDK takes long to build; `just build-matrix`
 (`cargo build -p amacs-matrix`) builds it, and the development shell has
-`target/debug` on its `PATH`. It needs the
+`target/debug` on its `PATH`. `just build` builds it too when the file `.env`
+of the checkout, which is not committed, has
+`AMACS_PROGRAMS="amacs-matrix"` (or `"amacs-mail amacs-matrix"`). It needs the
 certificates of the web's authorities that the system has, as a browser
 does.
 

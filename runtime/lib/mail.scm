@@ -126,6 +126,9 @@ never fetched, so who sent the message does not learn that it was read.")
 (define %mail-rows '())
 ;; The list of messages that each buffer shows, by the buffer's name.
 (define %mail-lists (make-hash-table))
+;; The uids of the messages of each list as its buffer has them, line by
+;; line, by the name of the buffer.
+(define %mail-drawn-uids (make-hash-table))
 ;; The people that the messages which were listed are from and to, as a
 ;; header has them, by their addresses in small letters: who an address
 ;; can be chosen from when a message is written.
@@ -284,7 +287,13 @@ never fetched, so who sent the message does not learn that it was read.")
   (when (equal? process %mail-process)
     (set! %mail-process #f)
     (set! %mail-states (make-hash-table))
-    (set! %mail-pending (make-hash-table))
+    ;; What waits for an answer gets none: each is told so, and a list
+    ;; that was being fetched is one that can be asked for again.
+    (let ((pending %mail-pending))
+      (set! %mail-pending (make-hash-table))
+      (for-each (lambda (callback)
+                  (guard (e (#t #f)) (callback #f "The mail program stopped.")))
+                (hash-table-values pending)))
     (set! %mail-note
           (string-append "The mail program stopped"
                          (if status (string-append " (" (number->string status) ")") "")
@@ -317,14 +326,19 @@ never fetched, so who sent the message does not learn that it was read.")
              (what (if (= count 1)
                        (json-ref newest 'subject "")
                        (string-append (number->string count) " new messages"))))
-        (message (string-append "Mail from " who ": " what))
+        (message (string-append "Mail from " who ": " (%mail-one-line what)))
         (when (option 'mail-notify)
           (let ((program (option 'mail-notify-program)))
             ;; A desktop without the program is no reason to stop.
             (guard (e (#t #f))
               (start-process (car program)
                              (append (cdr program)
-                                     (list (string-append "Mail from " who) what)))))))
+                                     ;; Not as an option of the program,
+                                     ;; whatever the message is about.
+                                     (list (string-append "Mail from " who)
+                                           (if (string-prefix? "-" what)
+                                               (string-append " " what)
+                                               what))))))))
       (for-each
        (lambda (name)
          (let ((view (hash-table-ref %mail-lists name #f)))
@@ -358,11 +372,15 @@ never fetched, so who sent the message does not learn that it was read.")
       (set! %mail-mailboxes (make-hash-table))
       (set! %mail-note #f)
       (set! %mail-process
-            (make-process "mail" (option 'mail-program)
-                          #:filter %mail-filter
-                          #:stderr %mail-stderr
-                          #:sentinel %mail-sentinel
-                          #:directory 'local))
+            ;; A checkout does not build the program unless it is asked to.
+            (guard (e (#t (error (string-append
+                                  "The program " (car (option 'mail-program))
+                                  " did not start. Refer to docs/mail.md."))))
+              (make-process "mail" (option 'mail-program)
+                            #:filter %mail-filter
+                            #:stderr %mail-stderr
+                            #:sentinel %mail-sentinel
+                            #:directory 'local)))
       (%mail-request "start" (json-object 'accounts (list->vector params))
                      %mail-reporting))))
 
@@ -437,7 +455,8 @@ never fetched, so who sent the message does not learn that it was read.")
        (if (member name buffers)
            (%mail-draw-list! name)
            ;; A buffer that was killed shows nothing any more.
-           (hash-table-delete! %mail-lists name)))
+           (begin (hash-table-delete! %mail-lists name)
+                  (hash-table-delete! %mail-drawn-uids name))))
      (hash-table-keys %mail-lists))))
 
 (define %mail-roles
@@ -528,8 +547,40 @@ never fetched, so who sent the message does not learn that it was read.")
   ;; The text in so many columns: cut with a mark, or padded.
   (string-pad-right (%mail-cut text width) width))
 
+(define (%mail-one-line text)
+  ;; Text as one line. Who sends a message chooses the names in it, and a
+  ;; name with the end of a line in it would make a line of its own: in a
+  ;; list, and in the header of an answer, where it could name a file to
+  ;; send.
+  (string-trim
+   (list->string (map (lambda (c) (if (char<? c #\space) #\space c))
+                      (string->list text)))))
+
+(define (%mail-person-name person)
+  ;; The name of a person as one line, or #f for none.
+  (let ((name (%mail-get person 'name)))
+    (and (string? name)
+         (let ((name (%mail-one-line name)))
+           (and (not (string-null? name)) name)))))
+
+(define (%mail-person-address person)
+  (%mail-one-line (json-ref person 'address "?")))
+
 (define (%mail-person person)
-  (or (%mail-get person 'name) (json-ref person 'address "?")))
+  (or (%mail-person-name person) (%mail-person-address person)))
+
+(define (%mail-name-in-header name)
+  ;; A name as a header has it: between double quotes if it has a
+  ;; character that means something in a list of addresses.
+  (if (find (lambda (c) (memv c '(#\, #\< #\> #\" #\\ #\: #\; #\@ #\( #\) #\[ #\])))
+            (string->list name))
+      (string-append
+       "\""
+       (apply string-append
+              (map (lambda (c) (if (memv c '(#\" #\\)) (string #\\ c) (string c)))
+                   (string->list name)))
+       "\"")
+      name))
 
 (define (%mail-people people)
   (let loop ((rest (%mail-list people)) (out ""))
@@ -544,12 +595,13 @@ never fetched, so who sent the message does not learn that it was read.")
     (cond [(null? rest) out]
           [else
            (let* ((person (car rest))
-                  (name (%mail-get person 'name))
-                  (address (json-ref person 'address "?")))
+                  (name (%mail-person-name person))
+                  (address (%mail-person-address person)))
              (loop (cdr rest)
                    (string-append out (if (string-null? out) "" ", ")
                                   (if name
-                                      (string-append name " <" address ">")
+                                      (string-append (%mail-name-in-header name)
+                                                     " <" address ">")
                                       address))))])))
 
 (define (%mail-note-people! messages)
@@ -705,7 +757,27 @@ never fetched, so who sent the message does not learn that it was read.")
                      [else ""])
                'mail-note)
       (with-current-buffer name
-        (%mail-fill-buffer! builder)))))
+        ;; Point stays on its message when the lines change places: mail
+        ;; that comes is put above it, and a command for the line must
+        ;; not be for another message then.
+        (let* ((old (hash-table-ref %mail-drawn-uids name '()))
+               (new (%mail-uids (%mail-shown-messages view)))
+               (line-of (lambda (position)
+                          (let* ((row (- (line-number-at-pos position) 1))
+                                 (uid (and (< row (length old)) (list-ref old row)))
+                                 (now (and uid (list-index (lambda (other) (equal? other uid))
+                                                           new))))
+                            (and now (not (= now row)) (+ now 1)))))
+               (own (line-of (point)))
+               (windows (map (lambda (window) (cons window (line-of (window-point window))))
+                             (buffer-windows))))
+          (%mail-fill-buffer! builder)
+          (hash-table-set! %mail-drawn-uids name new)
+          (when own (goto-line own))
+          (for-each (lambda (window)
+                      (when (and (cdr window) (window-live? (car window)))
+                        (with-selected-window (car window) (goto-line (cdr window)))))
+                    windows))))))
 
 ;;; Commands
 
@@ -776,8 +848,15 @@ has."
   (when %mail-process
     (process-send-eof %mail-process)))
 
+(define (%mail-mailbox-label mailbox)
+  ;; The name of a mailbox with those that it is in before it.
+  (apply string-append
+         (append (map (lambda (part) (string-append part "/"))
+                      (%mail-list (json-ref mailbox 'path)))
+                 (list (%mail-mailbox-name mailbox)))))
+
 (define (%mail-list-buffer address mailbox #:optional (query #f))
-  (string-append "*mail: " address " / " (%mail-mailbox-name mailbox)
+  (string-append "*mail: " address " / " (%mail-mailbox-label mailbox)
                  (if query (string-append ": " query) "") "*"))
 
 (define (%mail-load! name before)
@@ -785,6 +864,7 @@ has."
   ;; before a uid, which are added after the ones that are there.
   (let ((view (hash-table-ref %mail-lists name #f)))
     (when (and view (not (mail-list-loading? view)))
+      (unless %mail-process (error "Mail is not running. Use M-x mail."))
       (%mail-list-set-loading! view #t)
       (%mail-request
        (if (mail-list-query view) "search" "messages")
@@ -818,9 +898,14 @@ has."
   ;; Shows the messages of a mailbox of an account, in its buffer: all,
   ;; or those that a search finds.
   (let ((name (%mail-list-buffer address mailbox query)))
-    (unless (hash-table-contains? %mail-lists name)
-      (hash-table-set! %mail-lists name
-                       (%make-mail-list address mailbox query '() 0 #f #f)))
+    ;; Two mailboxes can have one name here, as a mailbox that is named
+    ;; Trash and the one that is the trash: the buffer is of the one that
+    ;; was asked for last.
+    (let ((old (hash-table-ref %mail-lists name #f)))
+      (unless (and old (equal? (json-ref (mail-list-mailbox old) 'id)
+                               (json-ref mailbox 'id)))
+        (hash-table-set! %mail-lists name
+                         (%make-mail-list address mailbox query '() 0 #f #f))))
     (switch-to-buffer name)
     (unless (eq? (major-mode) 'mail-list-mode) (mail-list-mode))
     (%mail-load! name #f)))
@@ -898,6 +983,42 @@ this changes the mail-threads option."
 (define (%mail-uids messages)
   (map (lambda (message) (json-ref message 'uid)) messages))
 
+(define (%mail-lists-of address id)
+  ;; The lists that show messages of a mailbox of an account: the list of
+  ;; the mailbox, and those of the searches in it.
+  (filter (lambda (view)
+            (and (equal? (mail-list-account view) address)
+                 (equal? (json-ref (mail-list-mailbox view) 'id) id)))
+          (hash-table-values %mail-lists)))
+
+(define (%mail-set-in-lists! address id uids key value)
+  ;; Gives messages of a mailbox another value for a key, in each list
+  ;; that shows them.
+  (for-each
+   (lambda (view)
+     (%mail-list-set-messages!
+      view
+      (map (lambda (message)
+             (if (member (json-ref message 'uid) uids)
+                 (%mail-with message key value)
+                 message))
+           (mail-list-messages view))))
+   (%mail-lists-of address id))
+  (%mail-changed!))
+
+(define (%mail-drop-from-lists! address id uids)
+  ;; Takes messages of a mailbox out of each list that shows them.
+  (for-each
+   (lambda (view)
+     (let* ((all (mail-list-messages view))
+            (kept (filter (lambda (message) (not (member (json-ref message 'uid) uids)))
+                          all)))
+       (%mail-list-set-messages! view kept)
+       (%mail-list-set-total! view (max 0 (- (mail-list-total view)
+                                             (- (length all) (length kept)))))))
+   (%mail-lists-of address id))
+  (%mail-changed!))
+
 (define (%mail-flag! key value)
   ;; Says of the selected messages that they are read or starred, or not,
   ;; on the server, and then in the list.
@@ -916,15 +1037,9 @@ this changes the mail-threads option."
      (lambda (result problem)
        (if problem
            (%mail-report problem)
-           (begin
-             (%mail-list-set-messages!
-              view
-              (map (lambda (message)
-                     (if (member (json-ref message 'uid) uids)
-                         (%mail-with message key value)
-                         message))
-                   (mail-list-messages view)))
-             (%mail-changed!)))))
+           (%mail-set-in-lists! (mail-list-account view)
+                                (json-ref (mail-list-mailbox view) 'id)
+                                uids key value))))
     ;; On to the next line, as after reading one.
     (when (and (hash-table-contains? %mail-lists (buffer-name)) (= (length uids) 1))
       (goto-line (+ (line-number-at-pos) 1)))))
@@ -981,11 +1096,9 @@ this changes the mail-threads option."
          (if problem
              (%mail-report problem)
              (begin
-               (%mail-list-set-messages!
-                view
-                (filter (lambda (message) (not (member (json-ref message 'uid) uids)))
-                        (mail-list-messages view)))
-               (%mail-list-set-total! view (max 0 (- (mail-list-total view) (length uids))))
+               (%mail-drop-from-lists! (mail-list-account view)
+                                       (json-ref (mail-list-mailbox view) 'id)
+                                       uids)
                (message (string-append
                          (if (= (length uids) 1)
                              "Moved the message to "
@@ -995,8 +1108,7 @@ this changes the mail-threads option."
                (when (and in-message? (equal? (buffer-name) %mail-message-buffer))
                  (if after
                      (%mail-show-message! name after)
-                     (mail-back-to-list)))
-               (%mail-changed!))))))))
+                     (mail-back-to-list))))))))))
 
 (define-command (mail-archive)
   "Move the message, or those of the region, to the archive."
@@ -1015,11 +1127,7 @@ this changes the mail-threads option."
   (let* ((mailboxes (filter (lambda (mailbox) (not (eq? (json-ref mailbox 'selectable #t) #f)))
                             (%mail-sorted-mailboxes
                              (hash-table-ref %mail-mailboxes address '()))))
-         (label (lambda (mailbox)
-                  (apply string-append
-                         (append (map (lambda (part) (string-append part "/"))
-                                      (%mail-list (json-ref mailbox 'path)))
-                                 (list (%mail-mailbox-name mailbox))))))
+         (label %mail-mailbox-label)
          (chosen (string-trim
                   (completing-read prompt (map label mailboxes) 'mail-mailbox))))
     (let loop ((rest mailboxes))
@@ -1045,10 +1153,11 @@ for."
     ;; The account of the nearest mailbox at or before the line, or
     ;; else the first account.
     (let* ((row (%mail-row))
-           (before (reverse (if (< row (length %mail-rows))
-                                (list-tail (reverse %mail-rows)
-                                           (- (length %mail-rows) row 1))
-                                %mail-rows)))
+           ;; The lines up to this one, the nearest first.
+           (before (if (< row (length %mail-rows))
+                       (list-tail (reverse %mail-rows)
+                                  (- (length %mail-rows) row 1))
+                       (reverse %mail-rows)))
            (found (filter pair? before)))
       (cond [(pair? found) (car (car found))]
             [(pair? (option 'mail-accounts)) (%mail-address (car (option 'mail-accounts)))]
@@ -1109,31 +1218,28 @@ all words with letters such as å."
                   'mailbox (json-ref (mail-list-mailbox view) 'id)
                   'uid uid)
      (lambda (result problem)
-       (if problem
-           (%mail-report problem)
-           (begin
-             (set! %mail-shown (cons name uid))
-             (%mail-draw-message! result)
-             ;; It is read now, here and on the server.
-             (when (and (option 'mail-mark-read) (eq? (json-ref result 'seen) #f))
-               (%mail-request
-                "flag"
-                (json-object 'account (mail-list-account view)
-                             'mailbox (json-ref (mail-list-mailbox view) 'id)
-                             'uids (vector uid)
-                             'seen #t)
-                (lambda (result problem)
-                  (if problem
-                      (%mail-report problem)
-                      (begin
-                        (%mail-list-set-messages!
-                         view
-                         (map (lambda (message)
-                                (if (equal? (json-ref message 'uid) uid)
-                                    (%mail-with message 'seen #t)
-                                    message))
-                              (mail-list-messages view)))
-                        (%mail-changed!))))))))))))
+       (cond
+        [problem (%mail-report problem)]
+        ;; The answer came after the user went on to something else:
+        ;; the message does not take the window from that.
+        [(not (member (buffer-name) (list name %mail-message-buffer))) #f]
+        [else
+         (set! %mail-shown (cons name uid))
+         (%mail-draw-message! result)
+         ;; It is read now, here and on the server.
+         (when (and (option 'mail-mark-read) (eq? (json-ref result 'seen) #f))
+           (%mail-request
+            "flag"
+            (json-object 'account (mail-list-account view)
+                         'mailbox (json-ref (mail-list-mailbox view) 'id)
+                         'uids (vector uid)
+                         'seen #t)
+            (lambda (result problem)
+              (if problem
+                  (%mail-report problem)
+                  (%mail-set-in-lists! (mail-list-account view)
+                                       (json-ref (mail-list-mailbox view) 'id)
+                                       (list uid) 'seen #t)))))])))))
 
 (define (%mail-html mail)
   ;; The HTML of a message, or #f.
@@ -1147,6 +1253,12 @@ all words with letters such as å."
     (if (and (string-null? text) html)
         (string-trim (car (html-render html 72)))
         text)))
+
+(define (%mail-link-allowed? target)
+  ;; Whether a link of the HTML of a message is one that is followed.
+  (let ((target (string-downcase (string-trim target))))
+    (find (lambda (scheme) (string-prefix? scheme target))
+          '("http://" "https://" "mailto:" "cid:"))))
 
 (define (%mail-draw-message! mail #:optional (html? 'choose))
   ;; Shows a message: as HTML if that is asked, and if nothing is asked
@@ -1195,11 +1307,16 @@ all words with letters such as å."
         (for-each (lambda (span) (builder 'face (+ offset (car span)) (+ offset (cadr span))
                                           (caddr span)))
                   (cadr body))
+        ;; Who sent the message chose where its links go: only those to
+        ;; the web, to an address of mail and to a picture of the message
+        ;; are links here. One that names a file, a host or a file of the
+        ;; message stays text.
         (set! links
               (append (reverse (map (lambda (link)
                                       (list (+ offset (car link)) (+ offset (cadr link))
                                             (caddr link)))
-                                    (caddr body)))
+                                    (filter (lambda (link) (%mail-link-allowed? (caddr link)))
+                                            (caddr body))))
                       links)))]
      [else
       (builder 'emit (if (string-null? text) "(The message has no text.)" text)
@@ -1452,6 +1569,18 @@ name in the header.")
 (define (%mail-own-address? address)
   (and (%mail-account-of address) #t))
 
+(define (%mail-bare-address text)
+  ;; The address of one person as a header has them: what is between
+  ;; < and >, or all of it.
+  (let* ((open (let loop ((at (- (string-length text) 1)))
+                 (cond [(< at 0) #f]
+                       [(char=? (string-ref text at) #\<) at]
+                       [else (loop (- at 1))])))
+         (close (and open (string-search (substring text open (string-length text)) ">"))))
+    (string-trim (if (and open close)
+                     (substring text (+ open 1) (+ open close))
+                     text))))
+
 (define (%mail-current-account)
   ;; The address of the account that the buffer is about, or of the first
   ;; account.
@@ -1548,11 +1677,7 @@ in the place of what is typed of it. In other lines, do what TAB does."
      [(and end (< (point) end) (member field '("to" "cc" "bcc")))
       (let* ((people (sort (filter (lambda (person)
                                      ;; Not oneself.
-                                     (not (find (lambda (account)
-                                                  (string-search (string-downcase person)
-                                                                 (string-downcase
-                                                                  (%mail-address account))))
-                                                (option 'mail-accounts))))
+                                     (not (%mail-own-address? (%mail-bare-address person))))
                                    (hash-table-values %mail-people-known))
                            string<?))
              ;; What is typed of the address: what follows the last comma
@@ -1627,12 +1752,8 @@ in the place of what is typed of it. In other lines, do what TAB does."
          (from (%mail-header-line header "from"))
          ;; The account that sends is the one that the message is from, if
          ;; it is from one; else the one that the buffer was made for.
-         (address (let loop ((rest (option 'mail-accounts)))
-                    (cond [(null? rest) (cadr pending)]
-                          [(string-search (string-downcase from)
-                                          (string-downcase (%mail-address (car rest))))
-                           (%mail-address (car rest))]
-                          [else (loop (cdr rest))]))))
+         (address (let ((account (%mail-account-of (%mail-bare-address from))))
+                    (if account (%mail-address account) (cadr pending)))))
     (when (string-null? from) (error "The message is from nobody: write an address after From."))
     (cons pending
           (append
@@ -1657,67 +1778,82 @@ in the place of what is typed of it. In other lines, do what TAB does."
     (when (and pending (member (car pending) (buffer-list)))
       (switch-to-buffer (car pending)))))
 
-(define-command (mail-compose-send)
-  "Send the message that this buffer holds."
+(define (%mail-drop-draft! params)
+  ;; Moves the draft that a message was written from to the trash: it was
+  ;; sent, or kept again as a new draft.
+  (let ((draft (%mail-get params 'draft_of)))
+    (when draft
+      (guard (e (#t #f))
+        (let* ((address (or (%mail-get draft 'account) (json-ref params 'account)))
+               (trash (%mail-mailbox-of-role address "trash"))
+               (uids (list (json-ref draft 'uid))))
+          (%mail-request "move"
+                         (json-object 'account address
+                                      'mailbox (json-ref draft 'mailbox)
+                                      'uids (list->vector uids)
+                                      'to (json-ref trash 'id))
+                         (lambda (result problem)
+                           (if problem
+                               (%mail-report problem)
+                               (%mail-drop-from-lists! address (json-ref draft 'mailbox)
+                                                       uids)))))))))
+
+;; The messages that the program was given and has not answered for, by
+;; the names of their buffers: one is not given twice.
+(define %mail-busy (make-hash-table))
+
+(define (%mail-compose-give! method done)
+  ;; Gives the message of this buffer to the program, to send or to keep.
+  ;; `done` is called with the parameters and the result when that went
+  ;; well, and then the buffer is closed; else it stays, to try again.
   (let* ((name (buffer-name))
          (request (%mail-compose-request))
+         (pending (car request))
          (params (cdr request)))
-    (when (string-null? (string-trim (string-append (json-ref params 'to) (json-ref params 'cc)
-                                                    (json-ref params 'bcc))))
+    (when (eq? (hash-table-ref %mail-busy name #f) pending)
+      (error "The mail program has this message already. Wait for its answer."))
+    (when (and (equal? method "send")
+               (string-null? (string-trim (string-append (json-ref params 'to)
+                                                         (json-ref params 'cc)
+                                                         (json-ref params 'bcc)))))
       (error "The message is to nobody: write an address after To."))
-    (message "Sending…")
     (%mail-request
-     "send" params
+     method params
      (lambda (result problem)
+       (when (eq? (hash-table-ref %mail-busy name #f) pending)
+         (hash-table-delete! %mail-busy name))
        (cond
-        ;; The buffer stays, to try again.
         [problem (%mail-report problem)]
         [else
-         (let ((note (%mail-get result 'note))
-               (draft (%mail-get params 'draft_of)))
-           ;; A draft that was sent is a draft no more.
-           (when draft
-             (guard (e (#t #f))
-               (let ((trash (%mail-mailbox-of-role (json-ref params 'account) "trash")))
-                 (%mail-request "move"
-                                (json-object 'account (json-ref params 'account)
-                                             'mailbox (json-ref draft 'mailbox)
-                                             'uids (vector (json-ref draft 'uid))
-                                             'to (json-ref trash 'id))
-                                %mail-reporting))))
-           ;; What it answers is answered now, in the lists that show it.
-           (let ((answered (%mail-get params 'answers)))
-             (when answered
-               (hash-table-walk
-                %mail-lists
-                (lambda (list-name view)
-                  (when (and (equal? (mail-list-account view) (json-ref params 'account))
-                             (equal? (json-ref (mail-list-mailbox view) 'id)
-                                     (json-ref answered 'mailbox)))
-                    (%mail-list-set-messages!
-                     view
-                     (map (lambda (message)
-                            (if (equal? (json-ref message 'uid) (json-ref answered 'uid))
-                                (%mail-with message 'answered #t)
-                                message))
-                          (mail-list-messages view))))))
-               (%mail-changed!)))
-           (%mail-compose-leave! name)
-           (message (if note (string-append "Mail: " note) "The message is sent.")))])))))
+         (%mail-drop-draft! params)
+         ;; Only the buffer that it was given from is closed: another
+         ;; can have its name by now.
+         (when (eq? (hash-table-ref %mail-composing name #f) pending)
+           (%mail-compose-leave! name))
+         (done params result)])))
+    (hash-table-set! %mail-busy name pending)))
+
+(define-command (mail-compose-send)
+  "Send the message that this buffer holds."
+  (%mail-compose-give!
+   "send"
+   (lambda (params result)
+     ;; What it answers is answered now, in the lists that show it.
+     (let ((answered (%mail-get params 'answers)))
+       (when answered
+         (%mail-set-in-lists! (json-ref params 'account) (json-ref answered 'mailbox)
+                              (list (json-ref answered 'uid)) 'answered #t)))
+     (let ((note (%mail-get result 'note)))
+       (message (if note (string-append "Mail: " note) "The message is sent.")))))
+  (message "Sending…"))
 
 (define-command (mail-compose-draft)
   "Keep the message that this buffer holds as a draft, in the mailbox for
 drafts of its account, and close the buffer. E in that mailbox goes on
-with it."
-  (let* ((name (buffer-name))
-         (request (%mail-compose-request)))
-    (%mail-request
-     "draft" (cdr request)
-     (lambda (result problem)
-       (cond [problem (%mail-report problem)]
-             [else
-              (%mail-compose-leave! name)
-              (message "The message is kept as a draft.")])))))
+with it. A draft that the message was written from goes to the trash."
+  (%mail-compose-give!
+   "draft"
+   (lambda (params result) (message "The message is kept as a draft."))))
 
 (define-command (mail-compose-cancel)
   "Give up the message that this buffer holds. If something was written
@@ -1893,9 +2029,17 @@ is sent, the draft goes to the trash."
                         (%mail-addresses (json-ref mail 'cc))
                         (json-ref mail 'subject "")
                         (%mail-text mail)
-                        (json-object 'draft_of
-                                     (json-object 'mailbox (json-ref (mail-list-mailbox view) 'id)
-                                                  'uid (json-ref mail 'uid)))
+                        ;; What the draft answers stays what it answers.
+                        (let ((talk (%mail-list (json-ref mail 'references))))
+                          (append
+                           (json-object 'draft_of
+                                        (json-object 'account (mail-list-account view)
+                                                     'mailbox (json-ref (mail-list-mailbox view) 'id)
+                                                     'uid (json-ref mail 'uid)))
+                           (if (pair? talk)
+                               (json-object 'in_reply_to (car (reverse talk))
+                                            'references (list->vector talk))
+                               '())))
                         #:files files
                         #:bcc (%mail-addresses (json-ref mail 'bcc))
                         ;; The draft has the signature in its text.

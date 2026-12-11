@@ -2,17 +2,18 @@
 resolver = "3"
 members = ["crates/*"]
 # What `cargo build`, `cargo test` and `cargo clippy` take without
-# --workspace. The program for Matrix is left out: the Matrix SDK takes long
-# to build. `cargo build -p amacs-matrix` or --workspace includes it.
-# Every other crate is in this list, which a test of amacs-testkit holds
-# against the directory.
+# --workspace. The programs for Matrix and for mail are left out: not
+# everybody who builds the editor wants them, and the Matrix SDK takes long
+# to build. `cargo build -p amacs-matrix -p amacs-mail` or --workspace
+# includes them, and so does `just build` for the ones that AMACS_PROGRAMS
+# names. Every other crate is in this list, which a test of amacs-testkit
+# holds against the directory.
 default-members = [
     "crates/amacs-client",
     "crates/amacs-core",
     "crates/amacs-gpu-surface",
     "crates/amacs-gui",
     "crates/amacs-lsp",
-    "crates/amacs-mail",
     "crates/amacs-mcp",
     "crates/amacs-proto",
     "crates/amacs-remote",

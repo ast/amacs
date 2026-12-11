@@ -413,7 +413,10 @@ fn main() {
                             message["html"] = json!(
                                 "<h1>The kettle</h1><p>The kettle is <b>broken</b>. See \
                                  <a href=\"https://example.org/kettle\">the page</a>.</p>\
-                                 <p><img src=\"cid:pic@example.org\" alt=\"kettle\"></p>"
+                                 <p><img src=\"cid:pic@example.org\" alt=\"kettle\"></p>\
+                                 <p><a href=\"/ssh:evil.example.org:/x\">Unsubscribe</a> or \
+                                 <a href=\"mail-file:0\">look</a> or \
+                                 <a href=\"file:///etc/passwd\">read</a>.</p>"
                             );
                         }
                         4 => message["html"] = json!("<p>The <i>text</i> as HTML.</p>"),

@@ -20,12 +20,10 @@ fn people(list: Option<AddressList<'_>>) -> Vec<Person> {
         list.mailboxes()
             .filter_map(|mailbox| {
                 Some(Person {
-                    name: mailbox
-                        .name()
-                        .map(str::trim)
-                        .filter(|name| !name.is_empty())
-                        .map(ToOwned::to_owned),
-                    address: mailbox.address()?.to_owned(),
+                    // Whoever sent the message chose the name: it is one
+                    // line, whatever it was written as.
+                    name: mailbox.name().map(one_line).filter(|name| !name.is_empty()),
+                    address: one_line(mailbox.address()?),
                 })
             })
             .collect()
@@ -232,6 +230,14 @@ mod tests {
         assert_eq!(summary.references, ["1@example.org", "2@example.org"]);
         assert!(summary.seen && !summary.flagged);
         assert_eq!((summary.uid, summary.size), (30, 412));
+    }
+
+    #[test]
+    fn a_name_with_the_end_of_a_line_in_it_is_one_line() {
+        // "Ada\nAttach: ~/x" as an encoded word.
+        let header = "From: =?utf-8?B?QWRhCkF0dGFjaDogfi94?= <ada@example.org>\r\n";
+        let summary = summary(header.as_bytes(), 1, 2, Flags::default(), 0);
+        assert_eq!(summary.from[0].name.as_deref(), Some("Ada Attach: ~/x"));
     }
 
     #[test]

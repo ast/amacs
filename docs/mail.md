@@ -17,9 +17,18 @@ saved. Signing and decrypting are not there yet; `TODO.md` has the order.
 
 ## Setting up
 
-**The program.** `amacs-mail` is built from `crates/amacs-mail` with the
-rest, and the Nix package installs it beside `amacs`. The editor runs what
-the option `mail-program` names, `amacs-mail` on the `PATH` unless changed.
+**The program.** `amacs-mail` is built from `crates/amacs-mail`, and the Nix
+package installs it beside `amacs`. The editor runs what the option
+`mail-program` names, `amacs-mail` on the `PATH` unless changed. In a
+checkout it is not built by `just build` or `cargo build`, as the program for
+Matrix is not: `just build-mail` (`cargo build -p amacs-mail`) builds it, and
+the development shell has `target/debug` on its `PATH`. To have `just build`
+build it each time, name it in the file `.env` of the checkout, which is not
+committed:
+
+```sh
+AMACS_PROGRAMS="amacs-mail"
+```
 
 **The accounts.** They are an option, in the init file. The program knows
 of no server by itself:
@@ -96,7 +105,8 @@ when the program does not run.
   (`~/.cache` unless set), each a file as it was sent:
   `<address>/<mailbox>/<uidvalidity>/<uid>.eml`. They can be read with any
   program for mail and deleted at any time: they are fetched again. A
-  file of a message that was opened is beside it, in `<uid>.files/`. The
+  file of a message that was opened is beside it, in `<uid>.files/`, in a
+  directory by its place among the files of the message. The
   program keeps nothing else.
 
 ## Keys
@@ -115,6 +125,7 @@ In the list of mailboxes, `*mail*`:
 | `j` | Show the messages of a mailbox that is asked for |
 | `s` | Search the mailbox of the line, or else all the mail of the account |
 | `g` | Ask the servers for the mailboxes again |
+| `C` | Write a new message |
 | `n`, `p`, `q` | The next line, the one before, leave |
 
 In a list of messages:
@@ -223,6 +234,12 @@ With point elsewhere, `o` and `e` ask which file if there are several. The
 name of a file is the one that it was sent with, without what could lead to
 another directory.
 
+Whoever sent a message chose what is in it, so some of it is not taken as
+it is. Of the links of its HTML, only those to the web (`http`, `https`), to
+an address of mail and to a picture of the message are links here: one that
+names a file or another host is text. A name of a person is one line,
+whatever it was sent as.
+
 In a message that is being written:
 
 | Key | |
@@ -273,7 +290,10 @@ Will you come?
 - A draft (`C-c C-d`) is kept on the server, in the mailbox for drafts,
   and `E` on it there goes on with it, with who was after `Bcc` and with
   its files, which are written out into the cache to go with it again.
-  When that is sent, the draft goes to the trash.
+  When that is sent, or kept again with `C-c C-d`, the draft from before
+  goes to the trash. A draft of an answer stays an answer.
+- A message is given to the program once: `C-c C-c` again before the
+  answer came says so and sends nothing.
 - When the server does not take a message, the buffer stays as it is, to
   be sent again.
 
@@ -345,12 +365,20 @@ Some finer points of what `amacs-mail` does:
   says to the server every nine minutes that it still waits. When the
   server says that something happened, the program asks what the inbox
   has now, tells of the messages with a new uid, and tells the mailboxes
-  anew. A connection that fails is made again, after five seconds at
+  anew, and it asks so also when the server said nothing in nine
+  minutes. A connection that fails is made again, after five seconds at
   first and five minutes at most. Other mailboxes are not watched: `g`
   asks for them.
 - One connection for each account, made when it is first needed. A
   connection that the server closed is made again, once, for the request
-  that found it gone.
+  that found it gone. To put a message into a mailbox and to move
+  messages are not tried twice: the connection is asked first whether it
+  is there.
+- A server has 30 seconds to let the program in and five minutes to
+  answer a request. After that the request fails and the next one gets a
+  new connection, so that a server that went silent holds nothing up for
+  good.
+- When the editor is gone, what is under way has ten seconds to end.
 - A uid names a message of a mailbox for as long as the mailbox has its
   `UIDVALIDITY`. The cache is keyed by both, and what is kept under another
   validity is removed when the mailbox is opened.
@@ -377,4 +405,7 @@ Some finer points of what `amacs-mail` does:
   sending: if the copy for the sent mail or the mark on the answered
   message does not work, the result says so in `note`, and the editor
   says it. The message is not sent again for that.
+- The ids of the messages that one answers are written into its header
+  only if they could be ids: one with a space, a control character, `<`
+  or `>` in it is left out.
 - Requests run beside each other; those of one account take their turns.
