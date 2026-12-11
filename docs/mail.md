@@ -147,7 +147,7 @@ In a message:
 | `C`, `R`, `W`, `F` | As in the list, for this message |
 | `h` | Change between the HTML and the plain text, for a message with both |
 | `TAB`, `S-TAB` | The next link or file, the one before |
-| `RET` | Open the link or the file at point |
+| `RET`, a click | Open the link or the file at point, or under the pointer |
 | `o`, `e` | Open a file that came with the message; save it |
 | `s` | Search the mailbox of the message |
 

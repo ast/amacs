@@ -812,24 +812,7 @@ page in the browser, q goes back to the list."
 (define (%feeds-shown-or-error)
   (or %feeds-shown (error "No entry is shown.")))
 
-(define (%feeds-link-at position)
-  (let loop ((links %feeds-shown-links))
-    (cond [(null? links) #f]
-          [(and (>= position (car (car links))) (< position (cadr (car links))))
-           (list (car (car links)) (cadr (car links)) (caddr (car links)) #f)]
-          [else (loop (cdr links))])))
-
-(define-links 'feeds-show-mode #:at-point %feeds-link-at)
-
-(define-command (feeds-next-link)
-  "Go to the next link of the entry."
-  (let ((next (find (lambda (link) (> (car link) (point))) %feeds-shown-links)))
-    (if next (goto-char (car next)) (message "No more links."))))
-
-(define-command (feeds-previous-link)
-  "Go to the link of the entry before point."
-  (let ((before (filter (lambda (link) (< (car link) (point))) %feeds-shown-links)))
-    (if (null? before) (message "No link before this.") (goto-char (car (last before))))))
+(define-links 'feeds-show-mode #:links (lambda () %feeds-shown-links))
 
 (define (%feeds-step! offset)
   ;; Shows the entry that is offset lines from the shown one in the list.
@@ -885,6 +868,8 @@ page in the browser, q goes back to the list."
  (lambda (binding) (define-key 'feeds-show-mode (car binding) (cadr binding)))
  '(("n" feeds-show-next) ("p" feeds-show-previous) ("b" feeds-show-browse)
    ("y" feeds-show-copy-link) ("u" feeds-show-mark-unread) ("+" feeds-show-add-tag)
-   ("-" feeds-show-remove-tag) ("RET" open-link-at-point) ("TAB" feeds-next-link)
-   ("S-TAB" feeds-previous-link)
+   ("-" feeds-show-remove-tag)
    ("SPC" scroll-up-command) ("DEL" scroll-down-command) ("q" feeds-show-quit)))
+
+;; RET for the link at point, TAB and S-TAB from link to link.
+(define-link-keys 'feeds-show-mode)

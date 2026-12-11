@@ -13,6 +13,7 @@ use crate::buffer::BufferId;
 use crate::editor::Editor;
 use crate::error::{CmdError, CmdResult};
 use crate::frame::FrameId;
+use crate::script::{CLICK_TIME, Value};
 use crate::window::WindowId;
 
 /// Where the pointer of a frame is and what was last done with it. Each
@@ -78,6 +79,8 @@ struct Press {
     held: bool,
     /// Whether the pointer has moved to another cell since.
     moved: bool,
+    /// When the button went down.
+    at: Instant,
     /// What stays selected wherever the pointer is dragged: nothing after
     /// one click, a word after two, a line after three.
     anchor: Range<usize>,
@@ -141,6 +144,7 @@ impl Editor {
                     pos,
                     held: true,
                     moved: false,
+                    at: Instant::now(),
                     anchor: pos..pos,
                 });
                 let key = match clicks {
@@ -180,6 +184,7 @@ impl Editor {
             MouseEvent::Release { col, row, mods } => {
                 self.frame_mut().mouse.cell = (col, row);
                 self.frame_mut().mouse.mods = mods;
+                let click_time = self.click_time();
                 if let Some(button) = self.held_button()
                     && let Some(press) = &mut self.frame_mut().mouse.press
                 {
@@ -187,6 +192,11 @@ impl Editor {
                     if press.moved {
                         self.run_mouse_key(Key::named(NamedKey::DragMouse(button)));
                         self.export_primary();
+                    } else if press.clicks <= 1 && press.at.elapsed() < click_time {
+                        // Pressed once and soon let go at the same place.
+                        // The key has the modifiers of the press.
+                        let key = Key::new(KeyCode::Named(NamedKey::ClickMouse(button)), mods);
+                        self.run_mouse_key(key);
                     }
                 }
                 // Let go, the pointer carries nothing, whatever became of
@@ -409,6 +419,16 @@ impl Editor {
             std::mem::take(&mut frame.mouse.carried_changed)
                 .then(|| (id, frame.mouse.carried.clone()))
         })
+    }
+
+    /// How long a button may be held for its press to be a click.
+    fn click_time(&self) -> Duration {
+        match self.option(CLICK_TIME) {
+            Ok(Value::Int(milliseconds)) => {
+                Duration::from_millis(u64::try_from(milliseconds).unwrap_or(0))
+            }
+            _ => Duration::ZERO,
+        }
     }
 
     /// The button that is down, if what it was pressed on is still there:

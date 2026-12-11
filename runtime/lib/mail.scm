@@ -1159,26 +1159,7 @@ all words with letters such as å."
            (message "This message has no plain text.")]
           [else (%mail-draw-message! mail (not %mail-shown-html))])))
 
-(define (%mail-link-at position)
-  (let loop ((links %mail-shown-links))
-    (cond [(null? links) #f]
-          [(and (>= position (car (car links))) (< position (cadr (car links))))
-           (list (car (car links)) (cadr (car links)) (caddr (car links)) #f)]
-          [else (loop (cdr links))])))
-
-(define-links 'mail-message-mode #:at-point %mail-link-at)
-
-(define-command (mail-next-link)
-  "Go to the next link or file of the message."
-  (let ((next (find (lambda (link) (> (car link) (point))) %mail-shown-links)))
-    (if next (goto-char (car next)) (message "There are no more links."))))
-
-(define-command (mail-previous-link)
-  "Go to the link or file of the message before point."
-  (let ((before (filter (lambda (link) (< (car link) (point))) %mail-shown-links)))
-    (if (null? before)
-        (message "There is no link before this.")
-        (goto-char (car (last before))))))
+(define-links 'mail-message-mode #:links (lambda () %mail-shown-links))
 
 ;;; The files of a message
 
@@ -1737,8 +1718,11 @@ is sent, the draft goes to the trash."
  (lambda (binding) (define-key 'mail-message-mode (car binding) (cadr binding)))
  '(("n" mail-next-message) ("p" mail-previous-message) ("q" mail-back-to-list)
    ("j" mail-jump) ("s" mail-search) ("SPC" scroll-up-command) ("DEL" scroll-down-command)
-   ("RET" open-link-at-point) ("TAB" mail-next-link) ("S-TAB" mail-previous-link)
    ("h" mail-toggle-html) ("o" mail-open-file) ("e" mail-save-file)
    ("u" mail-mark-unread) ("+" mail-star) ("-" mail-unstar)
    ("r" mail-archive) ("d" mail-trash) ("S" mail-junk) ("m" mail-move)
    ("C" mail-compose) ("R" mail-reply) ("W" mail-reply-all) ("F" mail-forward)))
+
+;; RET for the link or the file at point, TAB and S-TAB from one to the
+;; next: as in every buffer that is only read.
+(define-link-keys 'mail-message-mode)

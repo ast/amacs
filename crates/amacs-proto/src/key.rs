@@ -48,6 +48,10 @@ pub enum NamedKey {
     MotionMouse(u8),
     /// The button was let go after the pointer had moved.
     DragMouse(u8),
+    /// The button was pressed once and soon let go where it was pressed: a
+    /// click, which follows what is under the pointer. It comes after the
+    /// key of the press.
+    ClickMouse(u8),
     /// Text was pasted. It is not a key that is pressed, but a mode binds
     /// it as one to take the text itself, with `last-paste`.
     Paste,
@@ -82,6 +86,7 @@ impl NamedKey {
         (NamedKey::TripleMouse, "triple-mouse-"),
         (NamedKey::MotionMouse, "motion-mouse-"),
         (NamedKey::DragMouse, "drag-mouse-"),
+        (NamedKey::ClickMouse, "click-mouse-"),
     ];
 
     /// Whether the key is something done with the pointer.
@@ -93,6 +98,7 @@ impl NamedKey {
                 | NamedKey::TripleMouse(_)
                 | NamedKey::MotionMouse(_)
                 | NamedKey::DragMouse(_)
+                | NamedKey::ClickMouse(_)
         )
     }
 
@@ -242,6 +248,7 @@ impl fmt::Display for Key {
             KeyCode::Named(NamedKey::TripleMouse(n)) => write!(f, "<triple-mouse-{n}>"),
             KeyCode::Named(NamedKey::MotionMouse(n)) => write!(f, "<motion-mouse-{n}>"),
             KeyCode::Named(NamedKey::DragMouse(n)) => write!(f, "<drag-mouse-{n}>"),
+            KeyCode::Named(NamedKey::ClickMouse(n)) => write!(f, "<click-mouse-{n}>"),
             KeyCode::Named(named) => {
                 let name = NamedKey::NAMES.iter().find(|(k, _)| *k == named);
                 f.write_str(name.map_or("<unknown>", |(_, n)| n))
@@ -314,6 +321,7 @@ mod tests {
             "<triple-mouse-1>",
             "<motion-mouse-1>",
             "S-<drag-mouse-3>",
+            "<click-mouse-1>",
         ] {
             assert_eq!(key(s).to_string(), s);
         }

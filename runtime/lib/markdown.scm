@@ -187,9 +187,7 @@ item of a list."
    ("C-c C-j" outline-goto-heading)
    ("M-<left>" outline-promote) ("M-<right>" outline-demote)
    ("M-S-<left>" outline-promote-subtree) ("M-S-<right>" outline-demote-subtree)
-   ("M-<up>" outline-move-subtree-up) ("M-<down>" outline-move-subtree-down)
-   ("C-c C-o" open-link-at-point)
-   ("<mouse-2>" open-link-at-mouse) ("C-<mouse-1>" open-link-at-mouse)))
+   ("M-<up>" outline-move-subtree-up) ("M-<down>" outline-move-subtree-down)))
 
 ;;; Pictures
 

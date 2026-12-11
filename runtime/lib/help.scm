@@ -23,6 +23,8 @@ time help is asked for."
       (kill-buffer)))
 
 (define-key 'help-mode "q" 'help-quit)
+;; RET for the link at point, TAB and S-TAB from link to link.
+(define-link-keys 'help-mode)
 
 ;; Shows lines in the help buffer, in the selected window: help is read
 ;; and left, and a window of its own would be half as wide. A line is a

@@ -5,6 +5,7 @@ mod common;
 
 use std::path::{Path, PathBuf};
 
+use amacs_proto::Mods;
 use common::Harness;
 
 /// An editor with a Markdown buffer that holds a text, point at its start.
@@ -218,8 +219,80 @@ fn the_middle_button_follows_a_link() {
     h.press("<mouse-2>", 12, 2);
     assert_eq!(h.eval("(point)"), "0");
 
-    // Where there is no link, the button only puts point there.
+    // With Control the main button is a press as any other: it puts point.
     h.press("C-<mouse-1>", 2, 2);
     assert_eq!(h.eval("(point)"), "9");
     assert_eq!(h.echo(), "");
+}
+
+/// Presses the main button at a cell and lets it go there at once.
+fn click(h: &mut Harness, col: u16, row: u16) {
+    h.press("<mouse-1>", col, row);
+    h.release(col, row, Mods::empty());
+}
+
+#[test]
+fn a_click_follows_a_link_in_every_buffer() {
+    let mut h = setup("# Top\n\nBack to [the top](#top), please.\n");
+    h.keys("M->");
+    // In a buffer that is edited, as in one that is only read.
+    click(&mut h, 12, 2);
+    assert_eq!(h.eval("(point)"), "0");
+    // Beside the link, a click puts point and no more.
+    click(&mut h, 2, 2);
+    assert_eq!(h.eval("(point)"), "9");
+    assert_eq!(h.echo(), "");
+
+    // An address that is written out is a link in a buffer of any mode.
+    let dir = tempfile::tempdir().unwrap();
+    let record = recording_opener(&mut h, dir.path());
+    h.eval(r#"(switch-to-buffer "plain") (insert "See https://example.org/a now.\n")"#);
+    h.eval("(call-command 'read-only-mode)");
+    h.redisplay();
+    click(&mut h, 10, 0);
+    wait_for_record(&record, "https://example.org/a\n");
+    // And C-c C-o follows the one at point there.
+    h.keys("M-< C-f C-f C-f C-f C-f C-f C-c C-o");
+    wait_for_record(&record, "https://example.org/a\nhttps://example.org/a\n");
+}
+
+#[test]
+fn a_long_press_a_second_press_and_a_drag_do_not_follow() {
+    let mut h = setup("# Top\n\nBack to [the top](#top), please.\n");
+    // A drag that starts on a link selects, as on any text.
+    h.press("<mouse-1>", 12, 2);
+    h.drag_to(16, 2);
+    h.release(16, 2, Mods::empty());
+    assert_eq!(h.eval("(list (region-active?) (point))"), "(#t 23)");
+    h.keys("C-g");
+    // A second press in quick succession takes the word.
+    h.press("<double-mouse-1>", 12, 2);
+    h.release(12, 2, Mods::empty());
+    assert_ne!(h.eval("(point)"), "0");
+    h.keys("C-g");
+    // A button that is held for longer than a click only puts point: with
+    // no time for a click, every press is such a one.
+    h.eval("(set-option! 'click-time 0)");
+    click(&mut h, 12, 2);
+    assert_eq!(h.eval("(point)"), "19");
+}
+
+#[test]
+fn point_goes_from_link_to_link() {
+    let mut h = setup("# Top\n\nSee [one](#top) and https://example.org/b, or [two](#top).\n");
+    let at = |h: &mut Harness| h.eval("(buffer-substring (point) (+ (point) 5))");
+    h.eval("(next-link)");
+    assert_eq!(at(&mut h), "\"[one]\"");
+    h.eval("(next-link)");
+    assert_eq!(at(&mut h), "\"https\"");
+    h.eval("(next-link)");
+    assert_eq!(at(&mut h), "\"[two]\"");
+    h.eval("(next-link)");
+    assert_eq!(h.echo(), "There are no more links.");
+    h.eval("(previous-link)");
+    assert_eq!(at(&mut h), "\"https\"");
+    h.eval("(previous-link)");
+    assert_eq!(at(&mut h), "\"[one]\"");
+    h.eval("(previous-link)");
+    assert_eq!(h.echo(), "There is no link before this.");
 }

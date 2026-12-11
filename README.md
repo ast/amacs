@@ -446,12 +446,32 @@ heading of the same level, `M-S-<left>` and `M-S-<right>` change the level
 of a heading with all under it, and `M-<up>` and `M-<down>` move a heading
 with all under it past the one beside it.
 
-`C-c C-o`, the middle button or `C-<mouse-1>` follows the link at point: a
+A link is followed as in every buffer (see Links): a
 web address opens in the browser, a file is visited (`notes/plan.md#the-plan`
 at that heading), and `#the-plan` goes to the heading of that name in the
 same file. Links by reference, `[text][label]`, are followed through the
-line that gives the address. An address written out in the text is a link
-in every mode.
+line that gives the address.
+
+## Links
+
+A link is followed in the same way in every buffer, whatever its mode:
+
+| | |
+|---|---|
+| `C-c C-o` | Follow the link at point |
+| a click | Follow the link under the pointer, which is a hand there |
+| the middle button | The same |
+| `RET`, `TAB`, `S-TAB` | In buffers that are only read, as a message of mail, an entry of a feed or help: follow the link at point; go to the next link, and the one before |
+
+A click is the main button pressed and let go at once. Held for longer
+than the `click-time` option, 450 ms, it only puts point, so that a link in
+a file can be edited; a drag selects, as on any text. `M-x next-link` and
+`M-x previous-link` go from link to link in any buffer.
+
+An address written out in the text, as `https://example.org`, is a link in
+every mode. Markdown and Org have their own ways to write links, a message
+of mail has those of its HTML and its files, and
+`docs/extending.md` says how a mode or a new kind of link is added.
 
 ## Org
 

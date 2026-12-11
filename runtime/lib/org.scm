@@ -399,8 +399,7 @@ fold the whole buffer to its headings, or show it again."
    ("M-RET" org-meta-return)
    ("C-c C-c" org-do) ("C-c |" table-insert)
    ("C-c C-t" org-todo) ("C-c ." org-time-stamp)
-   ("C-c C-l" org-insert-link) ("C-c C-o" open-link-at-point)
-   ("<mouse-2>" open-link-at-mouse) ("C-<mouse-1>" open-link-at-mouse)
+   ("C-c C-l" org-insert-link)
    ;; C-c C-v starts the keys of the blocks of code.
    ("C-c C-v v" view-image-at-point)
    ("C-c C-n" outline-next-heading) ("C-c C-p" outline-previous-heading)

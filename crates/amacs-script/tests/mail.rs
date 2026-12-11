@@ -725,6 +725,12 @@ fn a_file_of_a_message_is_opened_and_saved() {
     assert_eq!(h.screen.row(0), "The notes.");
     h.keys("C-x k RET");
     h.wait_until(|h| h.mode_line().contains("Mail-Message"));
+    // And so does a click on it, as on every link.
+    h.press("<mouse-1>", 8, 6);
+    h.release(8, 6, amacs_proto::Mods::empty());
+    h.wait_until(|h| h.mode_line().contains("notes.txt"));
+    h.keys("C-x k RET");
+    h.wait_until(|h| h.mode_line().contains("Mail-Message"));
 
     // e saves the file of the line where it is asked to.
     let dir = tempfile::tempdir().unwrap();

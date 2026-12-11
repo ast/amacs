@@ -309,6 +309,7 @@ What is done with the pointer becomes keys, bound like any others:
 | `<double-mouse-1>`, `<triple-mouse-1>` | It is pressed again in quick succession at the same place |
 | `<motion-mouse-1>` | The pointer comes to another char cell with the button held |
 | `<drag-mouse-1>` | The button is let go after the pointer has moved |
+| `<click-mouse-1>` | The button was pressed once and is let go at the same place within the time of the `click-time` option, 450 ms: a click. It comes after the key of the press |
 
 A press selects the window it is made in, and is looked up in the keymaps
 of that window's buffer, with the modifiers that are held: `C-<mouse-1>`.
@@ -511,7 +512,17 @@ Markdown, `[the ticket](ticket:42)`. A mode says how its links are written
 with `(define-links 'mode #:at-point procedure #:internal procedure)`:
 `#:at-point` is given a position and returns `(start end target text)` or
 `#f`, and `#:internal` is given a target that names a place in the buffer and
-returns its position. `(link-at)` is the link at point in any mode.
+returns its position. A mode that lays its text out, as the one of a
+message of mail does, knows all its links and gives `#:links` instead: a
+procedure that returns them in their order, each `(start end target)`.
+`(link-at)` is the link at point in any mode.
+
+A mode says no more than that. How a link is followed is the same in every
+buffer and is in `runtime/lib/links.scm`: `C-c C-o`, a click
+(`<click-mouse-1>`) and the middle button are bound for all, the pointer is
+a hand over what `link-at` finds, and `next-link` and `previous-link` go
+from link to link. A mode of buffers that are only read calls
+`(define-link-keys 'mode)` for `RET`, `TAB` and `S-TAB`.
 
 ## Tables and lists
 

@@ -225,6 +225,7 @@ pub(crate) struct ScriptState {
 pub const FUNDAMENTAL_MODE: &str = "fundamental-mode";
 const TAB_WIDTH: &str = "tab-width";
 pub(crate) const LARGE_FILE_THRESHOLD: &str = "large-file-threshold";
+pub(crate) const CLICK_TIME: &str = "click-time";
 pub(crate) const PERSISTENT_UNDO: &str = "persistent-undo";
 pub(crate) const BUFFER_SECRET: &str = "buffer-secret";
 const POINTER_SHAPE: &str = "pointer-shape";
@@ -303,6 +304,11 @@ impl ScriptState {
                 LARGE_FILE_THRESHOLD,
                 Value::Int(50),
                 "The size in megabytes above which a file is read only after a question, since reading it holds the editor up; #f for no limit.",
+            ),
+            (
+                CLICK_TIME,
+                Value::Int(450),
+                "The time in milliseconds within which a button of the pointer that is pressed and let go at one place is a click, which follows a link. A button that is held for longer only puts point. With 0 there are no clicks.",
             ),
             (
                 "formatter",

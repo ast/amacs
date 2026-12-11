@@ -230,11 +230,18 @@ fn an_entry_is_shown_and_its_links_followed() {
         "(\"https://planet.example/more\")"
     );
 
-    // TAB goes to the link and RET opens it.
+    // TAB goes from link to link and RET opens the one at point: first
+    // the address of the entry in the header, then the link of the text.
     h.keys("TAB RET");
     h.wait_until(|_| {
         std::fs::read_to_string(&record)
-            .is_ok_and(|opened| opened == "https://planet.example/more\n")
+            .is_ok_and(|opened| opened == "https://planet.example/org\n")
+    });
+    h.keys("TAB RET");
+    h.wait_until(|_| {
+        std::fs::read_to_string(&record).is_ok_and(|opened| {
+            opened == "https://planet.example/org\nhttps://planet.example/more\n"
+        })
     });
 
     // The entry is read now; n shows the next one of the list, and q goes
