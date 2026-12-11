@@ -636,6 +636,13 @@ impl Editor {
         if self.defining_macro() && id == self.selected() {
             text.push_str(" Def");
         }
+        // What is of no one buffer is said once, where the user looks.
+        if id == self.selected() {
+            for more in self.global_mode_line.values() {
+                text.push_str("  ");
+                text.push_str(more);
+            }
+        }
         let face = if id == self.selected() {
             faces::MODE_LINE
         } else {

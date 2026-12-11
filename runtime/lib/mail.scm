@@ -73,6 +73,10 @@ echo area.")
   "The program that shows new mail on the desktop, and its first arguments.
 Who the mail is from and what it is about are given after them.")
 
+(define-option 'mail-mode-line #t
+  "Whether the mode line of the selected window says how many messages of
+your inboxes are not read, as Mail 3, in every buffer.")
+
 (define-option 'mail-page 50
   "How many messages of a mailbox are listed at first, and how many more >
 adds.")
@@ -388,7 +392,27 @@ HTML at first. h in a message changes between the two.")
                  (set! %mail-redraw-due #f)
                  (%mail-redraw!)))))
 
+(define (%mail-unread)
+  ;; How many messages of the inboxes of all accounts are not read.
+  (apply +
+         (map (lambda (account)
+                (apply +
+                       (map (lambda (mailbox)
+                              (if (equal? (%mail-get mailbox 'role) "inbox")
+                                  (json-ref mailbox 'unseen 0)
+                                  0))
+                            (hash-table-ref %mail-mailboxes (%mail-address account) '()))))
+              (option 'mail-accounts))))
+
+(define (%mail-update-mode-line!)
+  ;; Says on the mode line how much mail is not read, if there is some
+  ;; and the program runs to know it.
+  (let ((count (if (and %mail-process (option 'mail-mode-line)) (%mail-unread) 0)))
+    (set-global-mode-line-text!
+     'mail (and (> count 0) (string-append "Mail " (number->string count))))))
+
 (define (%mail-redraw!)
+  (%mail-update-mode-line!)
   (let ((buffers (buffer-list)))
     (when (member %mail-buffer buffers)
       (%mail-draw-mailboxes!))

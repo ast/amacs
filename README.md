@@ -1214,7 +1214,8 @@ a list are those of mu4e: `!` and `u` mark the message of the line, or
 those of the region, as read and not read, `+` and `-` put a star on and
 take it off, and `r`, `d`, `S` and `m` move them to the archive, the
 trash, the spam or a mailbox that is asked for. Mail that comes is said in
-the echo area and by the desktop. `C` writes a message, `R` answers one,
+the echo area and by the desktop, and the mode line says in every buffer
+how many messages of your inboxes are not read, as `Mail 3`. `C` writes a message, `R` answers one,
 `W` answers all that it went to and `F` sends it on, in a buffer with the
 header above the text; `C-c C-c` sends it, `C-c C-a` adds a file and `C-c
 C-d` keeps it as a draft.

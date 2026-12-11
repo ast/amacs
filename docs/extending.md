@@ -590,7 +590,11 @@ spans under it, and `clear-spans!` takes them away. A major mode gives the buffe
 `(define-key 'report-mode "g" 'report-refresh)`. What the feature knows about
 each of its buffers it keeps itself, in a hash table by buffer name. What it
 has to say about a buffer in few words goes on the mode line after the
-modes: `(set-mode-line-text! "[working]")`, and `#f` to take it away.
+modes: `(set-mode-line-text! "[working]")`, and `#f` to take it away. What
+is of no one buffer, as how much mail is not read, goes at the end of the
+mode line of the selected window, whatever its buffer:
+`(set-global-mode-line-text! 'mail "Mail 3")`. The name is of who says it,
+so that each feature has a text of its own, and `#f` takes it away.
 
 ## Modes for files, and languages
 

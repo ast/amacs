@@ -1533,6 +1533,29 @@ pub const API: &[ApiFn] = api! {
         };
     "mode-line-text" (0, Some(0)) "The text that set-mode-line-text! gave the current buffer, or #f." =>
         |ed, _| Ok(ed.buffer().mode_line.clone().into());
+    "set-global-mode-line-text!" (2, Some(2)) "Set text that the mode line of the selected window shows at its end, whatever its buffer: for what is of no one buffer, such as how much mail is not read. The first argument is a symbol or a string that names who says it, so that each feature has a text of its own; the texts are in the order of the names. #f or an empty string for none." =>
+        |ed, args| {
+            let name = name(args, 0)?.to_owned();
+            match &args[1] {
+                Value::Bool(false) => {
+                    ed.global_mode_line.remove(&name);
+                }
+                _ => {
+                    let text = string(args, 1)?;
+                    if text.is_empty() {
+                        ed.global_mode_line.remove(&name);
+                    } else {
+                        ed.global_mode_line.insert(name, text.to_owned());
+                    }
+                }
+            }
+            Ok(Value::Void)
+        };
+    "global-mode-line-text" (1, Some(1)) "The text that set-global-mode-line-text! gave under a name, or #f." =>
+        |ed, args| {
+            let name = name(args, 0)?.to_owned();
+            Ok(ed.global_mode_line.get(&name).cloned().into())
+        };
 
     // Files
 

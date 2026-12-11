@@ -618,6 +618,31 @@ fn threads_are_made_of_what_messages_say_that_they_answer() {
 }
 
 #[test]
+fn the_mode_line_says_how_much_mail_is_not_read() {
+    let mut h = harness(&["me@example.org"]);
+    inbox(&mut h);
+    h.wait_until(|h| h.mode_line().ends_with("  Mail 2"));
+    // In every buffer, not only in those of mail.
+    h.eval(r#"(switch-to-buffer "notes")"#);
+    h.redisplay();
+    assert!(h.mode_line().ends_with("  Mail 2"), "{}", h.mode_line());
+    h.eval(r#"(switch-to-buffer "*mail: me@example.org / Inbox*")"#);
+    h.redisplay();
+    // A message that is marked as read is one less.
+    h.keys("!");
+    h.wait_until(|h| h.mode_line().ends_with("  Mail 1"));
+    // Without the option, and when the program has stopped, nothing.
+    h.eval("(set-option! 'mail-mode-line #f) (mail:%mail-redraw!)");
+    h.redisplay();
+    assert!(!h.mode_line().contains("Mail 1"), "{}", h.mode_line());
+    h.eval("(set-option! 'mail-mode-line #t) (mail:%mail-redraw!)");
+    h.redisplay();
+    assert!(h.mode_line().ends_with("  Mail 1"), "{}", h.mode_line());
+    h.keys("M-x").type_text("mail-quit").keys("RET");
+    h.wait_until(|h| !h.mode_line().contains("Mail 1"));
+}
+
+#[test]
 fn messages_are_found_by_words() {
     let mut h = harness(&["me@example.org"]);
     start(&mut h);

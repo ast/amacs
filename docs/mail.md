@@ -79,6 +79,10 @@ shows answers under their messages, which it does unless this is `#f`.
 `mail-prefer-html`: whether a message that has its text both plain and as
 HTML is shown as HTML at first, which it is not unless this is `#t`.
 `mail-save-directory`: where `e` suggests to save a file, `~/Downloads`.
+`mail-mode-line`: whether the mode line of the selected window says how
+many messages of your inboxes are not read, as `Mail 3`, in every buffer,
+which it does unless this is `#f`. It says nothing when all are read, and
+when the program does not run.
 
 ## When something is wrong
 

@@ -147,6 +147,11 @@ pub struct Editor {
     pub(crate) minibuffer: Option<MinibufferState>,
     /// Text shown after the minibuffer input until the next key.
     pub(crate) minibuffer_hint: Option<String>,
+    /// What code has to say that is of no one buffer, such as how much
+    /// mail is not read: each text by the name of who says it, in the
+    /// order of the names. The mode line of the selected window shows
+    /// them.
+    pub global_mode_line: std::collections::BTreeMap<String, String>,
     pub(crate) key_prompt: Option<KeyPrompt>,
     /// Whether frames belong to clients of a long-running server. Closing
     /// the terminal then closes a frame instead of exiting the editor.
@@ -276,6 +281,7 @@ impl Editor {
             prompt_frame: None,
             minibuffer: None,
             minibuffer_hint: None,
+            global_mode_line: std::collections::BTreeMap::new(),
             key_prompt: None,
             daemon: false,
             events: Vec::new(),
