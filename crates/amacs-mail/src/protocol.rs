@@ -234,7 +234,7 @@ pub struct OutgoingParams {
 }
 
 /// A message of a mailbox that another answers.
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Answered {
     pub mailbox: String,
     pub uid: u32,
@@ -333,6 +333,10 @@ pub struct Message {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub html: Option<String>,
     pub attachments: Vec<Attachment>,
+    /// The message that it answers, which a draft says, so that the one
+    /// is marked as answered when the other is sent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub answers: Option<Answered>,
     /// The file of the message as it was sent, in the cache.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub file: Option<String>,

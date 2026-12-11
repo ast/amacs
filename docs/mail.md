@@ -89,6 +89,10 @@ shows answers under their messages, which it does unless this is `#f`.
 `mail-prefer-html`: whether a message that has its text both plain and as
 HTML is shown as HTML at first, which it is not unless this is `#t`.
 `mail-save-directory`: where `e` suggests to save a file, `~/Downloads`.
+`mail-people-file`: where the people of the listed messages are kept, for
+`TAB` to choose an address from: `state` for the file `amacs/mail-people`
+under `$XDG_STATE_HOME` (`~/.local/state` unless set), the name of another
+file, or `#f` to keep them only while the editor runs.
 `mail-mode-line`: whether the mode line of the selected window says how
 many messages of your inboxes are not read, as `Mail 3`, in every buffer,
 which it does unless this is `#f`. It says nothing when all are read, and
@@ -105,6 +109,8 @@ when the program does not run.
   (`~/.cache` unless set), each a file as it was sent:
   `<address>/<mailbox>/<uidvalidity>/<uid>.eml`. They can be read with any
   program for mail and deleted at any time: they are fetched again. A
+  message that is moved is removed from there, and so is one that was
+  fetched more than ninety days ago, when the program starts. A
   file of a message that was opened is beside it, in `<uid>.files/`, in a
   directory by its place among the files of the message. The
   program keeps nothing else.
@@ -271,9 +277,9 @@ Will you come?
 - `To`, `Cc` and `Bcc` take addresses with commas between, with or without
   names. Who is after `Bcc` gets the message and is not named in it.
 - `TAB` in one of those lines asks for one of the people that the messages
-  which were listed since the editor started are from and to, and writes
-  the name and the address in the place of what was typed of it. Nothing
-  is kept of them between runs.
+  which were listed are from and to, and writes the name and the address
+  in the place of what was typed of it. They are kept between runs, in
+  the file of the `mail-people-file` option.
 - The text ends with the `signature` of the account, if it has one, under
   the line `-- ` that mail has for that, which programs for mail know.
 - The names of the lines of the header have a colour of their own, and so
@@ -405,6 +411,13 @@ Some finer points of what `amacs-mail` does:
   sending: if the copy for the sent mail or the mark on the answered
   message does not work, the result says so in `note`, and the editor
   says it. The message is not sent again for that.
+- A draft of an answer says which message it answers in a header of its
+  own, `X-Amacs-Answers`, with the uid and the mailbox, so that the one is
+  marked as answered when the draft is sent later. A message that is
+  sent does not have that header.
+- Earlier messages of a mailbox (`>`) are fetched by their places before
+  the earliest one that is listed. If that one is gone, the server is
+  asked which uids are below it.
 - The ids of the messages that one answers are written into its header
   only if they could be ids: one with a space, a control character, `<`
   or `>` in it is left out.

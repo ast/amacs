@@ -19,6 +19,7 @@ fn harness(addresses: &[&str]) -> Harness {
                 (set-option! 'mail-page 2)
                 (set-option! 'mail-notify #f)
                 (set-option! 'mail-threads #f)
+                (set-option! 'mail-people-file #f)
                 (set! %mail-password (lambda (account) \"secret\")))",
         program.display().to_string()
     ));
@@ -1032,4 +1033,49 @@ fn what_is_done_in_a_search_shows_in_the_list_of_the_mailbox() {
     h.keys("j").type_text("Inbox").keys("RET");
     h.wait_until(|h| h.mode_line().contains("/ Inbox*"));
     assert!(!h.screen.text().contains("Re: The kettle"));
+}
+
+#[test]
+fn a_draft_of_an_answer_marks_what_it_answers_when_it_is_sent() {
+    let mut h = harness(&["me@example.org"]);
+    inbox(&mut h);
+    h.keys("M-< R");
+    h.wait_until(|h| h.mode_line().contains("*mail: new message*"));
+    h.keys("C-c C-d");
+    h.wait_until(|h| h.echo() == "The message is kept as a draft.");
+    h.keys("j").type_text("Drafts").keys("RET");
+    h.wait_until(|h| h.screen.text().contains("Re: Tea on Thursday"));
+    h.keys("E");
+    h.wait_until(|h| h.mode_line().contains("*mail: new message*"));
+    h.keys("C-c C-c");
+    h.wait_until(|h| h.echo() == "The message is sent.");
+    h.keys("j").type_text("Inbox").keys("RET");
+    h.wait_until(|h| h.mode_line().contains("/ Inbox*"));
+    h.wait_until(|h| h.screen.row(0).starts_with(" r "));
+    assert_eq!(told(&h, 0), "Ada Lovelace          Tea on Thursday");
+}
+
+#[test]
+fn the_people_of_the_messages_are_kept_in_a_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("state/people");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, "Old Friend <old@example.org>\n").unwrap();
+    let mut h = harness(&["me@example.org"]);
+    h.eval(&format!(
+        "(set-option! 'mail-people-file {:?})",
+        file.display().to_string()
+    ));
+    inbox(&mut h);
+    // Those of the file are known, and those of the list are written.
+    assert_eq!(
+        h.eval("(hash-table-ref mail:%mail-people-known \"old@example.org\" #f)"),
+        "\"Old Friend <old@example.org>\""
+    );
+    h.wait_until(|_| {
+        std::fs::read_to_string(&file).is_ok_and(|kept| {
+            kept.contains("Ada Lovelace <ada@example.org>\n")
+                && kept.contains("Old Friend <old@example.org>\n")
+        })
+    });
 }

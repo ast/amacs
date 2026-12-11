@@ -10,7 +10,8 @@
 //! the rules of IMAP, so a file is never wrong, only not needed any more.
 //! When the server gives a mailbox a new uidvalidity its old uids mean
 //! nothing, and the directory of the old one is removed. Everything here
-//! can be deleted at any time: it is fetched again.
+//! can be deleted at any time: it is fetched again. A message that is
+//! moved is removed here, and so is one that was fetched long ago.
 
 use std::path::{Path, PathBuf};
 
@@ -117,6 +118,43 @@ impl Cache {
         Ok(path)
     }
 
+    /// Removes what is kept of one message: it is in its mailbox no more.
+    pub fn forget(&self, account: &str, mailbox: &str, validity: u32, uid: u32) {
+        let _ = std::fs::remove_file(self.path(account, mailbox, validity, uid));
+        let _ = std::fs::remove_dir_all(self.files(account, mailbox, validity, uid));
+    }
+
+    /// Removes the messages that were fetched longer ago than some time,
+    /// with their files, so that what is kept does not grow for good. One
+    /// that is wanted again is fetched again.
+    pub fn forget_old(&self, age: std::time::Duration) {
+        let Some(limit) = std::time::SystemTime::now().checked_sub(age) else {
+            return;
+        };
+        let inside = |dir: &Path| -> Vec<PathBuf> {
+            std::fs::read_dir(dir)
+                .map(|entries| entries.flatten().map(|entry| entry.path()).collect())
+                .unwrap_or_default()
+        };
+        // Accounts, their mailboxes, the validities of those.
+        let mut dirs = vec![self.root.clone()];
+        for _ in 0..3 {
+            dirs = dirs.iter().flat_map(|dir| inside(dir)).collect();
+        }
+        for dir in dirs {
+            for path in inside(&dir) {
+                let old = path.extension().is_some_and(|extension| extension == "eml")
+                    && std::fs::metadata(&path)
+                        .and_then(|meta| meta.modified())
+                        .is_ok_and(|written| written < limit);
+                if old {
+                    let _ = std::fs::remove_file(&path);
+                    let _ = std::fs::remove_dir_all(path.with_extension("files"));
+                }
+            }
+        }
+    }
+
     /// Removes what is kept of a mailbox under another uidvalidity than
     /// the one that it has now.
     pub fn forget_others(&self, account: &str, mailbox: &str, validity: u32) {
@@ -177,6 +215,20 @@ mod tests {
         );
         // Another validity is another mailbox, as far as uids go.
         assert_eq!(cache.read("a@b", "INBOX", 8, 30), None);
+        cache.write("a@b", "INBOX", 8, 1, b"new").unwrap();
+        // One message is forgotten with its files, and so are old ones.
+        cache.write("a@b", "INBOX", 8, 2, b"two").unwrap();
+        let files = cache.files("a@b", "INBOX", 8, 2);
+        std::fs::create_dir_all(files.join("0")).unwrap();
+        cache.forget("a@b", "INBOX", 8, 2);
+        assert_eq!(cache.read("a@b", "INBOX", 8, 2), None);
+        assert!(!files.exists());
+        cache.forget_old(std::time::Duration::from_secs(3600));
+        assert!(cache.read("a@b", "INBOX", 8, 1).is_some());
+        cache.write("a@b", "Sent", 3, 4, b"four").unwrap();
+        cache.forget_old(std::time::Duration::ZERO);
+        assert_eq!(cache.read("a@b", "Sent", 3, 4), None);
+        assert_eq!(cache.read("a@b", "INBOX", 8, 1), None);
         cache.write("a@b", "INBOX", 8, 1, b"new").unwrap();
         cache.forget_others("a@b", "INBOX", 8);
         assert_eq!(cache.read("a@b", "INBOX", 7, 30), None);

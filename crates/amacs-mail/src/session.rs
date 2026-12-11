@@ -460,9 +460,37 @@ impl Account {
                     // follow each other: the server is asked which there
                     // are, and the highest of them are fetched.
                     Some(before) => {
-                        let found = session.uid_search(format!("UID 1:{}", before - 1)).await?;
-                        let (uids, _) = newest(found, count, Some(before));
-                        listed(session, &uids).await?
+                        // Where that message is in the mailbox says which
+                        // are before it, by their places.
+                        let at: Vec<Fetch> = session
+                            .uid_fetch(before.to_string(), "(UID)")
+                            .await?
+                            .try_collect()
+                            .await?;
+                        let place = at
+                            .iter()
+                            .find(|fetch| fetch.uid == Some(before))
+                            .map(|fetch| fetch.message);
+                        match place {
+                            Some(place) if place <= 1 => Vec::new(),
+                            Some(place) => {
+                                let first = place.saturating_sub(count).max(1);
+                                session
+                                    .fetch(format!("{first}:{}", place - 1), LIST_ITEMS)
+                                    .await?
+                                    .try_collect()
+                                    .await?
+                            }
+                            // It is gone, as one that was moved is: the
+                            // server is asked which uids are below it,
+                            // which is slow in a mailbox with very many.
+                            None => {
+                                let found =
+                                    session.uid_search(format!("UID 1:{}", before - 1)).await?;
+                                let (uids, _) = newest(found, count, Some(before));
+                                listed(session, &uids).await?
+                            }
+                        }
                     }
                 };
                 Ok((opened, fetched))
@@ -712,6 +740,18 @@ impl Account {
             })
             .await?;
         if moved {
+            // What was kept of them is of no mailbox now.
+            let validity = self
+                .validity
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .get(mailbox)
+                .copied();
+            if let (Some(cache), Some(validity)) = (&self.cache, validity) {
+                for uid in uids {
+                    cache.forget(&self.params.address, mailbox, validity, *uid);
+                }
+            }
             Ok(())
         } else {
             Err("The mail server cannot move messages: it has neither MOVE nor UIDPLUS.".to_owned())

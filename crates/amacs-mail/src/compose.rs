@@ -10,9 +10,13 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use mail_builder::MessageBuilder;
 use mail_builder::headers::address::Address;
 use mail_builder::headers::message_id::MessageId;
+use mail_builder::headers::raw::Raw;
 use mail_parser::MessageParser;
 
 use crate::protocol::{OutgoingParams, Person};
+
+/// The header of a draft that names the message that it answers.
+pub const ANSWERS: &str = "X-Amacs-Answers";
 
 /// A message that is ready: its bytes, and what the server that takes it
 /// is told beside them.
@@ -177,6 +181,17 @@ pub fn build(params: &OutgoingParams, draft: bool) -> Result<Outgoing, String> {
     if !references.is_empty() {
         message = message.references(MessageId::new_list(references.into_iter()));
     }
+    // A draft says which message it answers, for when it is sent: the
+    // uid and then the mailbox, which is as the server wrote it.
+    if draft
+        && let Some(answered) = &params.answers
+        && !answered.mailbox.contains(|c: char| c.is_control())
+    {
+        message = message.header(
+            ANSWERS,
+            Raw::new(format!("{} {}", answered.uid, answered.mailbox)),
+        );
+    }
     for file in &params.attachments {
         let path = Path::new(file);
         let bytes = std::fs::read(path)
@@ -255,6 +270,21 @@ mod tests {
         assert!(!text.contains("evil"), "{text}");
         assert!(!text.contains("In-Reply-To"), "{text}");
         assert!(text.contains("References: <1@example.org>\r\n"), "{text}");
+    }
+
+    #[test]
+    fn a_draft_says_what_it_answers_and_a_sent_message_does_not() {
+        let mut params = params();
+        params.answers = Some(crate::protocol::Answered {
+            mailbox: "Folders/My bills".to_owned(),
+            uid: 41,
+        });
+        let read = |draft| {
+            let outgoing = build(&params, draft).unwrap();
+            crate::parse::message(&outgoing.raw, 1, crate::parse::Flags::default(), 0).unwrap()
+        };
+        assert_eq!(read(true).answers, params.answers);
+        assert_eq!(read(false).answers, None);
     }
 
     #[test]

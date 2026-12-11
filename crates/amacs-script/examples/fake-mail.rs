@@ -21,7 +21,8 @@
 //! "Drafts", where they are listed and shown as they were given, the files
 //! by their names; a message to an address with "refused" in it is not
 //! taken. The message that one answers is marked as answered. A draft
-//! gives who was hidden back, and "attachment" writes its files out. If
+//! gives who was hidden and what it answers back, and "attachment" writes
+//! its files out. If
 //! the environment variable `FAKE_MAIL_PICTURE` names a file, the message
 //! with the uid 2 has that as the picture that its HTML names.
 
@@ -168,7 +169,7 @@ fn written(params: &Value, uid: u64, draft: bool) -> Value {
             json!({"name": name, "kind": "application/octet-stream", "size": 1})
         })
         .collect();
-    json!({
+    let mut message = json!({
         "uid": uid, "subject": params["subject"], "from": people("from"),
         "to": people("to"), "cc": people("cc"), "bcc": people("bcc"),
         "date": 1_767_355_200u64 + 10 * 86_400, "size": 100,
@@ -176,7 +177,12 @@ fn written(params: &Value, uid: u64, draft: bool) -> Value {
         "message_id": format!("{uid}@example.org"),
         "references": params.get("references").cloned().unwrap_or(json!([])),
         "text": params["text"], "attachments": files,
-    })
+    });
+    // A draft says what it answers.
+    if draft && params["answers"].is_object() {
+        message["answers"] = params["answers"].clone();
+    }
+    message
 }
 
 fn uids_of(params: &Value) -> Vec<u64> {

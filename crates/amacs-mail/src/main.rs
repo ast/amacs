@@ -43,6 +43,9 @@ use session::Account;
 /// under way and to say goodbye to the servers.
 const GOODBYE: std::time::Duration = std::time::Duration::from_secs(10);
 
+/// How long a message that was fetched is kept: ninety days.
+const KEPT_FOR: std::time::Duration = std::time::Duration::from_secs(90 * 24 * 3600);
+
 /// What all requests share.
 struct App {
     out: Output,
@@ -235,6 +238,9 @@ async fn main() {
             None
         }
     };
+    if let Some(cache) = &cache {
+        cache.forget_old(KEPT_FOR);
+    }
     let app = Arc::new(App {
         out: Output::stdout(),
         cache,

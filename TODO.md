@@ -177,20 +177,16 @@ moving and sending only with the server of the tests. What follows, in
 this order:
 
 - Of writing: the people to choose an address from are those of the
-  messages that were listed since the editor started. Keeping them, or
-  asking a program for contacts, is not there.
+  messages that were listed, kept in a file. Asking a program for
+  contacts is not there.
 - Threads over mailboxes, so that your answers are in them where no
   mailbox has all the mail. A search of all accounts at once. Both need
   a list whose lines are of different mailboxes.
 - Signing and decrypting with gpg, as `crypt.scm` does. Gmail, which wants
   OAuth2.
-- Found by the review of 2026-12-11 and left: a page of earlier messages
-  asks the server for all the uids below one (`UID SEARCH UID 1:n`), which
-  is slow in a very large mailbox; words with other letters than ASCII
-  go to the server between quotes, where a strict server wants a literal
-  (the bridge takes them); the cache only grows, since what is moved or
-  deleted is not removed from it; a draft of an answer that is sent later
-  does not mark the message that it answers.
+- Found by the review of 2026-12-11 and left: words with other letters
+  than ASCII go to the server between quotes, where a strict server wants
+  a literal (the bridge takes them).
 - The server of the tests (`crates/amacs-mail/src/testserver.rs`) has no
   TLS: that a certificate is believed by its SHA-256 and no other is
   tried by hand only.

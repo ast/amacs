@@ -4,7 +4,7 @@
 
 use mail_parser::{AddressList, MessageParser, MessagePart, MessageRef, PartKind};
 
-use crate::protocol::{Attachment, Message, Person, Summary};
+use crate::protocol::{Answered, Attachment, Message, Person, Summary};
 
 /// The flags of a message that the editor shows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -173,6 +173,17 @@ pub fn message(raw: &[u8], uid: u32, flags: Flags, received: i64) -> Option<Mess
         bcc: people(root.bcc()),
         html: (!html.trim().is_empty()).then_some(html),
         attachments,
+        answers: root
+            .headers()
+            .value(crate::compose::ANSWERS)
+            .and_then(|value| value.as_text())
+            .and_then(|value| value.trim().split_once(' '))
+            .and_then(|(uid, mailbox)| {
+                Some(Answered {
+                    uid: uid.parse().ok()?,
+                    mailbox: mailbox.to_owned(),
+                })
+            }),
         file: None,
     })
 }
@@ -262,6 +273,7 @@ mod tests {
         let draft = format!("Bcc: Dee <dee@example.org>\r\n{PLAIN}");
         let draft = super::message(draft.as_bytes(), 30, Flags::default(), 0).unwrap();
         assert_eq!(draft.bcc[0].address, "dee@example.org");
+        assert_eq!(draft.answers, None);
         assert_eq!(message.html, None);
         assert!(message.attachments.is_empty());
     }

@@ -74,6 +74,13 @@ echo area.")
   "The program that shows new mail on the desktop, and its first arguments.
 Who the mail is from and what it is about are given after them.")
 
+(define-option 'mail-people-file 'state
+  "Where the people are kept that the listed messages are from and to, for
+TAB to choose an address from when a message is written: the name of a
+file, or the symbol state for the file amacs/mail-people in the directory
+that XDG_STATE_HOME names (~/.local/state without it), or #f to keep them
+only for as long as the editor runs.")
+
 (define-option 'mail-mode-line #t
   "Whether the mode line of the selected window says how many messages of
 your inboxes are not read, as Mail 3, in every buffer.")
@@ -133,6 +140,11 @@ never fetched, so who sent the message does not learn that it was read.")
 ;; header has them, by their addresses in small letters: who an address
 ;; can be chosen from when a message is written.
 (define %mail-people-known (make-hash-table))
+;; Whether the file of them was read, whether one of them is new since it
+;; was written, and whether it is about to be written.
+(define %mail-people-read #f)
+(define %mail-people-changed #f)
+(define %mail-people-save-due #f)
 ;; Why the program is not running, if it stopped by itself.
 (define %mail-note #f)
 (define %mail-redraw-due #f)
@@ -363,6 +375,7 @@ never fetched, so who sent the message does not learn that it was read.")
   (let ((accounts (option 'mail-accounts)))
     (unless (pair? accounts)
       (error "Set the mail-accounts option to your mail accounts first."))
+    (%mail-load-people!)
     ;; The passwords are asked for before the program is started.
     (let ((params (map %mail-account-params accounts)))
       (set! %mail-input "")
@@ -604,8 +617,51 @@ never fetched, so who sent the message does not learn that it was read.")
                                                      " <" address ">")
                                       address))))])))
 
+(define (%mail-people-file)
+  ;; The file that the known people are kept in, or #f for none.
+  (let ((file (option 'mail-people-file)))
+    (cond [(eq? file 'state)
+           (string-append (or (getenv "XDG_STATE_HOME") (expand-file-name "~/.local/state"))
+                          "/amacs/mail-people")]
+          [(string? file) (expand-file-name file)]
+          [else #f])))
+
+(define (%mail-load-people!)
+  ;; Reads the people that were kept, once: those that are known already
+  ;; stay as they are.
+  (let ((file (%mail-people-file)))
+    (when (and file (not %mail-people-read) (file-exists? file))
+      (guard (e (#t #f))
+        (for-each
+         (lambda (line)
+           (let ((key (string-downcase (%mail-bare-address line))))
+             (unless (or (string-null? key) (hash-table-contains? %mail-people-known key))
+               (hash-table-set! %mail-people-known key (string-trim line)))))
+         (string-split (read-file file) "\n"))))
+    (set! %mail-people-read #t)))
+
+(define (%mail-save-people!)
+  ;; Writes the known people to their file, one on each line, as a header
+  ;; has them.
+  (set! %mail-people-save-due #f)
+  (let ((file (%mail-people-file)))
+    (when file
+      (guard (e (#t (log-message "mail: the known addresses cannot be kept")))
+        (make-directory (file-name-directory file))
+        (write-file file
+                    (apply string-append
+                           (map (lambda (person) (string-append person "\n"))
+                                (sort (hash-table-values %mail-people-known) string<?))))))))
+
 (define (%mail-note-people! messages)
   ;; Keeps who some messages are from and to, to choose an address from.
+  (%mail-note-people-of! messages)
+  (when (and %mail-people-changed (not %mail-people-save-due))
+    (set! %mail-people-changed #f)
+    (set! %mail-people-save-due #t)
+    (run-later %mail-save-people!)))
+
+(define (%mail-note-people-of! messages)
   (for-each
    (lambda (message)
      (for-each
@@ -619,8 +675,11 @@ never fetched, so who sent the message does not learn that it was read.")
                         (or (%mail-get person 'name)
                             (not (hash-table-contains? %mail-people-known
                                                        (string-downcase address)))))
-               (hash-table-set! %mail-people-known (string-downcase address)
-                                (%mail-addresses (vector person))))))
+               (let ((key (string-downcase address))
+                     (known (%mail-addresses (vector person))))
+                 (unless (equal? (hash-table-ref %mail-people-known key #f) known)
+                   (hash-table-set! %mail-people-known key known)
+                   (set! %mail-people-changed #t))))))
          (%mail-list (json-ref message key))))
       '(from to cc)))
    messages))
@@ -2039,7 +2098,11 @@ is sent, the draft goes to the trash."
                            (if (pair? talk)
                                (json-object 'in_reply_to (car (reverse talk))
                                             'references (list->vector talk))
-                               '())))
+                               '())
+                           ;; And the message that it answers is marked
+                           ;; when this one is sent.
+                           (let ((answered (%mail-get mail 'answers)))
+                             (if answered (json-object 'answers answered) '()))))
                         #:files files
                         #:bcc (%mail-addresses (json-ref mail 'bcc))
                         ;; The draft has the signature in its text.
