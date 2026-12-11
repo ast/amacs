@@ -10,8 +10,10 @@ It reads mail, marks messages as read or not and with a star, and moves
 them: to the archive, the trash, the spam or a mailbox that is asked for.
 It tells of mail that comes. Mail is written in a buffer and sent, as a new
 message, an answer, or a message sent on, with files, and can be kept as a
-draft. HTML, the files of a message that came, threads and searching are
-not there yet; `TODO.md` has the order.
+draft. A list shows the answers to a message under it, and a search lists
+the messages of a mailbox that have some words. A message that is HTML is
+laid out as text, and the files that came with a message are opened and
+saved. Signing and decrypting are not there yet; `TODO.md` has the order.
 
 ## Setting up
 
@@ -72,7 +74,11 @@ so they have `(save-sent #f)`.
 marked as read on the server, which it is unless this is `#f`.
 `mail-notify` and `mail-notify-program`: whether and with what mail that
 comes is shown by the desktop, `notify-send` unless changed. `mail-page`:
-how many messages a list gets at a time, 50.
+how many messages a list gets at a time, 50. `mail-threads`: whether a list
+shows answers under their messages, which it does unless this is `#f`.
+`mail-prefer-html`: whether a message that has its text both plain and as
+HTML is shown as HTML at first, which it is not unless this is `#t`.
+`mail-save-directory`: where `e` suggests to save a file, `~/Downloads`.
 
 ## When something is wrong
 
@@ -84,7 +90,8 @@ how many messages a list gets at a time, 50.
 - The messages that it fetched are under `$XDG_CACHE_HOME/amacs/mail/`
   (`~/.cache` unless set), each a file as it was sent:
   `<address>/<mailbox>/<uidvalidity>/<uid>.eml`. They can be read with any
-  program for mail and deleted at any time: they are fetched again. The
+  program for mail and deleted at any time: they are fetched again. A
+  file of a message that was opened is beside it, in `<uid>.files/`. The
   program keeps nothing else.
 
 ## Keys
@@ -101,6 +108,7 @@ In the list of mailboxes, `*mail*`:
 |---|---|
 | `RET` | Show the messages of the mailbox of the line |
 | `j` | Show the messages of a mailbox that is asked for |
+| `s` | Search the mailbox of the line, or else all the mail of the account |
 | `g` | Ask the servers for the mailboxes again |
 | `n`, `p`, `q` | The next line, the one before, leave |
 
@@ -112,6 +120,8 @@ In a list of messages:
 | `>` | List earlier messages |
 | `g` | Ask the server for the newest messages again |
 | `j` | Go to a mailbox of the account that is asked for |
+| `s` | Search the mailbox |
+| `P` | Show answers under their messages, or in the order in which they came |
 | `C` | Write a new message |
 | `R`, `W` | Answer the message; answer all that it went to |
 | `F` | Send the message on |
@@ -135,8 +145,72 @@ In a message:
 | `u` | Mark as not read |
 | `+`, `-`, `r`, `d`, `S`, `m`, `j` | As in the list, for this message; after a move the next one is shown |
 | `C`, `R`, `W`, `F` | As in the list, for this message |
+| `h` | Change between the HTML and the plain text, for a message with both |
+| `TAB`, `S-TAB` | The next link or file, the one before |
+| `RET` | Open the link or the file at point |
+| `o`, `e` | Open a file that came with the message; save it |
+| `s` | Search the mailbox of the message |
 
 A message that is shown is marked as read.
+
+## Threads
+
+A list shows an answer under the message that it answers, after `└`, and
+an answer to that further in. The talk with the newest message is first;
+in a talk the oldest answer is. `P` changes between this and the order in
+which the messages came, which is the `mail-threads` option.
+
+Threads are made here, of what each message says that it answers
+(`References` and `In-Reply-To`), and of the messages that the list has:
+a server need not know of threads, and the bridge of Proton does not. So
+an answer whose message is in another mailbox, as your own answers are,
+or is further back than the list goes, is not under it. Answers to a
+message that is not in the list are together, under the oldest of them.
+
+## Searching
+
+`s` asks for words and lists the messages of one mailbox that have them,
+the newest first, in a buffer of its own that works as any list of
+messages. In a list it searches that mailbox, and in the list of mailboxes
+the one of the line; on another line there, all the mail of the account,
+if the server has a mailbox for that, as Proton has.
+
+| You write | It finds messages |
+|---|---|
+| `tea thursday` | with both words, in any part |
+| `"tea on thursday"` | with these words as they are |
+| `from:ada` | from someone with `ada` in the name or the address |
+| `to:`, `cc:`, `subject:`, `body:` | with the word there |
+| `is:unread`, `is:read`, `is:starred`, `is:answered` | of which that is so |
+
+The server does the search (`SEARCH` of IMAP), so it is of all the
+messages of the mailbox and not only of those that were fetched. Large
+and small letters are the same. Some servers look in a message as it was
+sent and not in what it says, and the bridge of Proton is one: a word with
+a letter such as `å` is then also looked for as most messages are sent
+(`=C3=A5`), which finds it in most texts, and not in a subject or in a
+message that was sent in another way.
+
+## HTML and files
+
+A message with plain text is shown as that. One that is HTML only is laid
+out as text, as the entries of feeds are: headings, bold and italic, lists,
+and links, which `TAB` goes to and `RET` opens. `h` changes between the two
+for a message that has both, and the `mail-prefer-html` option says which
+is first. A picture is `[image: what it shows]` with a link. Nothing of a
+message is fetched from the net to show it, so who sent it does not learn
+that it was read. An answer to a message that is HTML only has the text of
+its layout after the marks.
+
+The files that came with a message are lines `File:` under its header, and
+each name is a link. `RET` on one, or `o`, opens it: text in the editor, a
+picture too where the frame draws pictures, and any other file with the
+program of the `dired-open-program` option, from a copy in the cache. `e`
+saves it, under a name that is asked for and that starts in the directory
+of the `mail-save-directory` option; a file that is there is asked about.
+With point elsewhere, `o` and `e` ask which file if there are several. The
+name of a file is the one that it was sent with, without what could lead to
+another directory.
 
 In a message that is being written:
 
@@ -201,7 +275,9 @@ the editor puts in `*Messages*`. The end of its input ends it.
 | `start` | `accounts` | Take these accounts, and connect to each. `account` events follow, and `mailboxes` for each that works |
 | `mailboxes` | `account` | Ask the server again: a `mailboxes` event follows |
 | `messages` | `account`, `mailbox`, `count`?, `before`? | The newest messages of a mailbox, or those before the one with the uid `before`. The result has `messages`, the newest first, `total`, and `more`, whether there are earlier ones |
+| `search` | `account`, `mailbox`, `query`, `count`?, `before`? | The messages of a mailbox that a query finds, as `messages` gives them; `total` is how many it finds |
 | `message` | `account`, `mailbox`, `uid` | One message with its text |
+| `attachment` | `account`, `mailbox`, `uid`, `index`, `to`?, `replace`? | Write the file of a message at the place `index` of its `attachments`, from 0, as the file `to`, or without it into the cache. A file that is there stays, and the request fails, unless `replace` is true. The result has `file`, the name of what was written |
 | `flag` | `account`, `mailbox`, `uids`, `seen`?, `flagged`?, `answered`? | Say of messages that they are read or not, starred or not, answered or not. What is left out stays. With `seen`, a `mailboxes` event follows |
 | `send` | `account`, `from`, `to`, `cc`?, `bcc`?, `subject`, `text`, `attachments`?, `in_reply_to`?, `references`?, `answers`? | Send a message. `from`, `to`, `cc` and `bcc` are as a header has them; `attachments` are paths; `answers` is the `mailbox` and `uid` of the message that it answers, which is then marked. The result has `message_id` and `note`: what did not go well after the message was sent, or null |
 | `draft` | as `send` | Put the message into the mailbox for drafts. It needs nobody that it is to |
@@ -230,9 +306,11 @@ was written, or else when the server got it), `size`, `seen`, `flagged`,
 says), `message_id`, and `references`, the ids of the messages that it
 answers, the first of the talk first.
 
-A whole message has the same, and `text`, `html` (whether it has a part in
-HTML: of a message that is HTML only, `text` is the text of that),
-`attachments` (`name`, `kind`, `size`) and `file`, where it is in the cache.
+A whole message has the same, and `text` (of its parts that are plain
+text: empty for a message that is HTML only), `html` (the message as HTML,
+if it has such a part), `attachments` (`name`, `kind`, `size`, and `id` for
+a picture that the HTML names after `cid:`) and `file`, where it is in the
+cache.
 
 Some finer points of what `amacs-mail` does:
 
@@ -255,6 +333,14 @@ Some finer points of what `amacs-mail` does:
 - A uid names a message of a mailbox for as long as the mailbox has its
   `UIDVALIDITY`. The cache is keyed by both, and what is kept under another
   validity is removed when the mailbox is opened.
+- A query is made into the keys of `SEARCH` in `search.rs`: `TEXT` for a
+  word, `FROM`, `TO`, `CC`, `SUBJECT` and `BODY` after those names, and
+  `UNSEEN`, `SEEN`, `FLAGGED` and `ANSWERED`. The words go between quotes,
+  without what could end the command; with other letters than those of
+  ASCII the command says `CHARSET UTF-8`.
+- The name of a file that came with a message is made safe when the
+  message is read (`parse.rs`): no `/`, no `\`, no control characters and
+  no dot at the start. The editor names the place of a file to save, whole.
 - The names of mailboxes are decoded from IMAP's UTF-7 for `name` and
   `path`; `id` is as the server wrote it.
 - A message is sent on a connection of its own, made for it: SMTP with a

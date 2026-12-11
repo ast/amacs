@@ -2,7 +2,7 @@
 //! and the text. The reading itself is the `mail-parser` crate's, which
 //! knows the encodings and charsets that mail has gathered.
 
-use mail_parser::{AddressList, MessageParser, MessageRef};
+use mail_parser::{AddressList, MessageParser, MessagePart, MessageRef, PartKind};
 
 use crate::protocol::{Attachment, Message, Person, Summary};
 
@@ -104,6 +104,42 @@ pub fn summary(header: &[u8], uid: u32, size: u32, flags: Flags, received: i64) 
     }
 }
 
+/// The name of a file that came with a message, as a name that a file
+/// can have here: whoever sent the message chose it, so what could lead to
+/// another directory, or hide the file, is taken out.
+fn file_name(name: Option<&str>) -> String {
+    let name: String = one_line(name.unwrap_or_default())
+        .chars()
+        .map(|c| {
+            if c.is_control() || matches!(c, '/' | '\\') {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let mut name = name.trim_start_matches(['.', ' ']).trim_end().to_owned();
+    // A name of a file has a length that it cannot go over.
+    while name.len() > 200 {
+        name.pop();
+    }
+    if name.is_empty() {
+        "unnamed".to_owned()
+    } else {
+        name
+    }
+}
+
+fn media_type(part: &MessagePart<'_>) -> String {
+    part.content_type().map_or_else(
+        || "application/octet-stream".to_owned(),
+        |kind| match kind.subtype() {
+            Some(subtype) => format!("{}/{subtype}", kind.ctype()).to_ascii_lowercase(),
+            None => kind.ctype().to_ascii_lowercase(),
+        },
+    )
+}
+
 /// A whole message: its summary, its text and the files that came with it.
 /// `None` for bytes that are no message.
 pub fn message(raw: &[u8], uid: u32, flags: Flags, received: i64) -> Option<Message> {
@@ -111,42 +147,46 @@ pub fn message(raw: &[u8], uid: u32, flags: Flags, received: i64) -> Option<Mess
     let root = parsed.root();
     let size = u32::try_from(raw.len()).unwrap_or(u32::MAX);
     let text = root
-        .text_bodies()
+        .text_body()
+        .filter(|part| matches!(part.kind(), PartKind::Text))
+        .filter_map(|part| part.text())
         .map(|part| part.trim_end().replace("\r\n", "\n"))
         .filter(|part| !part.is_empty())
         .collect::<Vec<_>>()
         .join("\n\n");
     let html = root
         .html_body()
-        .any(|part| part.is_content_type("text", "html"));
+        .filter(|part| matches!(part.kind(), PartKind::Html))
+        .filter_map(|part| part.text())
+        .collect::<Vec<_>>()
+        .join("\n");
     let attachments = root
         .attachments()
-        .map(|part| {
-            let kind = part.content_type().map_or_else(
-                || "application/octet-stream".to_owned(),
-                |kind| match kind.subtype() {
-                    Some(subtype) => format!("{}/{subtype}", kind.ctype()).to_ascii_lowercase(),
-                    None => kind.ctype().to_ascii_lowercase(),
-                },
-            );
-            Attachment {
-                name: part
-                    .attachment_name()
-                    .map(one_line)
-                    .filter(|name| !name.is_empty())
-                    .unwrap_or_else(|| "(no name)".to_owned()),
-                kind,
-                size: part.decoded_len(),
-            }
+        .map(|part| Attachment {
+            name: file_name(part.attachment_name()),
+            kind: media_type(&part),
+            size: part.decoded_len(),
+            id: part.content_id().map(ToOwned::to_owned),
         })
         .collect();
     Some(Message {
         summary: summary_of(&root, uid, size, flags, received),
         text,
-        html,
+        html: (!html.trim().is_empty()).then_some(html),
         attachments,
         file: None,
     })
+}
+
+/// One of the files that came with a message, by its place among them:
+/// its name and what it holds. `None` if the message has no such file.
+pub fn attachment(raw: &[u8], index: usize) -> Option<(String, Vec<u8>)> {
+    let parsed = MessageParser::default().parse(raw)?;
+    let part = parsed.root().attachments().nth(index)?;
+    Some((
+        file_name(part.attachment_name()),
+        part.decoded().into_owned(),
+    ))
 }
 
 #[cfg(test)]
@@ -211,7 +251,7 @@ mod tests {
     fn the_text_of_a_message_is_decoded() {
         let message = message(PLAIN.as_bytes(), 30, Flags::default(), 0).unwrap();
         assert_eq!(message.text, "Hej,\nkommer du på torsdag?");
-        assert!(!message.html);
+        assert_eq!(message.html, None);
         assert!(message.attachments.is_empty());
     }
 
@@ -243,23 +283,53 @@ mod tests {
             --outer--\r\n";
         let message = message(raw.as_bytes(), 1, Flags::default(), 0).unwrap();
         assert_eq!(message.text, "See the file.");
-        assert!(message.html);
+        assert_eq!(
+            message.html.as_deref().map(str::trim),
+            Some("<p>See the <b>file</b>.</p>")
+        );
         assert_eq!(
             message.attachments,
             [Attachment {
                 name: "report.pdf".to_owned(),
                 kind: "application/pdf".to_owned(),
-                size: 9
+                size: 9,
+                id: None,
             }]
         );
+        assert_eq!(
+            attachment(raw.as_bytes(), 0),
+            Some(("report.pdf".to_owned(), b"%PDF-1.4\n".to_vec()))
+        );
+        assert_eq!(attachment(raw.as_bytes(), 1), None);
     }
 
     #[test]
-    fn a_message_that_is_html_only_has_the_text_of_that() {
+    fn the_name_of_a_file_cannot_lead_to_another_directory() {
+        assert_eq!(
+            file_name(Some("../../.ssh/authorized_keys")),
+            "_.._.ssh_authorized_keys"
+        );
+        assert_eq!(file_name(Some("..\\x\u{7}y")), "_x_y");
+        assert_eq!(file_name(Some(" .hidden")), "hidden");
+        assert_eq!(file_name(Some("Års rapport.pdf")), "Års rapport.pdf");
+        assert_eq!(file_name(Some("...")), "unnamed");
+        assert_eq!(file_name(None), "unnamed");
+        assert!(file_name(Some(&"å".repeat(300))).len() <= 200);
+    }
+
+    #[test]
+    fn a_message_that_is_html_only_has_no_text_but_that() {
         let raw = "Subject: x\r\nContent-Type: text/html; charset=utf-8\r\n\r\n\
             <html><body><p>One &amp; two</p></body></html>\r\n";
         let message = message(raw.as_bytes(), 1, Flags::default(), 0).unwrap();
-        assert!(message.html);
-        assert!(message.text.contains("One & two"), "{:?}", message.text);
+        assert_eq!(message.text, "");
+        assert!(
+            message
+                .html
+                .as_deref()
+                .is_some_and(|html| html.contains("One &amp; two")),
+            "{:?}",
+            message.html
+        );
     }
 }

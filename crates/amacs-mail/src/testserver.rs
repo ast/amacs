@@ -274,6 +274,75 @@ impl Server {
         })
     }
 
+    /// The keys of a SEARCH command as it was sent, each with its text
+    /// if it has one, without the quotes.
+    fn search_keys(line: &str) -> Vec<(String, String)> {
+        let rest = line.split_once("SEARCH ").map_or("", |(_, rest)| rest);
+        let rest = rest.strip_prefix("CHARSET UTF-8 ").unwrap_or(rest);
+        let mut keys = Vec::new();
+        let mut rest = rest.trim();
+        while !rest.is_empty() {
+            let (key, after) = rest.split_once(' ').unwrap_or((rest, ""));
+            let mut text = String::new();
+            rest = after;
+            if let Some(quoted) = after.strip_prefix('"') {
+                let mut chars = quoted.char_indices();
+                let mut end = quoted.len();
+                while let Some((index, c)) = chars.next() {
+                    match c {
+                        '\\' => text.extend(chars.next().map(|(_, c)| c)),
+                        '"' => {
+                            end = index + 1;
+                            break;
+                        }
+                        c => text.push(c),
+                    }
+                }
+                rest = quoted[end..].trim_start();
+            }
+            keys.push((key.to_owned(), text));
+        }
+        keys
+    }
+
+    /// Whether a message is one that all keys of a search ask for. After
+    /// OR come two keys, of which one is enough.
+    fn found_all(message: &Stored, keys: &[(String, String)]) -> bool {
+        match keys {
+            [] => true,
+            [(or, _), first, second, rest @ ..] if or == "OR" => {
+                (Self::found(message, first) || Self::found(message, second))
+                    && Self::found_all(message, rest)
+            }
+            [key, rest @ ..] => Self::found(message, key) && Self::found_all(message, rest),
+        }
+    }
+
+    /// Whether a message is one that a key of a search asks for.
+    fn found(message: &Stored, (key, text): &(String, String)) -> bool {
+        let (header, body) = message
+            .raw
+            .split_once("\r\n\r\n")
+            .unwrap_or((&message.raw, ""));
+        let has = |all: &str| all.to_lowercase().contains(&text.to_lowercase());
+        let field = |name: &str| {
+            header
+                .lines()
+                .any(|line| line.starts_with(name) && has(&line[name.len()..]))
+        };
+        match key.as_str() {
+            "TEXT" => has(&message.raw),
+            "BODY" => has(body),
+            "FROM" => field("From:"),
+            "TO" => field("To:"),
+            "SUBJECT" => field("Subject:"),
+            "UNSEEN" => !message.seen,
+            "SEEN" => message.seen,
+            "FLAGGED" => message.flagged,
+            _ => false,
+        }
+    }
+
     async fn serve(self, stream: TcpStream) {
         let (read, mut write) = stream.into_split();
         let mut lines = BufReader::new(read).lines();
@@ -371,6 +440,17 @@ impl Server {
                     out = "* SEARCH".to_owned();
                     for message in messages {
                         if Self::in_set(set, message.uid, last) {
+                            out.push_str(&format!(" {}", message.uid));
+                        }
+                    }
+                    out.push_str("\r\n");
+                }
+                ["UID", "SEARCH", ..] => {
+                    let keys = Self::search_keys(&line);
+                    let state = self.state.lock().unwrap();
+                    out = "* SEARCH".to_owned();
+                    for message in &state.mailboxes[selected.as_ref().unwrap()] {
+                        if Self::found_all(message, &keys) {
                             out.push_str(&format!(" {}", message.uid));
                         }
                     }

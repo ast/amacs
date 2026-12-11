@@ -85,6 +85,14 @@ impl Cache {
             .join(format!("{uid}.eml"))
     }
 
+    /// The directory for the files that came with a message, when they
+    /// are written out to be opened.
+    pub fn files(&self, account: &str, mailbox: &str, validity: u32, uid: u32) -> PathBuf {
+        self.mailbox(account, mailbox)
+            .join(validity.to_string())
+            .join(format!("{uid}.files"))
+    }
+
     /// The message, if it is here.
     pub fn read(&self, account: &str, mailbox: &str, validity: u32, uid: u32) -> Option<Vec<u8>> {
         std::fs::read(self.path(account, mailbox, validity, uid)).ok()

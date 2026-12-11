@@ -10,6 +10,7 @@
 //! nothing else.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::Mutex as SyncMutex;
 use std::sync::PoisonError;
 use std::time::Duration;
@@ -26,7 +27,7 @@ use crate::parse::{self, Flags};
 use crate::protocol::{
     AccountParams, MailboxInfo, Message, OutgoingParams, Output, Security, Summary, log,
 };
-use crate::{compose, smtp};
+use crate::{compose, search, smtp};
 
 /// How many messages a list has when the editor names no number, and how
 /// many it may ask for at once.
@@ -90,6 +91,50 @@ fn summaries(fetched: &[Fetch]) -> Vec<Summary> {
             ))
         })
         .collect()
+}
+
+/// Of uids that a search found, the highest ones, the highest first: so
+/// many at most, and only those before one of them if that is asked. And
+/// whether there are more of them than these.
+fn newest(
+    found: impl IntoIterator<Item = u32>,
+    count: u32,
+    before: Option<u32>,
+) -> (Vec<u32>, bool) {
+    let mut uids: Vec<u32> = found
+        .into_iter()
+        .filter(|uid| before.is_none_or(|before| *uid < before))
+        .collect();
+    uids.sort_unstable_by(|a, b| b.cmp(a));
+    let more = uids.len() > count as usize;
+    uids.truncate(count as usize);
+    (uids, more)
+}
+
+/// What a list shows of the messages with some uids of the open mailbox.
+async fn listed(
+    session: &mut Session<Stream>,
+    uids: &[u32],
+) -> Result<Vec<Fetch>, async_imap::error::Error> {
+    if uids.is_empty() {
+        return Ok(Vec::new());
+    }
+    session
+        .uid_fetch(uid_set(uids), LIST_ITEMS)
+        .await?
+        .try_collect()
+        .await
+}
+
+/// A message as the server or the cache gave it.
+struct Raw {
+    bytes: Vec<u8>,
+    /// Its file in the cache, if it is kept.
+    file: Option<PathBuf>,
+    flags: Flags,
+    received: i64,
+    /// The uidvalidity of its mailbox.
+    validity: Option<u32>,
 }
 
 /// The messages that a request for a list gave.
@@ -315,38 +360,26 @@ impl Account {
         let (opened, mut fetched) = self
             .with("The messages cannot be listed", async |session| {
                 let opened = session.examine(mailbox).await?;
-                const ITEMS: &str = LIST_ITEMS;
                 let fetched: Vec<Fetch> = match before {
                     // By their place in the mailbox: the last ones.
                     None if opened.exists == 0 => Vec::new(),
                     None => {
                         let first = opened.exists.saturating_sub(count - 1).max(1);
                         let range = format!("{first}:{}", opened.exists);
-                        session.fetch(range, ITEMS).await?.try_collect().await?
+                        session
+                            .fetch(range, LIST_ITEMS)
+                            .await?
+                            .try_collect()
+                            .await?
                     }
                     Some(before) if before <= 1 => Vec::new(),
                     // The uids before it are not known, and need not
                     // follow each other: the server is asked which there
                     // are, and the highest of them are fetched.
                     Some(before) => {
-                        let mut uids: Vec<u32> = session
-                            .uid_search(format!("UID 1:{}", before - 1))
-                            .await?
-                            .into_iter()
-                            .filter(|uid| *uid < before)
-                            .collect();
-                        uids.sort_unstable_by(|a, b| b.cmp(a));
-                        uids.truncate(count as usize);
-                        if uids.is_empty() {
-                            Vec::new()
-                        } else {
-                            let set = uids
-                                .iter()
-                                .map(u32::to_string)
-                                .collect::<Vec<_>>()
-                                .join(",");
-                            session.uid_fetch(set, ITEMS).await?.try_collect().await?
-                        }
+                        let found = session.uid_search(format!("UID 1:{}", before - 1)).await?;
+                        let (uids, _) = newest(found, count, Some(before));
+                        listed(session, &uids).await?
                     }
                 };
                 Ok((opened, fetched))
@@ -363,8 +396,8 @@ impl Account {
         })
     }
 
-    /// One message, from the cache if it is there.
-    pub async fn message(&self, mailbox: &str, uid: u32) -> Result<Message, String> {
+    /// One message as it was sent, from the cache if it is there.
+    async fn raw(&self, mailbox: &str, uid: u32) -> Result<Raw, String> {
         let address = &self.params.address;
         let known = self
             .validity
@@ -424,10 +457,110 @@ impl Account {
                 (raw, file)
             }
         };
-        let mut message = parse::message(&raw, uid, flags_of(fetch), received(fetch))
+        Ok(Raw {
+            bytes: raw,
+            file,
+            flags: flags_of(fetch),
+            received: received(fetch),
+            validity: opened.uid_validity,
+        })
+    }
+
+    /// One message, from the cache if it is there.
+    pub async fn message(&self, mailbox: &str, uid: u32) -> Result<Message, String> {
+        let raw = self.raw(mailbox, uid).await?;
+        let mut message = parse::message(&raw.bytes, uid, raw.flags, raw.received)
             .ok_or("The message cannot be read: it is not written as mail is.")?;
-        message.file = file.map(|path| path.display().to_string());
+        message.file = raw.file.map(|path| path.display().to_string());
         Ok(message)
+    }
+
+    /// Writes one of the files that came with a message as a file here,
+    /// and gives its name: the one that is asked for, or else one in the
+    /// cache, under the name that the file came with.
+    pub async fn attachment(
+        &self,
+        mailbox: &str,
+        uid: u32,
+        index: usize,
+        to: Option<&str>,
+        replace: bool,
+    ) -> Result<String, String> {
+        let raw = self.raw(mailbox, uid).await?;
+        let (name, bytes) =
+            parse::attachment(&raw.bytes, index).ok_or("The message has no such file.")?;
+        let (path, replace) = match to {
+            Some(to) => {
+                let path = PathBuf::from(to);
+                if !path.is_absolute() {
+                    return Err(format!("“{to}” does not say where the file goes."));
+                }
+                (path, replace)
+            }
+            // Its own place, which nothing else writes to.
+            None => {
+                let dir = match (&self.cache, raw.validity) {
+                    (Some(cache), Some(validity)) => {
+                        cache.files(&self.params.address, mailbox, validity, uid)
+                    }
+                    _ => return Err("There is no place to keep the file: save it.".to_owned()),
+                };
+                std::fs::create_dir_all(&dir).map_err(|error| {
+                    format!("The directory {} cannot be made: {error}.", dir.display())
+                })?;
+                (dir.join(name), true)
+            }
+        };
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true);
+        if replace {
+            options.create(true).truncate(true);
+        } else {
+            options.create_new(true);
+        }
+        let written = options
+            .open(&path)
+            .and_then(|mut file| std::io::Write::write_all(&mut file, &bytes));
+        match written {
+            Ok(()) => Ok(path.display().to_string()),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                Err(format!("There is a file {} already.", path.display()))
+            }
+            Err(error) => Err(format!(
+                "The file {} cannot be written: {error}.",
+                path.display()
+            )),
+        }
+    }
+
+    /// The messages of a mailbox that a query finds, the newest first: so
+    /// many at most, and only those before one of them if that is asked.
+    /// The total is how many the query finds.
+    pub async fn search(
+        &self,
+        mailbox: &str,
+        query: &str,
+        count: Option<u32>,
+        before: Option<u32>,
+    ) -> Result<Listing, String> {
+        let criteria = search::criteria(query)?;
+        let count = count.unwrap_or(PAGE).clamp(1, PAGE_MAX);
+        let (opened, total, more, mut fetched) = self
+            .with("The search did not work", async |session| {
+                let opened = session.examine(mailbox).await?;
+                let found = session.uid_search(&criteria).await?;
+                let total = u32::try_from(found.len()).unwrap_or(u32::MAX);
+                let (uids, more) = newest(found, count, before);
+                Ok((opened, total, more, listed(session, &uids).await?))
+            })
+            .await?;
+        self.note_validity(mailbox, opened.uid_validity);
+        fetched.sort_unstable_by_key(|fetch| std::cmp::Reverse(fetch.uid));
+        Ok(Listing {
+            messages: summaries(&fetched),
+            total,
+            more,
+        })
     }
 
     /// Says of messages that they are read or not, starred or not.
@@ -789,6 +922,136 @@ mod tests {
             // A message that is gone says so.
             let problem = account.message("INBOX", 9).await.err().unwrap();
             assert_eq!(problem, "The message is not in the mailbox any more.");
+        });
+    }
+
+    #[test]
+    fn messages_are_found_by_what_they_say() {
+        with_server(async |server, account| {
+            server.deliver("INBOX", mail("ada@example.org", "Tea", "On Thursday?"));
+            server.deliver(
+                "INBOX",
+                mail("brook@example.org", "The kettle", "It is broken."),
+            );
+            server.deliver(
+                "INBOX",
+                mail("ada@example.org", "Re: The kettle", "På torsdag."),
+            );
+            let subjects = async |query: &str| -> Vec<String> {
+                let found = account.search("INBOX", query, None, None).await.unwrap();
+                found.messages.into_iter().map(|m| m.subject).collect()
+            };
+            // The newest first.
+            assert_eq!(subjects("kettle").await, ["Re: The kettle", "The kettle"]);
+            assert_eq!(subjects("from:ada").await, ["Re: The kettle", "Tea"]);
+            assert_eq!(
+                subjects("from:ada subject:kettle").await,
+                ["Re: The kettle"]
+            );
+            assert_eq!(subjects("\"is broken\"").await, ["The kettle"]);
+            assert_eq!(subjects("på").await, ["Re: The kettle"]);
+            assert!(subjects("coffee").await.is_empty());
+            // So many at a time, and then those before the last.
+            let first = account
+                .search("INBOX", "is:unread", Some(2), None)
+                .await
+                .unwrap();
+            assert_eq!((first.total, first.more), (3, true));
+            assert_eq!(first.messages.len(), 2);
+            let rest = account
+                .search("INBOX", "is:unread", Some(2), Some(first.messages[1].uid))
+                .await
+                .unwrap();
+            assert_eq!((rest.messages.len(), rest.more), (1, false));
+            assert_eq!(rest.messages[0].subject, "Tea");
+            // A query that asks nothing does not reach the server.
+            server.commands();
+            let problem = account
+                .search("INBOX", " ", None, None)
+                .await
+                .err()
+                .unwrap();
+            assert_eq!(problem, "Write what to search for.");
+            assert!(server.commands().is_empty());
+        });
+    }
+
+    #[test]
+    fn a_file_of_a_message_is_written_where_asked_or_kept() {
+        with_server(async |server, _| {
+            let dir = tempfile::tempdir().unwrap();
+            let cache = Cache::new(dir.path().join("cache"));
+            let account = Account::new(server.account(), Some(cache)).unwrap();
+            let raw = "From: a@example.org\r\nSubject: Report\r\nMIME-Version: 1.0\r\n\
+                Content-Type: multipart/mixed; boundary=\"b\"\r\n\r\n\
+                --b\r\nContent-Type: text/plain\r\n\r\nSee the file.\r\n\
+                --b\r\nContent-Type: text/plain; name=\"../notes.txt\"\r\n\
+                Content-Disposition: attachment; filename=\"../notes.txt\"\r\n\r\n\
+                The notes.\r\n--b--\r\n";
+            server.deliver("INBOX", raw.to_owned());
+            let listed = account.message("INBOX", 1).await.unwrap();
+            assert_eq!(listed.attachments[0].name, "_notes.txt");
+
+            // Without a place it goes into the cache, beside the message.
+            let kept = account
+                .attachment("INBOX", 1, 0, None, false)
+                .await
+                .unwrap();
+            assert!(
+                kept.ends_with("me@example.org/INBOX/7/1.files/_notes.txt"),
+                "{kept}"
+            );
+            assert_eq!(
+                std::fs::read_to_string(&kept).unwrap().trim_end(),
+                "The notes."
+            );
+            // And again, over what is there.
+            account
+                .attachment("INBOX", 1, 0, None, false)
+                .await
+                .unwrap();
+
+            let to = dir.path().join("mine.txt");
+            let to = to.to_str().unwrap();
+            let saved = account
+                .attachment("INBOX", 1, 0, Some(to), false)
+                .await
+                .unwrap();
+            assert_eq!(saved, to);
+            assert_eq!(
+                std::fs::read_to_string(to).unwrap().trim_end(),
+                "The notes."
+            );
+            // A file that is there stays, unless it is said that it may go.
+            std::fs::write(to, "mine").unwrap();
+            let problem = account
+                .attachment("INBOX", 1, 0, Some(to), false)
+                .await
+                .err()
+                .unwrap();
+            assert_eq!(problem, format!("There is a file {to} already."));
+            assert_eq!(std::fs::read_to_string(to).unwrap(), "mine");
+            account
+                .attachment("INBOX", 1, 0, Some(to), true)
+                .await
+                .unwrap();
+            assert_eq!(
+                std::fs::read_to_string(to).unwrap().trim_end(),
+                "The notes."
+            );
+
+            let problem = account
+                .attachment("INBOX", 1, 4, None, false)
+                .await
+                .err()
+                .unwrap();
+            assert_eq!(problem, "The message has no such file.");
+            let problem = account
+                .attachment("INBOX", 1, 0, Some("notes.txt"), false)
+                .await
+                .err()
+                .unwrap();
+            assert!(problem.contains("does not say where"), "{problem}");
         });
     }
 

@@ -3,9 +3,10 @@
 //! The editor starts this program and talks to it in lines of JSON on
 //! standard input and output (see `protocol`). This program speaks IMAP to
 //! the servers of the accounts that the editor names (`session`, over
-//! `connect`), reads the messages (`parse`) and keeps those that it
-//! fetched (`cache`). It knows of no server and no account by itself, and
-//! keeps nothing else between runs. It stops when standard input ends.
+//! `connect`), reads the messages (`parse`), finds them (`search`) and
+//! keeps those that it fetched (`cache`). It knows of no server and no
+//! account by itself, and keeps nothing else between runs. It stops when
+//! standard input ends.
 //!
 //! A request names a method; [`dispatch`] has an arm for each. Requests
 //! run beside each other, so that a slow server does not hold up another
@@ -18,6 +19,7 @@ mod connect;
 mod names;
 mod parse;
 mod protocol;
+mod search;
 mod session;
 mod smtp;
 #[cfg(test)]
@@ -32,8 +34,8 @@ use tokio::sync::Mutex;
 
 use cache::Cache;
 use protocol::{
-    AccountOnly, FlagParams, MessageParams, MessagesParams, MoveParams, OutgoingParams, Output,
-    Request, StartParams, State, log,
+    AccountOnly, AttachmentParams, FlagParams, MessageParams, MessagesParams, MoveParams,
+    OutgoingParams, Output, Request, SearchParams, StartParams, State, log,
 };
 use session::Account;
 
@@ -181,6 +183,34 @@ async fn dispatch(app: &Arc<App>, request: &Request) -> Result<Value, String> {
                 .message(&params.mailbox, params.uid)
                 .await?;
             value(serde_json::to_value(message))
+        }
+        "search" => {
+            let params: SearchParams = request.params()?;
+            let listing = app
+                .account(&params.account)
+                .await?
+                .search(&params.mailbox, &params.query, params.count, params.before)
+                .await?;
+            Ok(json!({
+                "messages": listing.messages,
+                "total": listing.total,
+                "more": listing.more,
+            }))
+        }
+        "attachment" => {
+            let params: AttachmentParams = request.params()?;
+            let file = app
+                .account(&params.account)
+                .await?
+                .attachment(
+                    &params.mailbox,
+                    params.uid,
+                    params.index,
+                    params.to.as_deref(),
+                    params.replace,
+                )
+                .await?;
+            Ok(json!({"file": file}))
         }
         other => Err(format!("The mail program has no method “{other}”.")),
     }

@@ -168,10 +168,11 @@ the ones that are still not there, the ones that need the core first.
 ## Mail (`runtime/lib/mail.scm`, `crates/amacs-mail`)
 
 Reading is done, and marking and moving messages, telling of mail that
-comes to the inbox, and writing: new messages, answers, messages sent on,
-files and drafts. Reading was tried with the Proton bridge by hand;
-marking, moving and sending only with the server of the tests. What
-follows, in this order:
+comes to the inbox, writing (new messages, answers, messages sent on,
+files and drafts), threads, search, HTML and the files of a message.
+Reading and searching were tried with the Proton bridge by hand; marking,
+moving and sending only with the server of the tests. What follows, in
+this order:
 
 - How many are not read, on the mode line of every buffer: there is no
   place there yet for what is not of the buffer.
@@ -179,9 +180,9 @@ follows, in this order:
   is typed, the header in its own colours, a question before a message
   that was changed is given up, and who was hidden and the files got back
   from a draft.
-- HTML with the layout that feeds have, the files of a message saved and
-  opened, pictures, threads (on the client: the bridge has no THREAD),
-  search.
+- Pictures of a message in its buffer, where the frame draws pictures.
+  Threads over mailboxes, so that your answers are in them. A search of
+  all accounts at once.
 - Signing and decrypting with gpg, as `crypt.scm` does. Gmail, which wants
   OAuth2.
 - The server of the tests (`crates/amacs-mail/src/testserver.rs`) has no

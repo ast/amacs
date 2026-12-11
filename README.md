@@ -1219,6 +1219,14 @@ server may show, by its SHA-256, which `M-x mail` tells when it is missing.
 `smtp` is the server that takes mail to send, and `(save-sent #f)` is for a
 server that keeps what was sent itself, as Proton does.
 
+A list shows the answers to a message under it (`P` changes that), and `s`
+lists the messages of a mailbox that have some words: `tea thursday`,
+`from:ada`, `subject:"the kettle"`, `is:unread`. The server does the
+search. A message that is HTML only is laid out as text with its links, as
+the entries of feeds are, and `h` changes between the HTML and the plain
+text of one that has both. The files that came with a message are named
+under its header: `o` or `RET` on a name opens the file, and `e` saves it.
+
 The editor does not speak IMAP or SMTP itself. A program beside it does,
 `amacs-mail`, and the two talk in lines of JSON. It keeps the messages that
 it fetched under `~/.cache/amacs/mail`, each a file as it was sent, and

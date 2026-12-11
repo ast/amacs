@@ -18,7 +18,11 @@
 ;;; messages as read and not read, + and - put a star on and take it off,
 ;;; r, d and S move them to the archive, the trash and the spam, and m to
 ;;; a mailbox that is asked for: the message of the line, or those of the
-;;; region. The program waits for new mail and tells of it.
+;;; region. The program waits for new mail and tells of it. A list shows
+;;; the answers to a message under it, and s lists the messages of a
+;;; mailbox that have some words. A message that is HTML only is laid out
+;;; as the entries of feeds are; o opens a file that came with a message
+;;; and e saves it.
 ;;;
 ;;; C writes a message, R answers one, W answers all that it went to, F
 ;;; sends it on and E goes on with a draft, each in a buffer that has the
@@ -73,6 +77,18 @@ Who the mail is from and what it is about are given after them.")
   "How many messages of a mailbox are listed at first, and how many more >
 adds.")
 
+(define-option 'mail-threads #t
+  "Whether a list of messages shows the answers to a message under it, the
+newest talk first. If not, the messages are in the order in which they
+came, the newest first. P in a list changes it.")
+
+(define-option 'mail-prefer-html #f
+  "Whether a message that has its text both plain and as HTML is shown as
+HTML at first. h in a message changes between the two.")
+
+(define-option 'mail-save-directory "~/Downloads"
+  "The directory that e in a message suggests for a file to save.")
+
 (set-face! 'mail-heading 'fg 'blue 'bold #t)
 (set-face! 'mail-unread 'bold #t)
 (set-face! 'mail-note 'fg 'fg-dim 'italic #t)
@@ -108,14 +124,22 @@ adds.")
 (define %mail-shown #f)
 ;; The shown message, as the program gave it.
 (define %mail-shown-message #f)
+;; Whether the shown message is shown as HTML.
+(define %mail-shown-html #f)
+;; The links of the shown message: lists of where each starts, where it
+;; ends and its target.
+(define %mail-shown-links '())
 
 ;; A list of messages: of which mailbox, the messages, the newest first,
-;; how many the mailbox has, and whether there are earlier ones.
+;; how many the mailbox has, and whether there are earlier ones. A list of
+;; what a search found has the words that were searched for, and for its
+;; total how many were found.
 (define-record-type <mail-list>
-  (%make-mail-list account mailbox messages total more loading)
+  (%make-mail-list account mailbox query messages total more loading)
   mail-list?
   (account mail-list-account)
   (mailbox mail-list-mailbox)
+  (query mail-list-query)
   (messages mail-list-messages %mail-list-set-messages!)
   (total mail-list-total %mail-list-set-total!)
   (more mail-list-more? %mail-list-set-more!)
@@ -285,6 +309,7 @@ adds.")
        (lambda (name)
          (let ((view (hash-table-ref %mail-lists name #f)))
            (when (and view
+                      (not (mail-list-query view))
                       (equal? (mail-list-account view) account)
                       (equal? (json-ref (mail-list-mailbox view) 'id) mailbox))
              ;; The new ones before those that are there, each once.
@@ -333,6 +358,8 @@ adds.")
             (set! faces (cons (list size (+ size (string-length text)) face) faces)))
           (set! parts (cons text parts))
           (set! size (+ size (string-length text))))]
+       [(eq? command 'face)
+        (set! faces (cons (list (car args) (cadr args) (caddr args)) faces))]
        [(eq? command 'text) (apply string-append (reverse parts))]
        [(eq? command 'faces) faces]))))
 
@@ -498,6 +525,83 @@ adds.")
    (cond [(eq? (json-ref message 'answered) #t) "r"]
          [else " "])))
 
+(define (%mail-threaded messages)
+  ;; The messages as threads: a list of pairs of how deep a message is
+  ;; under the first of its talk, and the message. A message is under the
+  ;; nearest one that it says it answers and that is here. Messages of a
+  ;; talk whose start is not here are under the oldest of them. The talk
+  ;; with the newest message is first, and in a talk the oldest answer.
+  (let ((by-id (make-hash-table))
+        (starts (make-hash-table))
+        (above (make-hash-table))
+        (under (make-hash-table)))
+    (define (uid message) (json-ref message 'uid))
+    (define (date message) (json-ref message 'date 0))
+    (define (in? message other)
+      ;; Whether `other` is the message or under it: then the message
+      ;; cannot go under `other`.
+      (let loop ((at other) (steps 0))
+        (cond [(not at) #f]
+              [(equal? (uid at) (uid message)) #t]
+              [(> steps 1000) #t]
+              [else (loop (hash-table-ref above (uid at) #f) (+ steps 1))])))
+    (define (newest message)
+      (fold (lambda (child most) (max most (newest child)))
+            (date message)
+            (hash-table-ref under (uid message) '())))
+    (define (walk message depth)
+      (cons (cons depth message)
+            (append-map (lambda (child) (walk child (+ depth 1)))
+                        (reverse (hash-table-ref under (uid message) '())))))
+    (let ((oldest-first
+           (sort messages
+                 (lambda (a b)
+                   (or (< (date a) (date b))
+                       (and (= (date a) (date b)) (< (uid a) (uid b))))))))
+      (for-each
+       (lambda (message)
+         (let ((id (%mail-get message 'message_id)))
+           (when (and id (not (hash-table-contains? by-id id)))
+             (hash-table-set! by-id id message))))
+       oldest-first)
+      (for-each
+       (lambda (message)
+         (let* ((talk (%mail-list (json-ref message 'references)))
+                (answered
+                 (let loop ((rest (reverse talk)))
+                   (and (pair? rest)
+                        (let ((other (hash-table-ref by-id (car rest) #f)))
+                          (if (and other (not (in? message other)))
+                              other
+                              (loop (cdr rest)))))))
+                (parent
+                 (or answered
+                     (and (pair? talk)
+                          (or (hash-table-ref starts (car talk) #f)
+                              (begin (hash-table-set! starts (car talk) message) #f))))))
+           (when parent
+             (hash-table-set! above (uid message) parent)
+             (hash-table-set! under (uid parent)
+                              (cons message (hash-table-ref under (uid parent) '()))))))
+       oldest-first)
+      (append-map
+       (lambda (root) (walk (cdr root) 0))
+       (sort (map (lambda (message) (cons (newest message) message))
+                  (filter (lambda (message) (not (hash-table-contains? above (uid message))))
+                          messages))
+             (lambda (a b) (> (car a) (car b))))))))
+
+(define (%mail-list-rows view)
+  ;; What each line of a list is, from the first: a pair of how deep the
+  ;; message is in its thread, and the message.
+  (if (option 'mail-threads)
+      (%mail-threaded (mail-list-messages view))
+      (map (lambda (message) (cons 0 message)) (mail-list-messages view))))
+
+(define (%mail-shown-messages view)
+  ;; The messages of a list in the order of its lines.
+  (map cdr (%mail-list-rows view)))
+
 (define (%mail-draw-list! name)
   (let* ((view (hash-table-ref %mail-lists name #f))
          (builder (%mail-builder))
@@ -506,8 +610,13 @@ adds.")
          (room (max 20 (- (window-width) 1 2 1 16 2 20 2))))
     (when view
       (for-each
-       (lambda (message)
-         (let ((face (and (eq? (json-ref message 'seen) #f) 'mail-unread)))
+       (lambda (row)
+         (let* ((message (cdr row))
+                (depth (car row))
+                (mark (if (> depth 0)
+                          (string-append (make-string (* 2 (- depth 1)) #\space) "└ ")
+                          ""))
+                (face (and (eq? (json-ref message 'seen) #f) 'mail-unread)))
            (builder 'emit (%mail-flags message) 'mail-flag)
            (builder 'emit " " #f)
            (builder 'emit (%mail-date (json-ref message 'date 0)) 'mail-date)
@@ -515,13 +624,18 @@ adds.")
            (builder 'emit (%mail-clip (%mail-people (json-ref message 'from)) 20)
                     (or face 'mail-sender))
            (builder 'emit "  " #f)
-           (builder 'emit (let ((subject (json-ref message 'subject "")))
+           (builder 'emit mark 'mail-note)
+           (builder 'emit (let ((subject (json-ref message 'subject ""))
+                                (room (max 10 (- room (string-length mark)))))
                             (if (string-null? subject) "(no subject)" (%mail-cut subject room)))
                     face)
            (builder 'emit "\n" #f)))
-       (mail-list-messages view))
+       (%mail-list-rows view))
       (builder 'emit
-               (cond [(mail-list-loading? view) "Getting the messages…"]
+               (cond [(mail-list-loading? view)
+                      (if (mail-list-query view) "Searching…" "Getting the messages…")]
+                     [(and (null? (mail-list-messages view)) (mail-list-query view))
+                      (string-append "No message of this mailbox has “" (mail-list-query view) "”.")]
                      [(null? (mail-list-messages view)) "There are no messages here."]
                      [(mail-list-more? view)
                       (string-append "There are earlier messages: > shows more. "
@@ -538,7 +652,8 @@ adds.")
   "Major mode of the list of mailboxes of your mail accounts. Before each
 mailbox is the number of its messages that are not read. RET shows the
 messages of the mailbox of the line, j those of a mailbox that is asked
-for, and g asks the servers for the mailboxes again.")
+for, s those that have some words, and g asks the servers for the
+mailboxes again.")
 
 (define-major-mode mail-list-mode special-mode "Mail-List"
   "Major mode of the messages of a mailbox, the newest first: the time, who
@@ -551,7 +666,9 @@ mailbox that is asked for and q to the list of mailboxes. These are for the
 message of the line, or for those of the region, and are the keys of mu4e:
 ! and u mark as read and as not read, + puts a star on and - takes it off,
 r moves to the archive, d to the trash, S to the spam, and m to a mailbox
-that is asked for.")
+that is asked for. An answer is under the message that it answers, after
+a mark; P changes whether that is so. s lists the messages of the mailbox
+that have some words.")
 
 (define-major-mode mail-message-mode special-mode "Mail-Message"
   "Major mode of one message of mail: who it is from and to, and what it
@@ -559,7 +676,11 @@ says. R answers it, W answers all that it went to, F sends it on and C
 writes a new message. n and p show the message after and before it in the
 list, and q goes back to the list. u marks the message as not read, + puts a star on it and
 - takes it off, and r, d, S and m move it to the archive, the trash, the
-spam or a mailbox that is asked for, and show the next one.")
+spam or a mailbox that is asked for, and show the next one. A message
+that is HTML only is laid out as text, and h changes between the HTML and
+the plain text of one that has both. TAB goes to the next link or file and
+RET opens the one at point; o opens a file that came with the message and
+e saves it.")
 
 ;; The lines of the lists are things that are pressed, not text.
 (add-hook! 'mail-mode-hook (lambda () (set-local! 'pointer-shape 'arrow)))
@@ -594,8 +715,9 @@ has."
   (when %mail-process
     (process-send-eof %mail-process)))
 
-(define (%mail-list-buffer address mailbox)
-  (string-append "*mail: " address " / " (%mail-mailbox-name mailbox) "*"))
+(define (%mail-list-buffer address mailbox #:optional (query #f))
+  (string-append "*mail: " address " / " (%mail-mailbox-name mailbox)
+                 (if query (string-append ": " query) "") "*"))
 
 (define (%mail-load! name before)
   ;; Asks for messages of the list of a buffer: the newest, or those
@@ -604,12 +726,13 @@ has."
     (when (and view (not (mail-list-loading? view)))
       (%mail-list-set-loading! view #t)
       (%mail-request
-       "messages"
+       (if (mail-list-query view) "search" "messages")
        (apply json-object
               'account (mail-list-account view)
               'mailbox (json-ref (mail-list-mailbox view) 'id)
               'count (option 'mail-page)
-              (if before (list 'before before) '()))
+              (append (if (mail-list-query view) (list 'query (mail-list-query view)) '())
+                      (if before (list 'before before) '())))
        (lambda (result problem)
          (%mail-list-set-loading! view #f)
          (if problem
@@ -629,12 +752,13 @@ has."
       (unless what (error "There is no mailbox on this line."))
       (%mail-open-list! (car what) (cdr what)))))
 
-(define (%mail-open-list! address mailbox)
-  ;; Shows the messages of a mailbox of an account, in its buffer.
-  (let ((name (%mail-list-buffer address mailbox)))
+(define (%mail-open-list! address mailbox #:optional (query #f))
+  ;; Shows the messages of a mailbox of an account, in its buffer: all,
+  ;; or those that a search finds.
+  (let ((name (%mail-list-buffer address mailbox query)))
     (unless (hash-table-contains? %mail-lists name)
       (hash-table-set! %mail-lists name
-                       (%make-mail-list address mailbox '() 0 #f #f)))
+                       (%make-mail-list address mailbox query '() 0 #f #f)))
     (switch-to-buffer name)
     (unless (eq? (major-mode) 'mail-list-mode) (mail-list-mode))
     (%mail-load! name #f)))
@@ -654,7 +778,17 @@ has."
          (messages (mail-list-messages view)))
     (cond [(not (mail-list-more? view)) (message "There are no earlier messages.")]
           [(pair? messages)
-           (%mail-load! (buffer-name) (json-ref (car (reverse messages)) 'uid))])))
+           ;; Before the earliest that is here, which the lowest uid is.
+           (%mail-load! (buffer-name) (apply min (%mail-uids messages)))])))
+
+(define-command (mail-toggle-threads)
+  "Show the answers to a message under it, as a thread, or stop doing so:
+this changes the mail-threads option."
+  (set-option! 'mail-threads (not (option 'mail-threads)))
+  (%mail-redraw!)
+  (message (if (option 'mail-threads)
+               "Answers are shown under their messages."
+               "The messages are in the order in which they came.")))
 
 ;;; Changing messages
 
@@ -680,7 +814,7 @@ has."
       (cons (car %mail-shown) found))]
    [else
     (let* ((view (%mail-current-list))
-           (messages (mail-list-messages view))
+           (messages (%mail-shown-messages view))
            (count (length messages)))
       (cons
        (buffer-name)
@@ -770,7 +904,7 @@ has."
            ;; The one to show when the shown one is gone: the next of the
            ;; list, or the one before it.
            (after (and in-message?
-                       (let loop ((rest (%mail-uids (mail-list-messages view))) (before #f))
+                       (let loop ((rest (%mail-uids (%mail-shown-messages view))) (before #f))
                          (cond [(null? rest) before]
                                [(equal? (car rest) (car uids))
                                 (if (pair? (cdr rest)) (cadr rest) before)]
@@ -836,29 +970,72 @@ has."
 for."
   (%mail-move! (lambda (address) (%mail-read-mailbox "Move to mailbox: " address))))
 
+(define (%mail-account-here)
+  ;; The address of the account that a command in this buffer is for: the
+  ;; one of the list or of the message, or in the list of mailboxes the
+  ;; one that the line is under.
+  (cond
+   [(hash-table-ref %mail-lists (buffer-name) #f) => mail-list-account]
+   [(and (equal? (buffer-name) %mail-message-buffer) %mail-shown
+         (hash-table-ref %mail-lists (car %mail-shown) #f))
+    => mail-list-account]
+   [else
+    ;; The account of the nearest mailbox at or before the line, or
+    ;; else the first account.
+    (let* ((row (%mail-row))
+           (before (reverse (if (< row (length %mail-rows))
+                                (list-tail (reverse %mail-rows)
+                                           (- (length %mail-rows) row 1))
+                                %mail-rows)))
+           (found (filter pair? before)))
+      (cond [(pair? found) (car (car found))]
+            [(pair? (option 'mail-accounts)) (%mail-address (car (option 'mail-accounts)))]
+            [else (error "There are no mail accounts.")]))]))
+
 (define-command (mail-jump)
   "Show the messages of a mailbox that is asked for: one of the account
 of this list or of this message, or in the list of mailboxes of the
 account that the line is under."
-  (let ((address
-         (cond
-          [(hash-table-ref %mail-lists (buffer-name) #f) => mail-list-account]
-          [(and (equal? (buffer-name) %mail-message-buffer) %mail-shown
-                (hash-table-ref %mail-lists (car %mail-shown) #f))
-           => mail-list-account]
-          [else
-           ;; The account of the nearest mailbox at or before the line, or
-           ;; else the first account.
-           (let* ((row (%mail-row))
-                  (before (reverse (if (< row (length %mail-rows))
-                                       (list-tail (reverse %mail-rows)
-                                                  (- (length %mail-rows) row 1))
-                                       %mail-rows)))
-                  (found (filter pair? before)))
-             (cond [(pair? found) (car (car found))]
-                   [(pair? (option 'mail-accounts)) (%mail-address (car (option 'mail-accounts)))]
-                   [else (error "There are no mail accounts.")]))])))
+  (let ((address (%mail-account-here)))
     (%mail-open-list! address (%mail-read-mailbox "Go to mailbox: " address))))
+
+(define (%mail-mailbox-here)
+  ;; The mailbox that a search in this buffer is of, as a pair of the
+  ;; address of its account and the mailbox: the one of the list or of the
+  ;; message; in the list of mailboxes the one of the line, or else the
+  ;; one with all the mail of the account that the line is under, or its
+  ;; inbox.
+  (cond
+   [(hash-table-ref %mail-lists (buffer-name) #f)
+    => (lambda (view) (cons (mail-list-account view) (mail-list-mailbox view)))]
+   [(and (equal? (buffer-name) %mail-message-buffer) %mail-shown
+         (hash-table-ref %mail-lists (car %mail-shown) #f))
+    => (lambda (view) (cons (mail-list-account view) (mail-list-mailbox view)))]
+   [(let ((row (%mail-row)))
+      (and (equal? (buffer-name) %mail-buffer)
+           (< row (length %mail-rows))
+           (list-ref %mail-rows row)))]
+   [else
+    (let ((address (%mail-account-here)))
+      (cons address
+            (guard (e (#t (%mail-mailbox-of-role address "inbox")))
+              (%mail-mailbox-of-role address "all"))))]))
+
+(define-command (mail-search)
+  "List the messages of a mailbox that have some words, which are asked
+for: of the mailbox of this list or of the line, or else of all the mail
+of the account. All the words must be in a message, in any part of it.
+Words between double quotes are looked for as they are. A word after
+from:, to:, cc:, subject: or body: is looked for there only, and is:unread,
+is:read, is:starred and is:answered ask for such messages. The server does
+the search, and some look in a message as it was sent: those do not find
+all words with letters such as å."
+  (unless %mail-process (%mail-start!))
+  (let* ((where (%mail-mailbox-here))
+         (query (string-trim
+                 (read-string (string-append "Search " (%mail-mailbox-name (cdr where)) ": ")))))
+    (when (string-null? query) (error "Write what to search for."))
+    (%mail-open-list! (car where) (cdr where) query)))
 
 (define (%mail-show-message! name uid)
   ;; Shows the message with a uid of the list of a buffer.
@@ -896,43 +1073,218 @@ account that the line is under."
                               (mail-list-messages view)))
                         (%mail-changed!))))))))))))
 
-(define (%mail-draw-message! mail)
+(define (%mail-html mail)
+  ;; The HTML of a message, or #f.
+  (let ((html (%mail-get mail 'html)))
+    (and (string? html) html)))
+
+(define (%mail-text mail)
+  ;; What a message says, as text: its plain text, or that of its HTML.
+  (let ((text (json-ref mail 'text ""))
+        (html (%mail-html mail)))
+    (if (and (string-null? text) html)
+        (string-trim (car (html-render html 72)))
+        text)))
+
+(define (%mail-draw-message! mail #:optional (html? 'choose))
+  ;; Shows a message: as HTML if that is asked, and if nothing is asked
+  ;; when it has no plain text or the mail-prefer-html option says so.
   (set! %mail-shown-message mail)
-  (let ((builder (%mail-builder)))
+  (switch-to-buffer %mail-message-buffer)
+  (unless (eq? (major-mode) 'mail-message-mode) (mail-message-mode))
+  (let* ((builder (%mail-builder))
+         (links '())
+         (html (%mail-html mail))
+         (text (json-ref mail 'text ""))
+         (html? (and html
+                     (if (eq? html? 'choose)
+                         (or (string-null? text) (option 'mail-prefer-html))
+                         html?))))
     (define (header! name value)
       (unless (string-null? value)
         (builder 'emit (string-append name ": ") 'mail-header)
         (builder 'emit (string-append value "\n") #f)))
+    (define (size) (string-length (builder 'text)))
     (header! "From" (%mail-addresses (json-ref mail 'from)))
     (header! "To" (%mail-addresses (json-ref mail 'to)))
     (header! "Cc" (%mail-addresses (json-ref mail 'cc)))
     (header! "Date" (string-trim (%mail-date (json-ref mail 'date 0))))
     (header! "Subject" (json-ref mail 'subject ""))
-    (for-each
-     (lambda (file)
-       (builder 'emit "File: " 'mail-header)
-       (builder 'emit (string-append (json-ref file 'name "?") "  ") #f)
-       (builder 'emit (string-append "(" (json-ref file 'kind "") ", "
-                                     (number->string (json-ref file 'size 0)) " bytes)\n")
-                'mail-note))
-     (%mail-list (json-ref mail 'attachments)))
+    (let loop ((files (%mail-list (json-ref mail 'attachments))) (index 0))
+      (when (pair? files)
+        (let ((file (car files)))
+          (builder 'emit "File: " 'mail-header)
+          ;; The name is a link that opens the file.
+          (let ((start (size)))
+            (builder 'emit (json-ref file 'name "?") 'feeds-link)
+            (set! links (cons (list start (size)
+                                    (string-append "mail-file:" (number->string index)))
+                              links)))
+          (builder 'emit (string-append "  (" (json-ref file 'kind "") ", "
+                                        (number->string (json-ref file 'size 0)) " bytes)\n")
+                   'mail-note))
+        (loop (cdr files) (+ index 1))))
     (builder 'emit "\n" #f)
-    (let ((text (json-ref mail 'text "")))
+    (cond
+     [html?
+      (let ((offset (size))
+            (body (html-render html (max 20 (min 100 (- (window-width) 2))))))
+        (builder 'emit (car body) #f)
+        (for-each (lambda (span) (builder 'face (+ offset (car span)) (+ offset (cadr span))
+                                          (caddr span)))
+                  (cadr body))
+        (set! links
+              (append (reverse (map (lambda (link)
+                                      (list (+ offset (car link)) (+ offset (cadr link))
+                                            (caddr link)))
+                                    (caddr body)))
+                      links)))]
+     [else
       (builder 'emit (if (string-null? text) "(The message has no text.)" text)
-               (and (string-null? text) 'mail-note)))
-    (builder 'emit "\n" #f)
-    (switch-to-buffer %mail-message-buffer)
-    (unless (eq? (major-mode) 'mail-message-mode) (mail-message-mode))
+               (and (string-null? text) 'mail-note))
+      (builder 'emit "\n" #f)])
+    (set! %mail-shown-html html?)
+    (set! %mail-shown-links (reverse links))
     (%replace-buffer-text! (builder 'text))
+    (clear-faces!)
     (for-each (lambda (face) (add-face! (car face) (cadr face) (caddr face)))
               (builder 'faces))
     (goto-char 0)))
+
+(define-command (mail-toggle-html)
+  "Show the message as HTML, laid out as text, or show its plain text."
+  (let ((mail (or %mail-shown-message (error "No message is shown."))))
+    (cond [(not (%mail-html mail)) (message "This message has no HTML.")]
+          [(and %mail-shown-html (string-null? (json-ref mail 'text "")))
+           (message "This message has no plain text.")]
+          [else (%mail-draw-message! mail (not %mail-shown-html))])))
+
+(define (%mail-link-at position)
+  (let loop ((links %mail-shown-links))
+    (cond [(null? links) #f]
+          [(and (>= position (car (car links))) (< position (cadr (car links))))
+           (list (car (car links)) (cadr (car links)) (caddr (car links)) #f)]
+          [else (loop (cdr links))])))
+
+(define-links 'mail-message-mode #:at-point %mail-link-at)
+
+(define-command (mail-next-link)
+  "Go to the next link or file of the message."
+  (let ((next (find (lambda (link) (> (car link) (point))) %mail-shown-links)))
+    (if next (goto-char (car next)) (message "There are no more links."))))
+
+(define-command (mail-previous-link)
+  "Go to the link or file of the message before point."
+  (let ((before (filter (lambda (link) (< (car link) (point))) %mail-shown-links)))
+    (if (null? before)
+        (message "There is no link before this.")
+        (goto-char (car (last before))))))
+
+;;; The files of a message
+
+(define (%mail-file-at-point)
+  ;; The place among the files of the shown message of the one whose name
+  ;; point is on the line of, or #f.
+  (let ((start (line-beginning-position))
+        (end (line-end-position)))
+    (let loop ((links %mail-shown-links))
+      (cond [(null? links) #f]
+            [(and (>= (car (car links)) start) (<= (cadr (car links)) end)
+                  (string-prefix? "mail-file:" (caddr (car links))))
+             (string->number (substring (caddr (car links)) 10
+                                        (string-length (caddr (car links)))))]
+            [else (loop (cdr links))]))))
+
+(define (%mail-read-file prompt)
+  ;; One of the files of the shown message, as its place among them: the
+  ;; one of the line, the only one, or one that is asked for.
+  (let* ((mail (or %mail-shown-message (error "No message is shown.")))
+         (files (%mail-list (json-ref mail 'attachments)))
+         (labels (let loop ((rest files) (index 1) (out '()))
+                   (if (null? rest)
+                       (reverse out)
+                       ;; Two files can have one name: the number tells
+                       ;; them apart.
+                       (loop (cdr rest) (+ index 1)
+                             (cons (string-append (number->string index) " "
+                                                  (json-ref (car rest) 'name "?"))
+                                   out))))))
+    (cond [(null? files) (error "This message has no files.")]
+          [(%mail-file-at-point)]
+          [(null? (cdr files)) 0]
+          [else
+           (let ((chosen (string-trim (completing-read prompt labels 'mail-file))))
+             (or (list-index (lambda (label) (equal? label chosen)) labels)
+                 (error (string-append "There is no file " chosen "."))))])))
+
+(define (%mail-fetch-file! index to replace use)
+  ;; Has the program write a file of the shown message as a file here,
+  ;; and calls `use` with its name: the name that is asked for, or one in
+  ;; the place where fetched messages are kept.
+  (let ((view (or (and %mail-shown (hash-table-ref %mail-lists (car %mail-shown) #f))
+                  (error "The list of this message is not there any more."))))
+    (%mail-request
+     "attachment"
+     (apply json-object
+            'account (mail-list-account view)
+            'mailbox (json-ref (mail-list-mailbox view) 'id)
+            'uid (cdr %mail-shown)
+            'index index
+            'replace replace
+            (if to (list 'to to) '()))
+     (lambda (result problem)
+       (if problem (%mail-report problem) (use (json-ref result 'file)))))))
+
+(define (%mail-open-file! index)
+  ;; In the editor if it is text or a picture that the frame draws, and
+  ;; else with the program that opens files of its kind.
+  (%mail-fetch-file! index #f #t %dired-visit))
+
+(define-command (mail-open-file)
+  "Open a file that came with the message: the one of the line, or one
+that is asked for. Text is shown here, and a picture where the frame draws
+pictures; any other file is opened with the program of the
+dired-open-program option."
+  (%mail-open-file! (%mail-read-file "Open file: ")))
+
+(define-command (mail-save-file)
+  "Save a file that came with the message: the one of the line, or one
+that is asked for. The name to save it under is asked for, and starts in
+the directory of the mail-save-directory option."
+  (let* ((index (%mail-read-file "Save file: "))
+         (name (json-ref (list-ref (%mail-list (json-ref %mail-shown-message 'attachments)) index)
+                         'name "unnamed"))
+         (directory (let ((wanted (expand-file-name (option 'mail-save-directory))))
+                      (if (file-directory? wanted) wanted (expand-file-name "~"))))
+         (typed (expand-file-name
+                 (read-file-name "Save the file as: " (string-append directory "/" name))))
+         ;; A directory is where it goes, under its own name.
+         (to (if (file-directory? typed) (string-append typed "/" name) typed)))
+    (when (or (not (file-exists? to))
+              (y-or-n? (string-append "There is a file " to " already. Write over it?")))
+      (%mail-fetch-file! index to (file-exists? to)
+                         (lambda (file) (message (string-append "Saved " file ".")))))))
+
+;; The name of a file in a message is a link to it, and so is a picture
+;; that the HTML of the message has from the message itself.
+(define-link-type "mail-file"
+  (lambda (rest)
+    (%mail-open-file! (or (string->number rest) (error "There is no such file.")))))
+
+(define-link-type "cid"
+  (lambda (rest)
+    (let* ((mail (or %mail-shown-message (error "No message is shown.")))
+           (index (list-index (lambda (file) (equal? (%mail-get file 'id) rest))
+                              (%mail-list (json-ref mail 'attachments)))))
+      (if index
+          (%mail-open-file! index)
+          (error "The picture is not in the message.")))))
 
 (define-command (mail-open-message)
   "Show the message of the line."
   (let* ((view (%mail-current-list))
          (row (%mail-row))
-         (messages (mail-list-messages view)))
+         (messages (%mail-shown-messages view)))
     (unless (< row (length messages)) (error "There is no message on this line."))
     (%mail-show-message! (buffer-name) (json-ref (list-ref messages row) 'uid))))
 
@@ -943,7 +1295,7 @@ account that the line is under."
   (let* ((name (car %mail-shown))
          (view (or (hash-table-ref %mail-lists name #f)
                    (error "The list of this message is not there any more.")))
-         (uids (map (lambda (message) (json-ref message 'uid)) (mail-list-messages view)))
+         (uids (%mail-uids (%mail-shown-messages view)))
          (at (let loop ((rest uids) (place 0))
                (cond [(null? rest) #f]
                      [(equal? (car rest) (cdr %mail-shown)) place]
@@ -1270,7 +1622,7 @@ with it."
    (%mail-people (json-ref mail 'from)) " wrote:\n"
    (apply string-append
           (map (lambda (line) (string-append (if (string-null? line) ">" "> ") line "\n"))
-               (string-split (json-ref mail 'text "") "\n")))))
+               (string-split (%mail-text mail) "\n")))))
 
 (define (%mail-answer-keys view mail)
   ;; What a request says of the message that is answered.
@@ -1332,7 +1684,7 @@ they are not lost."
          "Date: " (string-trim (%mail-date (json-ref mail 'date 0))) "\n"
          "Subject: " (json-ref mail 'subject "") "\n"
          "To: " (%mail-addresses (json-ref mail 'to)) "\n\n"
-         (json-ref mail 'text "") "\n")
+         (%mail-text mail) "\n")
         (json-object)
         (if (and file (pair? (%mail-list (json-ref mail 'attachments)))) (list file) '()))))))
 
@@ -1352,7 +1704,7 @@ is sent, the draft goes to the trash."
                      (%mail-addresses (json-ref mail 'to))
                      (%mail-addresses (json-ref mail 'cc))
                      (json-ref mail 'subject "")
-                     (json-ref mail 'text "")
+                     (%mail-text mail)
                      (json-object 'draft_of
                                   (json-object 'mailbox (json-ref (mail-list-mailbox view) 'id)
                                                'uid (json-ref mail 'uid)))))))
@@ -1367,13 +1719,15 @@ is sent, the draft goes to the trash."
 ;; in the other lists of the editor.
 (for-each
  (lambda (binding) (define-key 'mail-mode (car binding) (cadr binding)))
- '(("RET" mail-open-mailbox) ("g" mail-refresh) ("j" mail-jump) ("C" mail-compose)
+ '(("RET" mail-open-mailbox) ("g" mail-refresh) ("j" mail-jump) ("s" mail-search)
+   ("C" mail-compose)
    ("n" next-line) ("p" previous-line) ("q" previous-buffer)))
 
 (for-each
  (lambda (binding) (define-key 'mail-list-mode (car binding) (cadr binding)))
  '(("RET" mail-open-message) ("g" mail-list-refresh) (">" mail-list-more)
-   ("j" mail-jump) ("n" next-line) ("p" previous-line) ("q" mail)
+   ("j" mail-jump) ("s" mail-search) ("P" mail-toggle-threads)
+   ("n" next-line) ("p" previous-line) ("q" mail)
    ("!" mail-mark-read) ("u" mail-mark-unread) ("+" mail-star) ("-" mail-unstar)
    ("r" mail-archive) ("d" mail-trash) ("S" mail-junk) ("m" mail-move)
    ("C" mail-compose) ("R" mail-reply) ("W" mail-reply-all) ("F" mail-forward)
@@ -1382,7 +1736,9 @@ is sent, the draft goes to the trash."
 (for-each
  (lambda (binding) (define-key 'mail-message-mode (car binding) (cadr binding)))
  '(("n" mail-next-message) ("p" mail-previous-message) ("q" mail-back-to-list)
-   ("j" mail-jump) ("SPC" scroll-up-command) ("DEL" scroll-down-command)
+   ("j" mail-jump) ("s" mail-search) ("SPC" scroll-up-command) ("DEL" scroll-down-command)
+   ("RET" open-link-at-point) ("TAB" mail-next-link) ("S-TAB" mail-previous-link)
+   ("h" mail-toggle-html) ("o" mail-open-file) ("e" mail-save-file)
    ("u" mail-mark-unread) ("+" mail-star) ("-" mail-unstar)
    ("r" mail-archive) ("d" mail-trash) ("S" mail-junk) ("m" mail-move)
    ("C" mail-compose) ("R" mail-reply) ("W" mail-reply-all) ("F" mail-forward)))

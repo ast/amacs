@@ -142,6 +142,38 @@ pub struct MessageParams {
     pub uid: u32,
 }
 
+/// The parameters of "search": the messages of a mailbox that a query
+/// finds, as "messages" gives them.
+#[derive(Deserialize)]
+pub struct SearchParams {
+    pub account: String,
+    pub mailbox: String,
+    /// What to find, as `search::criteria` reads it.
+    pub query: String,
+    #[serde(default)]
+    pub count: Option<u32>,
+    #[serde(default)]
+    pub before: Option<u32>,
+}
+
+/// The parameters of "attachment": one of the files of a message, to
+/// write as a file here.
+#[derive(Deserialize)]
+pub struct AttachmentParams {
+    pub account: String,
+    pub mailbox: String,
+    pub uid: u32,
+    /// Its place among the files of the message, from 0.
+    pub index: usize,
+    /// The file to write. Without it the file is written into the cache,
+    /// under the name that it came with.
+    #[serde(default)]
+    pub to: Option<String>,
+    /// Whether a file that is there may be written over.
+    #[serde(default)]
+    pub replace: bool,
+}
+
 /// The parameters of "flag": what to say of some messages of a mailbox.
 /// What is left out stays as it is.
 #[derive(Deserialize)]
@@ -279,6 +311,10 @@ pub struct Attachment {
     /// The media type, as `application/pdf`.
     pub kind: String,
     pub size: usize,
+    /// The name that the HTML of the message has for it, if it is a
+    /// picture of that: what follows `cid:` there.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
 }
 
 /// A message with what it says.
@@ -286,11 +322,12 @@ pub struct Attachment {
 pub struct Message {
     #[serde(flatten)]
     pub summary: Summary,
-    /// The text of the message. Of a message that is HTML only, the text
-    /// of that.
+    /// The text of the message: of its parts that are plain text. Empty
+    /// for a message that is HTML only.
     pub text: String,
-    /// Whether the message has a part in HTML.
-    pub html: bool,
+    /// The message as HTML, if it has a part that is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub html: Option<String>,
     pub attachments: Vec<Attachment>,
     /// The file of the message as it was sent, in the cache.
     #[serde(skip_serializing_if = "Option::is_none")]

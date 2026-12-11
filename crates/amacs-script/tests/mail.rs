@@ -18,6 +18,7 @@ fn harness(addresses: &[&str]) -> Harness {
                 (set-option! 'mail-program '({:?}))
                 (set-option! 'mail-page 2)
                 (set-option! 'mail-notify #f)
+                (set-option! 'mail-threads #f)
                 (set! %mail-password (lambda (account) \"secret\")))",
         program.display().to_string()
     ));
@@ -534,4 +535,227 @@ fn a_message_is_kept_as_a_draft_and_gone_on_with() {
     h.wait_until(|h| h.screen.text().contains("Tea on Thursday"));
     h.keys("E");
     assert_eq!(h.echo(), "This message is not a draft.");
+}
+
+#[test]
+fn answers_are_listed_under_what_they_answer() {
+    let mut h = harness(&["me@example.org"]);
+    h.eval("(set-option! 'mail-threads #t)");
+    inbox(&mut h);
+    // The talk with the newest message first; an answer under its message.
+    assert_eq!(
+        (0..5).map(|row| told(&h, row)).collect::<Vec<_>>(),
+        [
+            "Ada Lovelace          Tea on Thursday",
+            "Ada Lovelace          The kettle",
+            "Brook                 └ Re: The kettle",
+            "Cy                    The report, with a rather long …",
+            "nobody@example.org    (no subject)",
+        ]
+    );
+    // A line is the message that it shows: the third is the answer.
+    h.keys("C-n C-n RET");
+    h.wait_until(|h| h.screen.text().contains("Subject: Re: The kettle"));
+    // And the one after it in the list is the report.
+    h.keys("n");
+    h.wait_until(|h| h.screen.text().contains("Subject: The report"));
+    h.keys("p");
+    h.wait_until(|h| h.screen.text().contains("Subject: Re: The kettle"));
+    h.keys("p");
+    h.wait_until(|h| h.screen.text().contains("Subject: The kettle"));
+    h.keys("q");
+    h.wait_until(|h| h.mode_line().contains("Mail-List"));
+
+    h.keys("P");
+    assert_eq!(
+        h.echo(),
+        "The messages are in the order in which they came."
+    );
+    assert_eq!(told(&h, 1), "Brook                 Re: The kettle");
+    assert_eq!(told(&h, 3), "Ada Lovelace          The kettle");
+    h.keys("P");
+    assert_eq!(h.echo(), "Answers are shown under their messages.");
+    assert_eq!(told(&h, 2), "Brook                 └ Re: The kettle");
+}
+
+#[test]
+fn threads_are_made_of_what_messages_say_that_they_answer() {
+    let mut h = harness(&[]);
+    // Messages as the program gives them: a uid, a time, an id and the
+    // ids of the talk. What comes back is how deep each is, and its uid.
+    let threads = |h: &mut Harness, messages: &str| {
+        h.eval(&format!(
+            "(map (lambda (row) (list (car row) (json-ref (cdr row) 'uid)))
+                  (mail:%mail-threaded
+                   (map (lambda (m) (json-object 'uid (car m) 'date (cadr m)
+                                                 'message_id (caddr m)
+                                                 'references (list->vector (cadddr m))))
+                        '({messages}))))"
+        ))
+    };
+    // An answer to an answer is deeper; the newest talk is first.
+    assert_eq!(
+        threads(
+            &mut h,
+            r#"(4 40 "d" ("a" "b")) (3 30 "c" ()) (2 20 "b" ("a")) (1 10 "a" ())"#
+        ),
+        "((0 1) (1 2) (2 4) (0 3))"
+    );
+    // Answers to a message that is not here are together, under the
+    // oldest of them; one that names a message that is here is under it.
+    assert_eq!(
+        threads(
+            &mut h,
+            r#"(5 50 "e" ("x" "c")) (4 40 "d" ("x")) (3 30 "c" ("x")) (2 20 "b" ())"#
+        ),
+        "((0 3) (1 4) (1 5) (0 2))"
+    );
+    // Messages that each say that they answer the other are not lost.
+    assert_eq!(
+        threads(&mut h, r#"(2 20 "b" ("a")) (1 10 "a" ("b"))"#),
+        "((0 2) (1 1))"
+    );
+}
+
+#[test]
+fn messages_are_found_by_words() {
+    let mut h = harness(&["me@example.org"]);
+    start(&mut h);
+    // On the line of a mailbox, the search is of that mailbox.
+    h.keys("C-n C-n C-n s");
+    assert_eq!(h.prompt(), "Search Inbox:");
+    h.type_text("kettle").keys("RET");
+    h.wait_until(|h| h.screen.text().contains("The kettle"));
+    assert!(
+        h.mode_line()
+            .contains("*mail: me@example.org / Inbox: kettle*"),
+        "{}",
+        h.mode_line()
+    );
+    assert_eq!(told(&h, 0), "Brook                 Re: The kettle");
+    assert_eq!(told(&h, 1), "Ada Lovelace          The kettle");
+    assert_eq!(h.screen.row(2), "");
+    // What is found is a list as another: a message of it is shown.
+    h.keys("C-n RET");
+    h.wait_until(|h| h.screen.text().contains("Subject: The kettle"));
+    h.keys("q");
+    h.wait_until(|h| h.mode_line().contains("Mail-List"));
+
+    // So many at a time, as in a mailbox.
+    h.keys("s").type_text("a").keys("RET");
+    h.wait_until(|h| h.screen.text().contains("> shows more. 2 of 3."));
+    h.keys(">");
+    h.wait_until(|h| h.screen.text().contains("Ada Lovelace          The kettle"));
+    assert_eq!(h.screen.row(3), "");
+
+    h.keys("s").type_text("coffee").keys("RET");
+    h.wait_until(|h| {
+        h.screen
+            .text()
+            .contains("No message of this mailbox has “coffee”.")
+    });
+}
+
+#[test]
+fn a_message_that_is_html_is_laid_out_with_its_links() {
+    let mut h = harness(&["me@example.org"]);
+    inbox(&mut h);
+    h.keys("C-n C-n C-n RET");
+    h.wait_until(|h| h.screen.text().contains("Subject: The kettle"));
+    h.wait_until(|h| h.screen.text().contains("See the page."));
+    assert_eq!(h.screen.row(5), "# The kettle");
+    assert_eq!(h.screen.row(7), "The kettle is broken. See the page.");
+    assert_eq!(h.screen.row(9), "[image: kettle]");
+    assert!(h.screen.face_at(7, 16).bold);
+    // TAB goes from link to link, and the link at point is known.
+    h.keys("TAB");
+    assert_eq!(h.screen.cursor(), Some((7, 26)));
+    assert_eq!(
+        h.eval("(caddr (link-at))"),
+        "\"https://example.org/kettle\""
+    );
+    h.keys("TAB");
+    assert_eq!(h.eval("(caddr (link-at))"), "\"cid:pic@example.org\"");
+    h.keys("RET");
+    h.wait_until(|h| h.echo() == "The picture is not in the message.");
+    h.keys("TAB");
+    assert_eq!(h.echo(), "There are no more links.");
+    h.keys("S-TAB");
+    assert_eq!(h.screen.cursor(), Some((7, 26)));
+    // It has no other text to show, and an answer has the text of it.
+    h.keys("h");
+    assert_eq!(h.echo(), "This message has no plain text.");
+    h.keys("R");
+    h.wait_until(|h| h.mode_line().contains("*mail: new message*"));
+    h.wait_until(|h| {
+        h.screen
+            .text()
+            .contains("> The kettle is broken. See the page.")
+    });
+    h.keys("C-c C-k");
+
+    // A message with both is shown as plain text, and h changes that.
+    h.wait_until(|h| h.mode_line().contains("Mail-Message"));
+    h.keys("p");
+    h.wait_until(|h| h.screen.text().contains("Subject: The report"));
+    h.keys("h");
+    assert_eq!(h.echo(), "This message has no HTML.");
+    h.keys("p");
+    h.wait_until(|h| h.screen.text().contains("Subject: Re: The kettle"));
+    assert_eq!(h.screen.row(5), "The text of the message.");
+    h.keys("h");
+    assert_eq!(h.screen.row(5), "The text as HTML.");
+    assert!(h.screen.face_at(5, 5).italic);
+    h.keys("h");
+    assert_eq!(h.screen.row(5), "The text of the message.");
+}
+
+#[test]
+fn a_file_of_a_message_is_opened_and_saved() {
+    let mut h = harness(&["me@example.org"]);
+    inbox(&mut h);
+    h.keys("C-n C-n RET");
+    h.wait_until(|h| h.screen.text().contains("File: notes.txt"));
+    assert_eq!(h.screen.row(6), "File: notes.txt  (text/plain, 11 bytes)");
+    // The name of a file is a link: RET on it opens the file here.
+    h.keys("TAB TAB");
+    assert_eq!(h.screen.cursor(), Some((6, 6)));
+    h.keys("RET");
+    h.wait_until(|h| h.mode_line().contains("notes.txt"));
+    assert_eq!(h.screen.row(0), "The notes.");
+    h.keys("C-x k RET");
+    h.wait_until(|h| h.mode_line().contains("Mail-Message"));
+
+    // e saves the file of the line where it is asked to.
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path().display().to_string();
+    h.eval(&format!("(set-option! 'mail-save-directory {dir:?})"));
+    h.keys("e");
+    assert!(h.prompt().contains("Save the file as:"), "{}", h.prompt());
+    h.keys("RET");
+    h.wait_until(|h| h.echo() == format!("Saved {dir}/notes.txt."));
+    assert_eq!(
+        std::fs::read_to_string(format!("{dir}/notes.txt")).unwrap(),
+        "The notes.\n"
+    );
+    // A file that is there is asked about.
+    std::fs::write(format!("{dir}/notes.txt"), "mine").unwrap();
+    h.keys("e RET");
+    h.wait_until(|h| h.prompt().contains("Write over it?"));
+    h.keys("n");
+    assert_eq!(
+        std::fs::read_to_string(format!("{dir}/notes.txt")).unwrap(),
+        "mine"
+    );
+    h.keys("e RET");
+    h.wait_until(|h| h.prompt().contains("Write over it?"));
+    h.keys("y");
+    h.wait_until(|h| h.echo() == format!("Saved {dir}/notes.txt."));
+
+    // Away from the lines of the files, the file is asked for. The other
+    // file is one that the program of the tests does not have.
+    h.keys("M-<").keys("o");
+    assert!(h.prompt().contains("Open file:"), "{}", h.prompt());
+    h.type_text("1 report").keys("RET");
+    h.wait_until(|h| h.echo() == "Mail: The message has no such file.");
 }

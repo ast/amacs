@@ -5,7 +5,12 @@
 //! the trash and what was sent, a mailbox "Folders" that holds none and
 //! one in it. The account "broken@example.org" does not work. "messages"
 //! gives two at a time when it is asked for two; "message" gives the text
-//! of the message, and for the uid 3 a file with it.
+//! of the message, and for the uid 3 two files with it. The message with
+//! the uid 2 is HTML only, with a link and a picture, and the one with the
+//! uid 4 has its text both plain and as HTML. "attachment" writes the
+//! second file of the uid 3 where it is asked to, or into a directory for
+//! what is not kept. "search" finds the messages of the inbox that have
+//! the query in what they are about or in who they are from.
 //!
 //! "flag" and "move" are kept, so that what is listed after them shows
 //! them: the messages that are moved are gone from the inbox. To move the
@@ -167,7 +172,7 @@ fn written(params: &Value, uid: u64, draft: bool) -> Value {
         "seen": true, "flagged": false, "answered": false, "draft": draft,
         "message_id": format!("{uid}@example.org"),
         "references": params.get("references").cloned().unwrap_or(json!([])),
-        "text": params["text"], "html": false, "attachments": files,
+        "text": params["text"], "attachments": files,
     })
 }
 
@@ -254,6 +259,51 @@ fn main() {
                 Ok(json!({"messages": listed, "total": kept.len(), "more": false}))
             }
             "messages" => Ok(json!({"messages": [], "total": 0, "more": false})),
+            "search" => {
+                let query = params["query"].as_str().unwrap_or("").to_lowercase();
+                let count = params["count"].as_u64().unwrap_or(50) as usize;
+                let before = params["before"].as_u64().unwrap_or(u64::MAX);
+                let found: Vec<Value> = changes
+                    .there()
+                    .into_iter()
+                    .rev()
+                    .filter(|_| params["mailbox"] == "INBOX")
+                    .map(|uid| summary(uid, &changes))
+                    .filter(|message| {
+                        let about = message["subject"].as_str().unwrap_or("");
+                        let from = message["from"][0]["name"].as_str().unwrap_or("");
+                        format!("{about}\n{from}").to_lowercase().contains(&query)
+                    })
+                    .collect();
+                let listed: Vec<&Value> = found
+                    .iter()
+                    .filter(|message| message["uid"].as_u64().unwrap_or(0) < before)
+                    .collect();
+                Ok(json!({
+                    "messages": listed.iter().take(count).collect::<Vec<_>>(),
+                    "total": found.len(),
+                    "more": listed.len() > count,
+                }))
+            }
+            "attachment" if params["uid"] == 3 && params["index"] == 1 => {
+                let to = match params["to"].as_str() {
+                    Some(to) => std::path::PathBuf::from(to),
+                    None => {
+                        let dir =
+                            std::env::temp_dir().join(format!("fake-mail-{}", std::process::id()));
+                        std::fs::create_dir_all(&dir).expect("a directory can be made");
+                        dir.join("notes.txt")
+                    }
+                };
+                if params["to"].is_string() && params["replace"] != true && to.exists() {
+                    Err(format!("There is a file {} already.", to.display()))
+                } else {
+                    std::fs::write(&to, "The notes.\n")
+                        .map(|()| json!({"file": to.display().to_string()}))
+                        .map_err(|error| error.to_string())
+                }
+            }
+            "attachment" => Err("The message has no such file.".to_owned()),
             "send"
                 if params["to"]
                     .as_str()
@@ -330,15 +380,29 @@ fn main() {
                     let mut message = summary(uid, &changes);
                     message["text"] = json!(match uid {
                         5 => "Hello,\n\nWill you come for tea on Thursday?\n\nAda",
-                        1 => "",
+                        1 | 2 => "",
                         _ => "The text of the message.",
                     });
-                    message["html"] = json!(false);
+                    match uid {
+                        2 => {
+                            message["html"] = json!(
+                                "<h1>The kettle</h1><p>The kettle is <b>broken</b>. See \
+                                 <a href=\"https://example.org/kettle\">the page</a>.</p>\
+                                 <p><img src=\"cid:pic@example.org\" alt=\"kettle\"></p>"
+                            );
+                        }
+                        4 => message["html"] = json!("<p>The <i>text</i> as HTML.</p>"),
+                        _ => {}
+                    }
                     if uid == 3 {
                         message["file"] = json!("/tmp/fake-mail/3.eml");
                     }
                     message["attachments"] = if uid == 3 {
-                        json!([{"name": "report.pdf", "kind": "application/pdf", "size": 2048}])
+                        json!([
+                            {"name": "report.pdf", "kind": "application/pdf", "size": 2048},
+                            {"name": "notes.txt", "kind": "text/plain", "size": 11,
+                             "id": "notes@example.org"},
+                        ])
                     } else {
                         json!([])
                     };
