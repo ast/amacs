@@ -172,6 +172,7 @@ pub fn message(raw: &[u8], uid: u32, flags: Flags, received: i64) -> Option<Mess
     Some(Message {
         summary: summary_of(&root, uid, size, flags, received),
         text,
+        bcc: people(root.bcc()),
         html: (!html.trim().is_empty()).then_some(html),
         attachments,
         file: None,
@@ -251,6 +252,10 @@ mod tests {
     fn the_text_of_a_message_is_decoded() {
         let message = message(PLAIN.as_bytes(), 30, Flags::default(), 0).unwrap();
         assert_eq!(message.text, "Hej,\nkommer du på torsdag?");
+        assert!(message.bcc.is_empty());
+        let draft = format!("Bcc: Dee <dee@example.org>\r\n{PLAIN}");
+        let draft = super::message(draft.as_bytes(), 30, Flags::default(), 0).unwrap();
+        assert_eq!(draft.bcc[0].address, "dee@example.org");
         assert_eq!(message.html, None);
         assert!(message.attachments.is_empty());
     }

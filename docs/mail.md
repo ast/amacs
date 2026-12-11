@@ -42,6 +42,7 @@ of no server by itself:
 | `imap` | The host, the port, and how the connection is kept from others: `starttls`, `tls` (from the first byte, as on port 993) or `none` |
 | `smtp` | The same for the server that takes mail to send. An account without it can only read |
 | `save-sent` | `#f` for a server that puts what was sent with the sent mail itself. Without it the program does that, and with such a server the message would be there twice |
+| `signature` | Text that a message that you write ends with, after a line of two dashes: `(signature "My Name\nMy street 1")` |
 | `user` | The name to log in with, if it is not the address |
 | `secret` | The host that the password is kept under |
 | `certificate` | The SHA-256 of the server's certificate, for a server that made its own |
@@ -223,7 +224,8 @@ In a message that is being written:
 | `C-c C-c` | Send it |
 | `C-c C-d` | Keep it as a draft, in the mailbox for drafts |
 | `C-c C-a` | Ask for a file to send with it |
-| `C-c C-k` | Give it up |
+| `C-c C-k` | Give it up, after a question if something was written |
+| `TAB` | After `To`, `Cc` or `Bcc`: choose an address |
 
 ## Writing
 
@@ -245,6 +247,14 @@ Will you come?
   another of your accounts.
 - `To`, `Cc` and `Bcc` take addresses with commas between, with or without
   names. Who is after `Bcc` gets the message and is not named in it.
+- `TAB` in one of those lines asks for one of the people that the messages
+  which were listed since the editor started are from and to, and writes
+  the name and the address in the place of what was typed of it. Nothing
+  is kept of them between runs.
+- The text ends with the `signature` of the account, if it has one, under
+  the line `-- ` that mail has for that, which programs for mail know.
+- The names of the lines of the header have a colour of their own, and so
+  has the line that ends it.
 - A file is a line `Attach:` with its name. `C-c C-a` writes one; so can
   you, and deleting the line takes the file off.
 - An answer (`R`) is to who the message asks answers to go to, or else to
@@ -255,9 +265,9 @@ Will you come?
   If the other has files, it goes with the new one as a file itself, so
   that they are not lost.
 - A draft (`C-c C-d`) is kept on the server, in the mailbox for drafts,
-  and `E` on it there goes on with it. When that is sent, the draft goes
-  to the trash. Who was after `Bcc` and the files are not got back from a
-  draft.
+  and `E` on it there goes on with it, with who was after `Bcc` and with
+  its files, which are written out into the cache to go with it again.
+  When that is sent, the draft goes to the trash.
 - When the server does not take a message, the buffer stays as it is, to
   be sent again.
 
@@ -310,7 +320,8 @@ was written, or else when the server got it), `size`, `seen`, `flagged`,
 says), `message_id`, and `references`, the ids of the messages that it
 answers, the first of the talk first.
 
-A whole message has the same, and `text` (of its parts that are plain
+A whole message has the same, and `bcc` (of a draft, who it also goes
+to), `text` (of its parts that are plain
 text: empty for a message that is HTML only), `html` (the message as HTML,
 if it has such a part), `attachments` (`name`, `kind`, `size`, and `id` for
 a picture that the HTML names after `cid:`) and `file`, where it is in the

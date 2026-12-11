@@ -325,6 +325,10 @@ pub struct Message {
     /// The text of the message: of its parts that are plain text. Empty
     /// for a message that is HTML only.
     pub text: String,
+    /// Who it also went to without the others being told: only a
+    /// message that was not sent yet, a draft, still says so.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub bcc: Vec<Person>,
     /// The message as HTML, if it has a part that is.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub html: Option<String>,

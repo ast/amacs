@@ -49,7 +49,8 @@ byte, as on port 993) or none. smtp is the same for the server that takes
 mail to send, as (smtp \"127.0.0.1\" 1025 starttls): an account without
 it can only read. save-sent says whether a message that was sent is put
 into the mailbox for what was sent, which it is unless this is #f: for a
-server that does that itself, give (save-sent #f). user is the
+server that does that itself, give (save-sent #f). signature is text
+that a message that you write ends with, after a line of two dashes. user is the
 name to log in with, and the address if it is not there. secret is the host
 that the password is kept under: secret-get is asked for it with the
 address as the user, so with the password store the entry is
@@ -118,6 +119,10 @@ HTML at first. h in a message changes between the two.")
 (define %mail-rows '())
 ;; The list of messages that each buffer shows, by the buffer's name.
 (define %mail-lists (make-hash-table))
+;; The people that the messages which were listed are from and to, as a
+;; header has them, by their addresses in small letters: who an address
+;; can be chosen from when a message is written.
+(define %mail-people-known (make-hash-table))
 ;; Why the program is not running, if it stopped by itself.
 (define %mail-note #f)
 (define %mail-redraw-due #f)
@@ -295,6 +300,7 @@ HTML at first. h in a message changes between the two.")
          (account (json-ref data 'account))
          (mailbox (json-ref data 'mailbox))
          (count (length messages)))
+    (%mail-note-people! messages)
     (when (pair? messages)
       (let* ((newest (car messages))
              (who (%mail-people (json-ref newest 'from)))
@@ -536,6 +542,27 @@ HTML at first. h in a message changes between the two.")
                                       (string-append name " <" address ">")
                                       address))))])))
 
+(define (%mail-note-people! messages)
+  ;; Keeps who some messages are from and to, to choose an address from.
+  (for-each
+   (lambda (message)
+     (for-each
+      (lambda (key)
+        (for-each
+         (lambda (person)
+           (let ((address (json-ref person 'address "")))
+             ;; A name that is known is not lost to a later message that
+             ;; has the address alone.
+             (when (and (not (string-null? address))
+                        (or (%mail-get person 'name)
+                            (not (hash-table-contains? %mail-people-known
+                                                       (string-downcase address)))))
+               (hash-table-set! %mail-people-known (string-downcase address)
+                                (%mail-addresses (vector person))))))
+         (%mail-list (json-ref message key))))
+      '(from to cc)))
+   messages))
+
 (define (%mail-date seconds)
   (if (and (number? seconds) (> seconds 0))
       (format-time seconds "%Y-%m-%d %H:%M")
@@ -762,6 +789,7 @@ has."
          (if problem
              (%mail-report problem)
              (let ((messages (%mail-list (json-ref result 'messages))))
+               (%mail-note-people! messages)
                (%mail-list-set-messages!
                 view (if before (append (mail-list-messages view) messages) messages))
                (%mail-list-set-total! view (json-ref result 'total 0))
@@ -1347,8 +1375,9 @@ the directory of the mail-save-directory option."
   "Writing a message of mail: the header above the line that says where
 the text starts, and the text under it. C-c C-c sends the message, C-c C-d
 keeps it as a draft, C-c C-a asks for a file to send with it, and C-c C-k
-gives it up. Who it is from says which account sends it. A file is a line
-Attach: with its name in the header.")
+gives it up. TAB in a line that names people chooses an address. Who it
+is from says which account sends it. A file is a line Attach: with its
+name in the header.")
 
 ;; What each buffer of a message that is being written is, by its name: a
 ;; list of the buffer to go back to, the address of the account, and the
@@ -1383,10 +1412,20 @@ Attach: with its name in the header.")
    [(pair? (option 'mail-accounts)) (%mail-address (car (option 'mail-accounts)))]
    [else (error "Set the mail-accounts option to your mail accounts first.")]))
 
-(define (%mail-compose! address to cc subject text extra #:optional (files '()))
+(define (%mail-signed text account)
+  ;; The text of a message with the signature of the account at its end,
+  ;; after the line that mail has for that: two dashes and a space.
+  (let ((signature (%mail-account-ref account 'signature)))
+    (if (and (string? signature) (not (string-null? (string-trim signature))))
+        (string-append text "\n\n-- \n" (string-trim signature) "\n")
+        text)))
+
+(define (%mail-compose! address to cc subject text extra
+                        #:key (files '()) (bcc "") (sign #t))
   ;; Opens a buffer to write a message in, with what is known of it, and
   ;; puts point where the writing goes on: after To if nobody is named,
-  ;; else at the start of the text.
+  ;; else at the start of the text. The signature of the account is put
+  ;; at the end, unless the text has it already, as that of a draft has.
   (let* ((account (or (%mail-account-of address)
                       (error (string-append "There is no mail account " address "."))))
          (back (buffer-name))
@@ -1399,20 +1438,86 @@ Attach: with its name in the header.")
                   "From: " (%mail-from account) "\n"
                   "To: " to "\n"
                   "Cc: " cc "\n"
-                  "Bcc: \n"
+                  "Bcc: " bcc "\n"
                   "Subject: " subject "\n"
                   (apply string-append
                          (map (lambda (file) (string-append "Attach: " file "\n")) files))
                   %mail-separator "\n")))
     (switch-to-buffer name)
     (insert header)
-    (insert text)
+    (insert (if sign (%mail-signed text account) text))
     (enable-mode! 'mail-compose-mode)
-    (hash-table-set! %mail-composing name (list back address extra))
+    ;; What the buffer holds now is what was not written by the user: a
+    ;; message that is no more than this is given up without a question.
+    (hash-table-set! %mail-composing name (list back address extra (buffer-string)))
+    (%mail-compose-colours!)
     (goto-char (if (string-null? to)
                    (+ (string-length (string-append "From: " (%mail-from account) "\n")) 4)
                    (string-length header)))
     (message "C-c C-c sends the message, C-c C-d keeps it as a draft, C-c C-k gives it up.")))
+
+(define (%mail-compose-header-end)
+  ;; Where the line that ends the header starts, or #f if it is gone.
+  (let ((at (string-search (string-append "\n" (buffer-string))
+                           (string-append "\n" %mail-separator "\n"))))
+    at))
+
+(define (%mail-compose-colours!)
+  ;; Gives the header of the message of this buffer its colours: the name
+  ;; of each line, and the line that ends it.
+  (let ((end (%mail-compose-header-end)))
+    (clear-faces!)
+    (when end
+      (let loop ((lines (string-split (buffer-substring 0 end) "\n")) (at 0))
+        (when (pair? lines)
+          (let* ((line (car lines))
+                 (colon (string-search line ":")))
+            (when (and colon (> (string-length line) 0)
+                       (not (memv (string-ref line 0) '(#\space #\tab))))
+              (add-face! at (+ at colon 1) 'mail-header))
+            (loop (cdr lines) (+ at (string-length line) 1)))))
+      (add-face! end (+ end (string-length %mail-separator)) 'mail-note))))
+
+;; The colours follow what is typed.
+(add-hook! 'post-command-hook
+  (lambda ()
+    (when (hash-table-contains? %mail-composing (buffer-name))
+      (%mail-compose-colours!))))
+
+(define-command (mail-compose-tab)
+  "In a line of the header that names people, To, Cc or Bcc, choose one of
+the people that the listed messages are from and to, and write the address
+in the place of what is typed of it. In other lines, do what TAB does."
+  (let* ((end (%mail-compose-header-end))
+         (start (line-beginning-position))
+         (before (buffer-substring start (point)))
+         (colon (string-search before ":"))
+         (field (and colon (string-downcase (string-trim (substring before 0 colon))))))
+    (cond
+     [(and end (< (point) end) (member field '("to" "cc" "bcc")))
+      (let* ((people (sort (filter (lambda (person)
+                                     ;; Not oneself.
+                                     (not (find (lambda (account)
+                                                  (string-search (string-downcase person)
+                                                                 (string-downcase
+                                                                  (%mail-address account))))
+                                                (option 'mail-accounts))))
+                                   (hash-table-values %mail-people-known))
+                           string<?))
+             ;; What is typed of the address: what follows the last comma
+             ;; of the line, or its name.
+             (from (let loop ((at (string-length before)))
+                     (cond [(<= at (+ colon 1)) (+ colon 1)]
+                           [(char=? (string-ref before (- at 1)) #\,) at]
+                           [else (loop (- at 1))])))
+             (typed (substring before from (string-length before))))
+        (when (null? people)
+          (error "No addresses are known yet: they come from the messages that are listed."))
+        (let ((chosen (string-trim (completing-read "Address: " people 'mail-address))))
+          (unless (string-null? chosen)
+            (delete-region (+ start from) (point))
+            (insert " " chosen))))]
+     [else (call-command 'indent-for-tab-command)])))
 
 (define (%mail-compose-parts)
   ;; What the buffer of a message holds: a list of the header, as pairs of
@@ -1564,11 +1669,14 @@ with it."
               (message "The message is kept as a draft.")])))))
 
 (define-command (mail-compose-cancel)
-  "Give up the message that this buffer holds."
-  (unless (hash-table-contains? %mail-composing (buffer-name))
-    (error "This buffer is not a message of mail."))
-  (%mail-compose-leave! (buffer-name))
-  (message "The message was not sent."))
+  "Give up the message that this buffer holds. If something was written
+in it, that is asked about first."
+  (let ((pending (or (hash-table-ref %mail-composing (buffer-name) #f)
+                     (error "This buffer is not a message of mail."))))
+    (when (or (equal? (buffer-string) (cadddr pending))
+              (y-or-n? "Give up what you wrote in this message?"))
+      (%mail-compose-leave! (buffer-name))
+      (message "The message was not sent."))))
 
 (define-command (mail-compose-attach)
   "Ask for a file to send with the message, and name it in the header."
@@ -1691,7 +1799,27 @@ they are not lost."
          "To: " (%mail-addresses (json-ref mail 'to)) "\n\n"
          (%mail-text mail) "\n")
         (json-object)
-        (if (and file (pair? (%mail-list (json-ref mail 'attachments)))) (list file) '()))))))
+        #:files (if (and file (pair? (%mail-list (json-ref mail 'attachments))))
+                    (list file)
+                    '()))))))
+
+(define (%mail-fetch-files! view uid count use)
+  ;; Has the program write all the files of a message of a list out, into
+  ;; the place where fetched messages are kept, and calls `use` with their
+  ;; names. A file that cannot be written is left out, and said.
+  (let loop ((index 0) (files '()))
+    (if (>= index count)
+        (use (reverse files))
+        (%mail-request
+         "attachment"
+         (json-object 'account (mail-list-account view)
+                      'mailbox (json-ref (mail-list-mailbox view) 'id)
+                      'uid uid
+                      'index index)
+         (lambda (result problem)
+           (%mail-report problem)
+           (loop (+ index 1)
+                 (if problem files (cons (json-ref result 'file) files))))))))
 
 (define-command (mail-edit-draft)
   "Go on with the draft of the line: write it in a buffer again. When it
@@ -1705,19 +1833,28 @@ is sent, the draft goes to the trash."
       (error "This message is not a draft.")))
   (%mail-with-message
    (lambda (name view mail)
-     (%mail-compose! (mail-list-account view)
-                     (%mail-addresses (json-ref mail 'to))
-                     (%mail-addresses (json-ref mail 'cc))
-                     (json-ref mail 'subject "")
-                     (%mail-text mail)
-                     (json-object 'draft_of
-                                  (json-object 'mailbox (json-ref (mail-list-mailbox view) 'id)
-                                               'uid (json-ref mail 'uid)))))))
+     ;; Its files are written out first, to go with it again.
+     (%mail-fetch-files!
+      view (json-ref mail 'uid) (length (%mail-list (json-ref mail 'attachments)))
+      (lambda (files)
+        (%mail-compose! (mail-list-account view)
+                        (%mail-addresses (json-ref mail 'to))
+                        (%mail-addresses (json-ref mail 'cc))
+                        (json-ref mail 'subject "")
+                        (%mail-text mail)
+                        (json-object 'draft_of
+                                     (json-object 'mailbox (json-ref (mail-list-mailbox view) 'id)
+                                                  'uid (json-ref mail 'uid)))
+                        #:files files
+                        #:bcc (%mail-addresses (json-ref mail 'bcc))
+                        ;; The draft has the signature in its text.
+                        #:sign #f))))))
 
 (define-key 'mail-compose-mode "C-c C-c" 'mail-compose-send)
 (define-key 'mail-compose-mode "C-c C-d" 'mail-compose-draft)
 (define-key 'mail-compose-mode "C-c C-a" 'mail-compose-attach)
 (define-key 'mail-compose-mode "C-c C-k" 'mail-compose-cancel)
+(define-key 'mail-compose-mode "TAB" 'mail-compose-tab)
 
 ;; The keys are those of mu4e where it has one for the thing, and u for
 ;; not read, where mu4e has the key that is help here. n, p and q are as

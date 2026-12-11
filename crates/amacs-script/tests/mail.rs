@@ -415,6 +415,8 @@ fn what_the_server_does_not_take_leaves_the_message_to_try_again() {
     // A second one beside it has a name of its own, and giving one up
     // goes back to where it was started.
     h.keys("C-c C-k");
+    h.wait_until(|h| h.prompt().contains("Give up what you wrote"));
+    h.keys("y");
     assert_eq!(h.echo(), "The message was not sent.");
     assert!(h.mode_line().contains("*mail*"), "{}", h.mode_line());
     // Without the line that ends the header there is no telling them apart.
@@ -505,7 +507,8 @@ fn a_message_is_kept_as_a_draft_and_gone_on_with() {
     std::fs::write(&file, "notes").unwrap();
     let mut h = harness(&["me@example.org"]);
     start(&mut h);
-    h.keys("C").keys("C-n C-n C-n C-e").type_text("Later");
+    h.keys("C").keys("C-n C-n C-e").type_text("dee@example.org");
+    h.keys("C-n C-e").type_text("Later");
     h.keys("M->").type_text("Not done.");
     // A file to send with it is a line of the header.
     h.keys("C-c C-a")
@@ -523,7 +526,15 @@ fn a_message_is_kept_as_a_draft_and_gone_on_with() {
     h.keys("E");
     h.wait_until(|h| h.mode_line().contains("*mail: new message*"));
     assert_eq!(h.screen.row(4), "Subject: Later");
-    assert_eq!(h.screen.row(6), "Not done.");
+    // Who was hidden and the file are back, the file as one that the
+    // program wrote out.
+    assert_eq!(h.screen.row(3), "Bcc: dee@example.org");
+    assert!(
+        h.screen.row(5).starts_with("Attach: /") && h.screen.row(5).ends_with("/notes.txt"),
+        "{}",
+        h.screen.row(5)
+    );
+    assert_eq!(h.screen.row(7), "Not done.");
     h.keys("M-< C-n C-e")
         .type_text("ada@example.org")
         .keys("C-c C-c");
@@ -789,4 +800,80 @@ fn a_file_of_a_message_is_opened_and_saved() {
     assert!(h.prompt().contains("Open file:"), "{}", h.prompt());
     h.type_text("1 report").keys("RET");
     h.wait_until(|h| h.echo() == "Mail: The message has no such file.");
+}
+
+#[test]
+fn a_message_that_is_written_has_a_signature_and_colours() {
+    let mut h = harness(&[]);
+    let program = amacs_testkit::example_path("fake-mail");
+    h.eval(&format!(
+        "(begin (set-option! 'mail-accounts
+                  '(((address \"me@example.org\") (name \"Me\")
+                     (imap \"127.0.0.1\" 1143 starttls)
+                     (signature \"Me\nExample street 1\"))))
+                (set-option! 'mail-program '({:?})))",
+        program.display().to_string()
+    ));
+    start(&mut h);
+    h.keys("C");
+    h.wait_until(|h| h.mode_line().contains("*mail: new message*"));
+    assert_eq!(
+        rows(&h, 11)[5..],
+        [SEPARATOR, "", "", "--", "Me", "Example street 1"]
+    );
+    // The names of the lines of the header have their colour, and what
+    // is typed after them has not.
+    let named = h.screen.face_at(1, 0);
+    assert!(named.bold);
+    assert!(!h.screen.face_at(6, 0).bold);
+    h.type_text("ada@example.org");
+    assert!(h.screen.face_at(1, 1).bold && !h.screen.face_at(1, 6).bold);
+    // A line that is written in gets it too.
+    h.keys("C-e RET").type_text("Reply-To: x@example.org");
+    assert!(h.screen.face_at(2, 3).bold && !h.screen.face_at(2, 12).bold);
+
+    // What was written is asked about before it is given up.
+    h.keys("C-c C-k");
+    h.wait_until(|h| h.prompt().contains("Give up what you wrote"));
+    h.keys("n");
+    assert!(h.mode_line().contains("*mail: new message*"));
+    h.keys("C-c C-k");
+    h.wait_until(|h| h.prompt().contains("Give up what you wrote"));
+    h.keys("y");
+    h.wait_until(|h| h.echo() == "The message was not sent.");
+    // A message in which nothing was written is not.
+    h.keys("C");
+    h.wait_until(|h| h.mode_line().contains("*mail: new message*"));
+    h.keys("C-c C-k");
+    h.wait_until(|h| h.echo() == "The message was not sent.");
+}
+
+#[test]
+fn an_address_is_chosen_from_those_of_the_listed_messages() {
+    let mut h = harness(&["me@example.org"]);
+    inbox(&mut h);
+    h.keys("C");
+    h.wait_until(|h| h.mode_line().contains("*mail: new message*"));
+    // Point is after To: TAB asks, and what is typed narrows.
+    h.keys("TAB");
+    h.wait_until(|h| h.prompt().contains("Address:"));
+    h.type_text("lovel").keys("RET");
+    assert_eq!(h.screen.row(1), "To: Ada Lovelace <ada@example.org>");
+    // A second one, after a comma, in the place of what is typed of it.
+    h.type_text(", bro").keys("TAB");
+    h.wait_until(|h| h.prompt().contains("Address:"));
+    h.type_text("brook").keys("RET");
+    assert_eq!(
+        h.screen.row(1),
+        "To: Ada Lovelace <ada@example.org>, Brook <brook@example.org>"
+    );
+    // One's own address is not offered.
+    assert_eq!(
+        h.eval("(hash-table-contains? mail:%mail-people-known \"me@example.org\")"),
+        "#t"
+    );
+    // In the text TAB is what it is in any buffer.
+    h.keys("M->").keys("TAB");
+    assert_eq!(h.prompt(), "");
+    h.keys("C-c C-k y");
 }

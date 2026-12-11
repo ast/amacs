@@ -175,10 +175,9 @@ Reading and searching were tried with the Proton bridge by hand; marking,
 moving and sending only with the server of the tests. What follows, in
 this order:
 
-- Of writing: a signature, names of people to choose from when an address
-  is typed, the header in its own colours, a question before a message
-  that was changed is given up, and who was hidden and the files got back
-  from a draft.
+- Of writing: the people to choose an address from are those of the
+  messages that were listed since the editor started. Keeping them, or
+  asking a program for contacts, is not there.
 - Pictures of a message in its buffer, where the frame draws pictures.
   Threads over mailboxes, so that your answers are in them. A search of
   all accounts at once.

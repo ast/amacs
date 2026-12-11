@@ -20,7 +20,8 @@
 //! "send" puts the message into the mailbox "Sent" and "draft" into
 //! "Drafts", where they are listed and shown as they were given, the files
 //! by their names; a message to an address with "refused" in it is not
-//! taken. The message that one answers is marked as answered.
+//! taken. The message that one answers is marked as answered. A draft
+//! gives who was hidden back, and "attachment" writes its files out.
 
 use std::collections::HashMap;
 use std::io::{self, BufRead, Write};
@@ -167,7 +168,7 @@ fn written(params: &Value, uid: u64, draft: bool) -> Value {
         .collect();
     json!({
         "uid": uid, "subject": params["subject"], "from": people("from"),
-        "to": people("to"), "cc": people("cc"),
+        "to": people("to"), "cc": people("cc"), "bcc": people("bcc"),
         "date": 1_767_355_200u64 + 10 * 86_400, "size": 100,
         "seen": true, "flagged": false, "answered": false, "draft": draft,
         "message_id": format!("{uid}@example.org"),
@@ -303,6 +304,23 @@ fn main() {
                         .map_err(|error| error.to_string())
                 }
             }
+            // A file of a draft is written out with what its name says.
+            "attachment" if params["mailbox"] == "Drafts" => changes
+                .drafts
+                .iter()
+                .find(|draft| draft["uid"] == params["uid"])
+                .and_then(|draft| {
+                    draft["attachments"][params["index"].as_u64()? as usize]["name"].as_str()
+                })
+                .map(|name| {
+                    let dir =
+                        std::env::temp_dir().join(format!("fake-mail-{}", std::process::id()));
+                    std::fs::create_dir_all(&dir).expect("a directory can be made");
+                    let to = dir.join(name);
+                    std::fs::write(&to, format!("kept: {name}\n")).expect("a file can be made");
+                    json!({"file": to.display().to_string()})
+                })
+                .ok_or_else(|| "The message has no such file.".to_owned()),
             "attachment" => Err("The message has no such file.".to_owned()),
             "send"
                 if params["to"]
