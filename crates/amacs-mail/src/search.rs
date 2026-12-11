@@ -22,7 +22,7 @@ fn as_sent(text: &str) -> String {
 }
 
 /// One thing that a query asks: a key, and for most the text to find.
-fn term(key: Option<&str>, value: &str) -> Result<Option<String>, String> {
+fn term(key: Option<&str>, value: &str, literal: bool) -> Result<Option<String>, String> {
     // A string between quotes, in which a quote and a backslash have a
     // backslash before them. What could end the command is left out: the
     // query comes from outside.
@@ -45,11 +45,16 @@ fn term(key: Option<&str>, value: &str) -> Result<Option<String>, String> {
             // message as it was sent and not in what it says. So the
             // text is also looked for as most messages are sent: with
             // the bytes of such letters in hex after an equals sign.
-            format!(
-                "OR {} {}",
-                quoted(name, value),
-                quoted(name, &as_sent(value))
-            )
+            // The rules of IMAP have only ASCII between quotes. Other
+            // letters go as a count of bytes and then the bytes, which a
+            // server that has LITERAL+ takes without being asked first.
+            let written = if literal {
+                let value: String = value.chars().filter(|c| !c.is_control()).collect();
+                format!("{name} {{{}+}}\r\n{value}", value.len())
+            } else {
+                quoted(name, value)
+            };
+            format!("OR {written} {}", quoted(name, &as_sent(value)))
         }
     };
     if value.is_empty() {
@@ -120,11 +125,14 @@ fn words(query: &str) -> Vec<(Option<&'static str>, String)> {
 }
 
 /// The keys of a SEARCH command for a query, or a sentence on why the
-/// query asks nothing.
-pub fn criteria(query: &str) -> Result<String, String> {
+/// query asks nothing. With `literal`, text with other letters than those
+/// of ASCII is written as a server with LITERAL+ takes it (RFC 7888);
+/// without, between quotes, which some servers take and the rules do not
+/// have.
+pub fn criteria(query: &str, literal: bool) -> Result<String, String> {
     let mut terms = Vec::new();
     for (key, value) in words(query) {
-        terms.extend(term(key, &value)?);
+        terms.extend(term(key, &value, literal)?);
     }
     if terms.is_empty() {
         return Err("Write what to search for.".to_owned());
@@ -145,13 +153,13 @@ mod tests {
 
     #[test]
     fn words_are_looked_for_in_the_whole_message() {
-        assert_eq!(criteria("tea").unwrap(), "TEXT \"tea\"");
+        assert_eq!(criteria("tea", false).unwrap(), "TEXT \"tea\"");
         assert_eq!(
-            criteria("  tea  thursday ").unwrap(),
+            criteria("  tea  thursday ", false).unwrap(),
             "TEXT \"tea\" TEXT \"thursday\""
         );
         assert_eq!(
-            criteria("\"tea on thursday\" ada").unwrap(),
+            criteria("\"tea on thursday\" ada", false).unwrap(),
             "TEXT \"tea on thursday\" TEXT \"ada\""
         );
     }
@@ -159,24 +167,30 @@ mod tests {
     #[test]
     fn a_name_before_a_colon_says_where_to_look() {
         assert_eq!(
-            criteria("from:ada subject:\"the kettle\" To:me is:unread").unwrap(),
+            criteria("from:ada subject:\"the kettle\" To:me is:unread", false).unwrap(),
             "FROM \"ada\" SUBJECT \"the kettle\" TO \"me\" UNSEEN"
         );
-        assert_eq!(criteria("is:starred").unwrap(), "FLAGGED");
+        assert_eq!(criteria("is:starred", false).unwrap(), "FLAGGED");
         // A colon after another word is part of what is looked for.
         assert_eq!(
-            criteria("re:tea 10:30").unwrap(),
+            criteria("re:tea 10:30", false).unwrap(),
             "TEXT \"re:tea\" TEXT \"10:30\""
         );
-        assert_eq!(criteria("subject:re:tea").unwrap(), "SUBJECT \"re:tea\"");
-        assert!(criteria("is:new").unwrap_err().contains("“new”"));
+        assert_eq!(
+            criteria("subject:re:tea", false).unwrap(),
+            "SUBJECT \"re:tea\""
+        );
+        assert!(criteria("is:new", false).unwrap_err().contains("“new”"));
     }
 
     #[test]
     fn nothing_to_look_for_is_said() {
-        assert_eq!(criteria("  ").unwrap_err(), "Write what to search for.");
         assert_eq!(
-            criteria("from: \"\"").unwrap_err(),
+            criteria("  ", false).unwrap_err(),
+            "Write what to search for."
+        );
+        assert_eq!(
+            criteria("from: \"\"", false).unwrap_err(),
             "Write what to search for."
         );
     }
@@ -184,16 +198,23 @@ mod tests {
     #[test]
     fn a_query_cannot_end_the_command() {
         assert_eq!(
-            criteria("a\\b\r\nx LOGOUT").unwrap(),
+            criteria("a\\b\r\nx LOGOUT", false).unwrap(),
             "TEXT \"a\\\\b\" TEXT \"x\" TEXT \"LOGOUT\""
         );
         // A quote that is not closed takes the rest.
-        assert_eq!(criteria("\"a b").unwrap(), "TEXT \"a b\"");
+        assert_eq!(criteria("\"a b", false).unwrap(), "TEXT \"a b\"");
         // Other letters are also looked for as they are sent.
         assert_eq!(
-            criteria("på torsdag").unwrap(),
+            criteria("på torsdag", false).unwrap(),
             "CHARSET UTF-8 OR TEXT \"på\" TEXT \"p=C3=A5\" TEXT \"torsdag\""
         );
+        // To a server that takes bytes without being asked, they go as a
+        // count and the bytes, not between quotes.
+        assert_eq!(
+            criteria("på torsdag", true).unwrap(),
+            "CHARSET UTF-8 OR TEXT {3+}\r\npå TEXT \"p=C3=A5\" TEXT \"torsdag\""
+        );
+        assert_eq!(criteria("tea", true).unwrap(), "TEXT \"tea\"");
         assert_eq!(as_sent("a=ö"), "a=3D=C3=B6");
     }
 }

@@ -85,7 +85,8 @@ marked as read on the server, which it is unless this is `#f`.
 `mail-notify` and `mail-notify-program`: whether and with what mail that
 comes is shown by the desktop, `notify-send` unless changed. `mail-page`:
 how many messages a list gets at a time, 50. `mail-threads`: whether a list
-shows answers under their messages, which it does unless this is `#f`.
+shows answers under their messages, which it does unless this is `#f`,
+and `mail-threads-sent`: whether your own answers are among them.
 `mail-prefer-html`: whether a message that has its text both plain and as
 HTML is shown as HTML at first, which it is not unless this is `#t`.
 `mail-save-directory`: where `e` suggests to save a file, `~/Downloads`.
@@ -130,6 +131,7 @@ In the list of mailboxes, `*mail*`:
 | `RET` | Show the messages of the mailbox of the line |
 | `j` | Show the messages of a mailbox that is asked for |
 | `s` | Search the mailbox of the line, or else all the mail of the account |
+| `/` | Search all accounts |
 | `g` | Ask the servers for the mailboxes again |
 | `C` | Write a new message |
 | `n`, `p`, `q` | The next line, the one before, leave |
@@ -143,6 +145,7 @@ In a list of messages:
 | `g` | Ask the server for the newest messages again |
 | `j` | Go to a mailbox of the account that is asked for |
 | `s` | Search the mailbox |
+| `/` | Search all accounts |
 | `P` | Show answers under their messages, or in the order in which they came |
 | `C` | Write a new message |
 | `R`, `W` | Answer the message; answer all that it went to |
@@ -172,6 +175,7 @@ In a message:
 | `RET`, a click | Open the link or the file at point, or under the pointer |
 | `o`, `e` | Open a file that came with the message; save it |
 | `s` | Search the mailbox of the message |
+| `/` | Search all accounts |
 
 A message that is shown is marked as read.
 
@@ -185,13 +189,24 @@ which the messages came, which is the `mail-threads` option.
 Threads are made here, of what each message says that it answers
 (`References` and `In-Reply-To`), and of the messages that the list has:
 a server need not know of threads, and the bridge of Proton does not. So
-an answer whose message is in another mailbox, as your own answers are,
-or is further back than the list goes, is not under it. A mailbox that
-has all the mail, as `All Mail` of Proton, has what you sent too, so its
-threads are whole. Answers to a
-message that is not in the list are together, under the oldest of them.
+an answer whose message is further back than the list goes is not under
+it. Answers to a message that is not in the list are together, under the
+oldest of them.
+
+Your own answers are in the mailbox for sent mail, so a list of another
+mailbox also asks for the newest messages of that one, and shows those
+that are of a talk of the listed messages, in their threads. Such a line
+is a message as the others: the keys act on it in its own mailbox. `>`
+gets earlier ones of both. The `mail-threads-sent` option set to `#f`
+stops this. The mailboxes for sent mail, drafts, trash, spam and all the
+mail are listed alone, and so is what a search found.
 
 ## Searching
+
+`/` asks for words and searches all your accounts at once: in each the
+mailbox with all its mail, or its inbox if the server has no such mailbox.
+What is found is one list, the newest first, and a key for a line acts on
+that message in its account. What follows is the same for both searches.
 
 `s` asks for words and lists the messages of one mailbox that have them,
 the newest first, in a buffer of its own that works as any list of
@@ -392,7 +407,9 @@ Some finer points of what `amacs-mail` does:
   word, `FROM`, `TO`, `CC`, `SUBJECT` and `BODY` after those names, and
   `UNSEEN`, `SEEN`, `FLAGGED` and `ANSWERED`. The words go between quotes,
   without what could end the command; with other letters than those of
-  ASCII the command says `CHARSET UTF-8`.
+  ASCII the command says `CHARSET UTF-8`, and such a word goes as a count
+  of bytes and the bytes to a server that takes that without being asked
+  (`LITERAL+`), which the rules want, and between quotes to another.
 - The name of a file that came with a message is made safe when the
   message is read (`parse.rs`): no `/`, no `\`, no control characters and
   no dot at the start. The editor names the place of a file to save, whole.

@@ -19,8 +19,9 @@
 ;;; r, d and S move them to the archive, the trash and the spam, and m to
 ;;; a mailbox that is asked for: the message of the line, or those of the
 ;;; region. The program waits for new mail and tells of it. A list shows
-;;; the answers to a message under it, and s lists the messages of a
-;;; mailbox that have some words. A message that is HTML only is laid out
+;;; the answers to a message under it, yours from the mailbox of sent
+;;; mail among them, and s lists the messages of a mailbox that have some
+;;; words, / those of all accounts. A message that is HTML only is laid out
 ;;; as the entries of feeds are; o opens a file that came with a message
 ;;; and e saves it.
 ;;;
@@ -94,6 +95,12 @@ adds.")
 newest talk first. If not, the messages are in the order in which they
 came, the newest first. P in a list changes it.")
 
+(define-option 'mail-threads-sent #t
+  "Whether your answers are shown in the threads of a mailbox: the messages
+of the mailbox for sent mail that are of a talk of the listed messages.
+Without them a thread has only what others wrote, where the server keeps
+what you sent in a mailbox of its own.")
+
 (define-option 'mail-prefer-html #f
   "Whether a message that has its text both plain and as HTML is shown as
 HTML at first. h in a message changes between the two.")
@@ -133,8 +140,8 @@ never fetched, so who sent the message does not learn that it was read.")
 (define %mail-rows '())
 ;; The list of messages that each buffer shows, by the buffer's name.
 (define %mail-lists (make-hash-table))
-;; The uids of the messages of each list as its buffer has them, line by
-;; line, by the name of the buffer.
+;; What names the message of each line of each list, as its buffer has
+;; them, by the name of the buffer.
 (define %mail-drawn-uids (make-hash-table))
 ;; The people that the messages which were listed are from and to, as a
 ;; header has them, by their addresses in small letters: who an address
@@ -151,7 +158,8 @@ never fetched, so who sent the message does not learn that it was read.")
 
 (define %mail-buffer "*mail*")
 (define %mail-message-buffer "*mail message*")
-;; The buffer of the list that the shown message is of, and its uid.
+;; The buffer of the list that the shown message is of, and what names
+;; the message among those of all mailboxes (%mail-key).
 (define %mail-shown #f)
 ;; The shown message, as the program gave it.
 (define %mail-shown-message #f)
@@ -164,20 +172,70 @@ never fetched, so who sent the message does not learn that it was read.")
 ;; not put into the next.
 (define %mail-drawn 0)
 
-;; A list of messages: of which mailbox, the messages, the newest first,
-;; how many the mailbox has, and whether there are earlier ones. A list of
-;; what a search found has the words that were searched for, and for its
-;; total how many were found.
+;; A place that a list has messages from: a mailbox of an account, how
+;; many messages it has or how many were found in it, and whether there
+;; are earlier ones. `related` is #t for a mailbox whose messages are only
+;; shown where they are of a talk of the others: the one for sent mail.
+(define-record-type <mail-source>
+  (%make-mail-source account mailbox related more total loading)
+  mail-source?
+  (account mail-source-account)
+  (mailbox mail-source-mailbox)
+  (related mail-source-related?)
+  (more mail-source-more? %mail-source-set-more!)
+  (total mail-source-total %mail-source-set-total!)
+  (loading mail-source-loading? %mail-source-set-loading!))
+
+;; A list of messages: the mailbox that it is of, the messages, the newest
+;; first, and the places that they are from, which is that mailbox and
+;; can be more. A list of what a search found has the words that were
+;; searched for. Each message says where it is from, with the keys
+;; `account` and `mailbox` (the id), so that a list can hold those of
+;; several mailboxes.
 (define-record-type <mail-list>
-  (%make-mail-list account mailbox query messages total more loading)
+  (%make-mail-list account mailbox query messages sources)
   mail-list?
   (account mail-list-account)
   (mailbox mail-list-mailbox)
   (query mail-list-query)
   (messages mail-list-messages %mail-list-set-messages!)
-  (total mail-list-total %mail-list-set-total!)
-  (more mail-list-more? %mail-list-set-more!)
-  (loading mail-list-loading? %mail-list-set-loading!))
+  (sources mail-list-sources))
+
+(define (%mail-main-sources view)
+  (filter (lambda (source) (not (mail-source-related? source))) (mail-list-sources view)))
+
+(define (%mail-list-total view)
+  ;; How many messages the mailboxes of a list have, or how many were
+  ;; found.
+  (apply + (map mail-source-total (%mail-main-sources view))))
+
+(define (%mail-list-more? view)
+  ;; Whether a mailbox of a list has earlier messages than the listed.
+  (and (find mail-source-more? (%mail-main-sources view)) #t))
+
+(define (%mail-list-loading? view)
+  (and (find mail-source-loading? (mail-list-sources view)) #t))
+
+(define (%mail-tagged message address id related)
+  ;; A message with where it is from.
+  (append (list (cons 'account address) (cons 'mailbox id))
+          (if related (list (cons 'related #t)) '())
+          message))
+
+(define (%mail-key message)
+  ;; What names a message among those of all mailboxes: a uid is a name
+  ;; in one mailbox only.
+  (let ((address (json-ref message 'account #f)))
+    (if address
+        (string-append address "\x0;" (json-ref message 'mailbox "") "\x0;"
+                       (number->string (json-ref message 'uid)))
+        (json-ref message 'uid))))
+
+(define (%mail-main-messages view)
+  ;; The messages of a list without those that are only there for the
+  ;; threads.
+  (filter (lambda (message) (not (json-ref message 'related #f)))
+          (mail-list-messages view)))
 
 (define (%mail-get object key)
   ;; The value of a key, with #f for one that is not there or is null.
@@ -353,21 +411,27 @@ never fetched, so who sent the message does not learn that it was read.")
                                                what))))))))
       (for-each
        (lambda (name)
-         (let ((view (hash-table-ref %mail-lists name #f)))
-           (when (and view
-                      (not (mail-list-query view))
-                      (equal? (mail-list-account view) account)
-                      (equal? (json-ref (mail-list-mailbox view) 'id) mailbox))
+         (let* ((view (hash-table-ref %mail-lists name #f))
+                (source (and view
+                             (not (mail-list-query view))
+                             (find (lambda (source)
+                                     (and (equal? (mail-source-account source) account)
+                                          (equal? (json-ref (mail-source-mailbox source) 'id)
+                                                  mailbox)))
+                                   (%mail-main-sources view)))))
+           (when source
              ;; The new ones before those that are there, each once.
-             (let ((known (map (lambda (message) (json-ref message 'uid))
-                               (mail-list-messages view))))
+             (let ((known (map %mail-key (mail-list-messages view)))
+                   (new (map (lambda (message) (%mail-tagged message account mailbox #f))
+                             messages)))
                (%mail-list-set-messages!
                 view
-                (append (filter (lambda (message)
-                                  (not (member (json-ref message 'uid) known)))
-                                messages)
-                        (mail-list-messages view)))
-               (%mail-list-set-total! view (+ (mail-list-total view) count))))))
+                (%mail-merged view
+                              (append (filter (lambda (message)
+                                                (not (member (%mail-key message) known)))
+                                              new)
+                                      (mail-list-messages view))))
+               (%mail-source-set-total! source (+ (mail-source-total source) count))))))
        (hash-table-keys %mail-lists))
       (%mail-changed!))))
 
@@ -707,6 +771,7 @@ never fetched, so who sent the message does not learn that it was read.")
         (starts (make-hash-table))
         (above (make-hash-table))
         (under (make-hash-table)))
+    (define (key message) (%mail-key message))
     (define (uid message) (json-ref message 'uid))
     (define (date message) (json-ref message 'date 0))
     (define (in? message other)
@@ -714,17 +779,17 @@ never fetched, so who sent the message does not learn that it was read.")
       ;; cannot go under `other`.
       (let loop ((at other) (steps 0))
         (cond [(not at) #f]
-              [(equal? (uid at) (uid message)) #t]
+              [(equal? (key at) (key message)) #t]
               [(> steps 1000) #t]
-              [else (loop (hash-table-ref above (uid at) #f) (+ steps 1))])))
+              [else (loop (hash-table-ref above (key at) #f) (+ steps 1))])))
     (define (newest message)
       (fold (lambda (child most) (max most (newest child)))
             (date message)
-            (hash-table-ref under (uid message) '())))
+            (hash-table-ref under (key message) '())))
     (define (walk message depth)
       (cons (cons depth message)
             (append-map (lambda (child) (walk child (+ depth 1)))
-                        (reverse (hash-table-ref under (uid message) '())))))
+                        (reverse (hash-table-ref under (key message) '())))))
     (let ((oldest-first
            (sort messages
                  (lambda (a b)
@@ -752,23 +817,57 @@ never fetched, so who sent the message does not learn that it was read.")
                           (or (hash-table-ref starts (car talk) #f)
                               (begin (hash-table-set! starts (car talk) message) #f))))))
            (when parent
-             (hash-table-set! above (uid message) parent)
-             (hash-table-set! under (uid parent)
-                              (cons message (hash-table-ref under (uid parent) '()))))))
+             (hash-table-set! above (key message) parent)
+             (hash-table-set! under (key parent)
+                              (cons message (hash-table-ref under (key parent) '()))))))
        oldest-first)
       (append-map
        (lambda (root) (walk (cdr root) 0))
        (sort (map (lambda (message) (cons (newest message) message))
-                  (filter (lambda (message) (not (hash-table-contains? above (uid message))))
+                  (filter (lambda (message) (not (hash-table-contains? above (key message))))
                           messages))
              (lambda (a b) (> (car a) (car b))))))))
+
+(define (%mail-related-in all main)
+  ;; Of the messages that are only there for the threads, those that are
+  ;; of a talk of the others: that answer one of them, that one of them
+  ;; answers, or that answer what one of them answers. One that is among
+  ;; the others too, in a mailbox with all the mail, is left out.
+  (let ((ids (make-hash-table))
+        (named (make-hash-table)))
+    (for-each
+     (lambda (message)
+       (let ((id (%mail-get message 'message_id)))
+         (when id (hash-table-set! ids id #t)))
+       (for-each (lambda (other) (hash-table-set! named other #t))
+                 (%mail-list (json-ref message 'references))))
+     main)
+    (filter
+     (lambda (message)
+       (let ((id (or (%mail-get message 'message_id) "")))
+         (and (json-ref message 'related #f)
+              (not (hash-table-contains? ids id))
+              (or (hash-table-contains? named id)
+                  (find (lambda (other)
+                          (or (hash-table-contains? ids other)
+                              (hash-table-contains? named other)))
+                        (%mail-list (json-ref message 'references)))))))
+     all)))
 
 (define (%mail-list-rows view)
   ;; What each line of a list is, from the first: a pair of how deep the
   ;; message is in its thread, and the message.
-  (if (option 'mail-threads)
-      (%mail-threaded (mail-list-messages view))
-      (map (lambda (message) (cons 0 message)) (mail-list-messages view))))
+  (let ((main (%mail-main-messages view)))
+    (if (option 'mail-threads)
+        (%mail-threaded (append main (%mail-related-in (mail-list-messages view) main)))
+        (map (lambda (message) (cons 0 message)) main))))
+
+(define (%mail-merged view messages)
+  ;; The messages of a list in its order: as the server gave them, or,
+  ;; when they are of several mailboxes, the newest first.
+  (if (> (length (%mail-main-sources view)) 1)
+      (sort messages (lambda (a b) (> (json-ref a 'date 0) (json-ref b 'date 0))))
+      messages))
 
 (define (%mail-shown-messages view)
   ;; The messages of a list in the order of its lines.
@@ -804,15 +903,18 @@ never fetched, so who sent the message does not learn that it was read.")
            (builder 'emit "\n" #f)))
        (%mail-list-rows view))
       (builder 'emit
-               (cond [(mail-list-loading? view)
+               (cond [(%mail-list-loading? view)
                       (if (mail-list-query view) "Searching…" "Getting the messages…")]
-                     [(and (null? (mail-list-messages view)) (mail-list-query view))
-                      (string-append "No message of this mailbox has “" (mail-list-query view) "”.")]
-                     [(null? (mail-list-messages view)) "There are no messages here."]
-                     [(mail-list-more? view)
+                     [(and (null? (%mail-main-messages view)) (mail-list-query view))
+                      (string-append (if (> (length (%mail-main-sources view)) 1)
+                                         "No message of your accounts has “"
+                                         "No message of this mailbox has “")
+                                     (mail-list-query view) "”.")]
+                     [(null? (%mail-main-messages view)) "There are no messages here."]
+                     [(%mail-list-more? view)
                       (string-append "There are earlier messages: > shows more. "
-                                     (number->string (length (mail-list-messages view)))
-                                     " of " (number->string (mail-list-total view)) ".")]
+                                     (number->string (length (%mail-main-messages view)))
+                                     " of " (number->string (%mail-list-total view)) ".")]
                      [else ""])
                'mail-note)
       (with-current-buffer name
@@ -820,7 +922,7 @@ never fetched, so who sent the message does not learn that it was read.")
         ;; that comes is put above it, and a command for the line must
         ;; not be for another message then.
         (let* ((old (hash-table-ref %mail-drawn-uids name '()))
-               (new (%mail-uids (%mail-shown-messages view)))
+               (new (map %mail-key (%mail-shown-messages view)))
                (line-of (lambda (position)
                           (let* ((row (- (line-number-at-pos position) 1))
                                  (uid (and (< row (length old)) (list-ref old row)))
@@ -860,7 +962,7 @@ message of the line, or for those of the region, and are the keys of mu4e:
 r moves to the archive, d to the trash, S to the spam, and m to a mailbox
 that is asked for. An answer is under the message that it answers, after
 a mark; P changes whether that is so. s lists the messages of the mailbox
-that have some words.")
+that have some words, and / those of all accounts.")
 
 (define-major-mode mail-message-mode special-mode "Mail-Message"
   "Major mode of one message of mail: who it is from and to, and what it
@@ -918,33 +1020,73 @@ has."
   (string-append "*mail: " address " / " (%mail-mailbox-label mailbox)
                  (if query (string-append ": " query) "") "*"))
 
-(define (%mail-load! name before)
-  ;; Asks for messages of the list of a buffer: the newest, or those
-  ;; before a uid, which are added after the ones that are there.
+(define (%mail-load! name more? #:optional (wanted? (lambda (source) #t)))
+  ;; Asks for messages of the list of a buffer, from each place that it
+  ;; has them from, or from those that `wanted?` says: the newest, or with
+  ;; `more?` those before the ones that are there, which are added after
+  ;; them.
   (let ((view (hash-table-ref %mail-lists name #f)))
-    (when (and view (not (mail-list-loading? view)))
+    (when (and view (not (%mail-list-loading? view)))
       (unless %mail-process (error "Mail is not running. Use M-x mail."))
-      (%mail-list-set-loading! view #t)
-      (%mail-request
-       (if (mail-list-query view) "search" "messages")
-       (apply json-object
-              'account (mail-list-account view)
-              'mailbox (json-ref (mail-list-mailbox view) 'id)
-              'count (option 'mail-page)
-              (append (if (mail-list-query view) (list 'query (mail-list-query view)) '())
-                      (if before (list 'before before) '())))
-       (lambda (result problem)
-         (%mail-list-set-loading! view #f)
-         (if problem
-             (%mail-report problem)
-             (let ((messages (%mail-list (json-ref result 'messages))))
-               (%mail-note-people! messages)
-               (%mail-list-set-messages!
-                view (if before (append (mail-list-messages view) messages) messages))
-               (%mail-list-set-total! view (json-ref result 'total 0))
-               (%mail-list-set-more! view (eq? (json-ref result 'more) #t))))
-         (%mail-changed!)))
+      (for-each
+       (lambda (source)
+         (let* ((address (mail-source-account source))
+                (id (json-ref (mail-source-mailbox source) 'id))
+                (related (mail-source-related? source))
+                (of-source? (lambda (message)
+                              (and (equal? (json-ref message 'account #f) address)
+                                   (equal? (json-ref message 'mailbox #f) id))))
+                ;; Before the earliest that is here, which the lowest
+                ;; uid is.
+                (before (and more?
+                             (let ((uids (%mail-uids (filter of-source?
+                                                             (mail-list-messages view)))))
+                               (and (pair? uids) (apply min uids))))))
+           (when (and (wanted? source)
+                      (or (not more?) (and before (mail-source-more? source))))
+             (%mail-source-set-loading! source #t)
+             (%mail-request
+              (if (mail-list-query view) "search" "messages")
+              (apply json-object
+                     'account address
+                     'mailbox id
+                     'count (option 'mail-page)
+                     (append (if (mail-list-query view) (list 'query (mail-list-query view)) '())
+                             (if before (list 'before before) '())))
+              (lambda (result problem)
+                (%mail-source-set-loading! source #f)
+                (if problem
+                    (%mail-report problem)
+                    (let ((messages (map (lambda (message)
+                                           (%mail-tagged message address id related))
+                                         (%mail-list (json-ref result 'messages)))))
+                      (%mail-note-people! messages)
+                      (%mail-list-set-messages!
+                       view
+                       (%mail-merged
+                        view
+                        (append (if more?
+                                    (mail-list-messages view)
+                                    (filter (lambda (message) (not (of-source? message)))
+                                            (mail-list-messages view)))
+                                messages)))
+                      (%mail-source-set-total! source (json-ref result 'total 0))
+                      (%mail-source-set-more! source (eq? (json-ref result 'more) #t))))
+                (%mail-changed!))))))
+       (mail-list-sources view))
       (%mail-changed!))))
+
+(define (%mail-load-sent! address)
+  ;; Asks for what an account sent again, for the lists that have it in
+  ;; their threads: a message was sent.
+  (when %mail-process
+    (for-each
+     (lambda (name)
+       (%mail-load! name #f
+                    (lambda (source)
+                      (and (mail-source-related? source)
+                           (equal? (mail-source-account source) address)))))
+     (hash-table-keys %mail-lists))))
 
 (define-command (mail-open-mailbox)
   "Show the messages of the mailbox of the line."
@@ -952,6 +1094,20 @@ has."
     (let ((what (and (< row (length %mail-rows)) (list-ref %mail-rows row))))
       (unless what (error "There is no mailbox on this line."))
       (%mail-open-list! (car what) (cdr what)))))
+
+(define (%mail-sources address mailbox query)
+  ;; The places that the list of a mailbox has its messages from: the
+  ;; mailbox, and for the threads the one for sent mail, unless the mailbox
+  ;; is one that has what was sent or that no answers are looked for in.
+  (cons (%make-mail-source address mailbox #f #f 0 #f)
+        (let ((sent (and (not query)
+                         (option 'mail-threads-sent)
+                         (not (member (%mail-get mailbox 'role)
+                                      '("sent" "drafts" "all" "trash" "junk")))
+                         (guard (e (#t #f)) (%mail-mailbox-of-role address "sent")))))
+          (if (and sent (not (equal? (json-ref sent 'id) (json-ref mailbox 'id))))
+              (list (%make-mail-source address sent #t #f 0 #f))
+              '()))))
 
 (define (%mail-open-list! address mailbox #:optional (query #f))
   ;; Shows the messages of a mailbox of an account, in its buffer: all,
@@ -964,7 +1120,8 @@ has."
       (unless (and old (equal? (json-ref (mail-list-mailbox old) 'id)
                                (json-ref mailbox 'id)))
         (hash-table-set! %mail-lists name
-                         (%make-mail-list address mailbox query '() 0 #f #f))))
+                         (%make-mail-list address mailbox query '()
+                                          (%mail-sources address mailbox query)))))
     (switch-to-buffer name)
     (unless (eq? (major-mode) 'mail-list-mode) (mail-list-mode))
     (%mail-load! name #f)))
@@ -980,12 +1137,10 @@ has."
 
 (define-command (mail-list-more)
   "List earlier messages of the mailbox, after the ones that are there."
-  (let* ((view (%mail-current-list))
-         (messages (mail-list-messages view)))
-    (cond [(not (mail-list-more? view)) (message "There are no earlier messages.")]
-          [(pair? messages)
-           ;; Before the earliest that is here, which the lowest uid is.
-           (%mail-load! (buffer-name) (apply min (%mail-uids messages)))])))
+  (let ((view (%mail-current-list)))
+    (if (%mail-list-more? view)
+        (%mail-load! (buffer-name) #t)
+        (message "There are no earlier messages."))))
 
 (define-command (mail-toggle-threads)
   "Show the answers to a message under it, as a thread, or stop doing so:
@@ -1015,7 +1170,7 @@ this changes the mail-threads option."
     (unless %mail-shown (error "No message is shown."))
     (let* ((view (or (hash-table-ref %mail-lists (car %mail-shown) #f)
                      (error "The list of this message is not there any more.")))
-           (found (filter (lambda (message) (equal? (json-ref message 'uid) (cdr %mail-shown)))
+           (found (filter (lambda (message) (equal? (%mail-key message) (cdr %mail-shown)))
                           (mail-list-messages view))))
       (cons (car %mail-shown) found))]
    [else
@@ -1042,13 +1197,35 @@ this changes the mail-threads option."
 (define (%mail-uids messages)
   (map (lambda (message) (json-ref message 'uid)) messages))
 
-(define (%mail-lists-of address id)
-  ;; The lists that show messages of a mailbox of an account: the list of
-  ;; the mailbox, and those of the searches in it.
-  (filter (lambda (view)
-            (and (equal? (mail-list-account view) address)
-                 (equal? (json-ref (mail-list-mailbox view) 'id) id)))
-          (hash-table-values %mail-lists)))
+(define (%mail-in? message address id uids)
+  ;; Whether a message is one of those with some uids of a mailbox.
+  (and (equal? (json-ref message 'account #f) address)
+       (equal? (json-ref message 'mailbox #f) id)
+       (member (json-ref message 'uid) uids)
+       #t))
+
+(define (%mail-grouped messages)
+  ;; Messages by the mailbox that each is in, for a request that names
+  ;; one mailbox: lists of the address of the account, the id of the
+  ;; mailbox and the uids.
+  (let loop ((rest messages) (out '()))
+    (if (null? rest)
+        (reverse out)
+        (let* ((message (car rest))
+               (address (json-ref message 'account #f))
+               (id (json-ref message 'mailbox #f))
+               (uid (json-ref message 'uid))
+               (found (find (lambda (group)
+                              (and (equal? (car group) address) (equal? (cadr group) id)))
+                            out)))
+          (loop (cdr rest)
+                (if found
+                    (map (lambda (group)
+                           (if (eq? group found)
+                               (list address id (append (caddr group) (list uid)))
+                               group))
+                         out)
+                    (cons (list address id (list uid)) out)))))))
 
 (define (%mail-set-in-lists! address id uids key value)
   ;; Gives messages of a mailbox another value for a key, in each list
@@ -1058,11 +1235,11 @@ this changes the mail-threads option."
      (%mail-list-set-messages!
       view
       (map (lambda (message)
-             (if (member (json-ref message 'uid) uids)
+             (if (%mail-in? message address id uids)
                  (%mail-with message key value)
                  message))
            (mail-list-messages view))))
-   (%mail-lists-of address id))
+   (hash-table-values %mail-lists))
   (%mail-changed!))
 
 (define (%mail-drop-from-lists! address id uids)
@@ -1070,37 +1247,41 @@ this changes the mail-threads option."
   (for-each
    (lambda (view)
      (let* ((all (mail-list-messages view))
-            (kept (filter (lambda (message) (not (member (json-ref message 'uid) uids)))
-                          all)))
+            (kept (filter (lambda (message) (not (%mail-in? message address id uids))) all))
+            (gone (- (length all) (length kept))))
        (%mail-list-set-messages! view kept)
-       (%mail-list-set-total! view (max 0 (- (mail-list-total view)
-                                             (- (length all) (length kept)))))))
-   (%mail-lists-of address id))
+       (for-each
+        (lambda (source)
+          (when (and (equal? (mail-source-account source) address)
+                     (equal? (json-ref (mail-source-mailbox source) 'id) id))
+            (%mail-source-set-total! source (max 0 (- (mail-source-total source) gone)))))
+        (mail-list-sources view))))
+   (hash-table-values %mail-lists))
   (%mail-changed!))
 
 (define (%mail-flag! key value)
   ;; Says of the selected messages that they are read or starred, or not,
-  ;; on the server, and then in the list.
+  ;; on the server, and then in the lists.
   (let* ((selected (%mail-selected))
-         (name (car selected))
-         (view (hash-table-ref %mail-lists name #f))
-         (uids (%mail-uids (cdr selected)))
+         (groups (%mail-grouped (cdr selected)))
          (flagged? (eq? key 'flagged)))
-    (when (null? uids) (error "There is no message on this line."))
-    (%mail-request
-     "flag"
-     (json-object 'account (mail-list-account view)
-                  'mailbox (json-ref (mail-list-mailbox view) 'id)
-                  'uids (list->vector uids)
-                  (if flagged? 'flagged 'seen) value)
-     (lambda (result problem)
-       (if problem
-           (%mail-report problem)
-           (%mail-set-in-lists! (mail-list-account view)
-                                (json-ref (mail-list-mailbox view) 'id)
-                                uids key value))))
+    (when (null? groups) (error "There is no message on this line."))
+    (for-each
+     (lambda (group)
+       (let ((address (car group)) (id (cadr group)) (uids (caddr group)))
+         (%mail-request
+          "flag"
+          (json-object 'account address
+                       'mailbox id
+                       'uids (list->vector uids)
+                       (if flagged? 'flagged 'seen) value)
+          (lambda (result problem)
+            (if problem
+                (%mail-report problem)
+                (%mail-set-in-lists! address id uids key value))))))
+     groups)
     ;; On to the next line, as after reading one.
-    (when (and (hash-table-contains? %mail-lists (buffer-name)) (= (length uids) 1))
+    (when (and (hash-table-contains? %mail-lists (buffer-name)) (= (length (cdr selected)) 1))
       (goto-line (+ (line-number-at-pos) 1)))))
 
 (define-command (mail-mark-read)
@@ -1133,41 +1314,44 @@ this changes the mail-threads option."
   (let* ((selected (%mail-selected))
          (name (car selected))
          (view (hash-table-ref %mail-lists name #f))
-         (uids (%mail-uids (cdr selected)))
+         (groups (%mail-grouped (cdr selected)))
          (in-message? (equal? (buffer-name) %mail-message-buffer)))
-    (when (null? uids) (error "There is no message on this line."))
-    (let* ((to (target (mail-list-account view)))
+    (when (null? groups) (error "There is no message on this line."))
+    (let* (;; Where each goes is known before one is moved.
+           (places (map (lambda (group) (target (car group))) groups))
            ;; The one to show when the shown one is gone: the next of the
            ;; list, or the one before it.
            (after (and in-message?
-                       (let loop ((rest (%mail-uids (%mail-shown-messages view))) (before #f))
+                       (let loop ((rest (%mail-shown-messages view)) (before #f))
                          (cond [(null? rest) before]
-                               [(equal? (car rest) (car uids))
+                               [(equal? (%mail-key (car rest)) (cdr %mail-shown))
                                 (if (pair? (cdr rest)) (cadr rest) before)]
                                [else (loop (cdr rest) (car rest))])))))
-      (%mail-request
-       "move"
-       (json-object 'account (mail-list-account view)
-                    'mailbox (json-ref (mail-list-mailbox view) 'id)
-                    'uids (list->vector uids)
-                    'to (json-ref to 'id))
-       (lambda (result problem)
-         (if problem
-             (%mail-report problem)
-             (begin
-               (%mail-drop-from-lists! (mail-list-account view)
-                                       (json-ref (mail-list-mailbox view) 'id)
-                                       uids)
-               (message (string-append
-                         (if (= (length uids) 1)
-                             "Moved the message to "
-                             (string-append "Moved " (number->string (length uids))
-                                            " messages to "))
-                         (%mail-mailbox-name to) "."))
-               (when (and in-message? (equal? (buffer-name) %mail-message-buffer))
-                 (if after
-                     (%mail-show-message! name after)
-                     (mail-back-to-list))))))))))
+      (for-each
+       (lambda (group to)
+         (let ((address (car group)) (id (cadr group)) (uids (caddr group)))
+           (%mail-request
+            "move"
+            (json-object 'account address
+                         'mailbox id
+                         'uids (list->vector uids)
+                         'to (json-ref to 'id))
+            (lambda (result problem)
+              (if problem
+                  (%mail-report problem)
+                  (begin
+                    (%mail-drop-from-lists! address id uids)
+                    (message (string-append
+                              (if (= (length uids) 1)
+                                  "Moved the message to "
+                                  (string-append "Moved " (number->string (length uids))
+                                                 " messages to "))
+                              (%mail-mailbox-name to) "."))
+                    (when (and in-message? (equal? (buffer-name) %mail-message-buffer))
+                      (if after
+                          (%mail-show-message! name after)
+                          (mail-back-to-list)))))))))
+       groups places))))
 
 (define-command (mail-archive)
   "Move the message, or those of the region, to the archive."
@@ -1199,15 +1383,27 @@ this changes the mail-threads option."
 for."
   (%mail-move! (lambda (address) (%mail-read-mailbox "Move to mailbox: " address))))
 
+(define (%mail-account-at-point)
+  ;; In a list or a message: the address of the account of the message of
+  ;; the line or of the shown message, or else of the list. #f elsewhere.
+  (cond
+   [(hash-table-ref %mail-lists (buffer-name) #f)
+    => (lambda (view)
+         (let ((messages (%mail-shown-messages view))
+               (row (%mail-row)))
+           (or (and (< row (length messages))
+                    (json-ref (list-ref messages row) 'account #f))
+               (mail-list-account view))))]
+   [(and (equal? (buffer-name) %mail-message-buffer) %mail-shown-message)
+    (json-ref %mail-shown-message 'account #f)]
+   [else #f]))
+
 (define (%mail-account-here)
   ;; The address of the account that a command in this buffer is for: the
   ;; one of the list or of the message, or in the list of mailboxes the
   ;; one that the line is under.
   (cond
-   [(hash-table-ref %mail-lists (buffer-name) #f) => mail-list-account]
-   [(and (equal? (buffer-name) %mail-message-buffer) %mail-shown
-         (hash-table-ref %mail-lists (car %mail-shown) #f))
-    => mail-list-account]
+   [(%mail-account-at-point)]
    [else
     ;; The account of the nearest mailbox at or before the line, or
     ;; else the first account.
@@ -1267,15 +1463,47 @@ all words with letters such as å."
     (when (string-null? query) (error "Write what to search for."))
     (%mail-open-list! (car where) (cdr where) query)))
 
-(define (%mail-show-message! name uid)
-  ;; Shows the message with a uid of the list of a buffer.
-  (let ((view (or (hash-table-ref %mail-lists name #f)
-                  (error "The list of this message is not there any more."))))
+(define-command (mail-search-all)
+  "List the messages of all your accounts that have some words, which are
+asked for, the newest first: of the mailbox with all the mail of each
+account, or of its inbox if it has no such mailbox. The words are as those
+of mail-search."
+  (unless %mail-process (%mail-start!))
+  (let ((query (string-trim (read-string "Search all accounts: "))))
+    (when (string-null? query) (error "Write what to search for."))
+    (let* ((sources
+            (filter (lambda (source) source)
+                    (map (lambda (account)
+                           (let ((address (%mail-address account)))
+                             (guard (e (#t #f))
+                               (%make-mail-source
+                                address
+                                (guard (e (#t (%mail-mailbox-of-role address "inbox")))
+                                  (%mail-mailbox-of-role address "all"))
+                                #f #f 0 #f))))
+                         (option 'mail-accounts))))
+           (name (string-append "*mail: all accounts: " query "*")))
+      (when (null? sources)
+        (error "The mailboxes of your accounts are not known yet."))
+      (hash-table-set! %mail-lists name
+                       (%make-mail-list (mail-source-account (car sources))
+                                        (mail-source-mailbox (car sources))
+                                        query '() sources))
+      (switch-to-buffer name)
+      (unless (eq? (major-mode) 'mail-list-mode) (mail-list-mode))
+      (%mail-load! name #f))))
+
+(define (%mail-show-message! name message)
+  ;; Shows a message of the list of a buffer.
+  (let ((address (json-ref message 'account #f))
+        (id (json-ref message 'mailbox #f))
+        (uid (json-ref message 'uid))
+        (key (%mail-key message)))
+    (unless (hash-table-ref %mail-lists name #f)
+      (error "The list of this message is not there any more."))
     (%mail-request
      "message"
-     (json-object 'account (mail-list-account view)
-                  'mailbox (json-ref (mail-list-mailbox view) 'id)
-                  'uid uid)
+     (json-object 'account address 'mailbox id 'uid uid)
      (lambda (result problem)
        (cond
         [problem (%mail-report problem)]
@@ -1283,22 +1511,17 @@ all words with letters such as å."
         ;; the message does not take the window from that.
         [(not (member (buffer-name) (list name %mail-message-buffer))) #f]
         [else
-         (set! %mail-shown (cons name uid))
-         (%mail-draw-message! result)
+         (set! %mail-shown (cons name key))
+         (%mail-draw-message! (%mail-tagged result address id #f))
          ;; It is read now, here and on the server.
          (when (and (option 'mail-mark-read) (eq? (json-ref result 'seen) #f))
            (%mail-request
             "flag"
-            (json-object 'account (mail-list-account view)
-                         'mailbox (json-ref (mail-list-mailbox view) 'id)
-                         'uids (vector uid)
-                         'seen #t)
+            (json-object 'account address 'mailbox id 'uids (vector uid) 'seen #t)
             (lambda (result problem)
               (if problem
                   (%mail-report problem)
-                  (%mail-set-in-lists! (mail-list-account view)
-                                       (json-ref (mail-list-mailbox view) 'id)
-                                       (list uid) 'seen #t)))))])))))
+                  (%mail-set-in-lists! address id (list uid) 'seen #t)))))])))))
 
 (define (%mail-html mail)
   ;; The HTML of a message, or #f.
@@ -1396,11 +1619,9 @@ all words with letters such as å."
   ;; each under the line of the HTML that has it, or else under the line
   ;; of its name. The program writes each out first, into the place where
   ;; fetched messages are kept.
-  (when (and (option 'mail-inline-images) (frame-draws-images?) %mail-shown
-             (hash-table-ref %mail-lists (car %mail-shown) #f))
-    (let ((view (hash-table-ref %mail-lists (car %mail-shown) #f))
-          (uid (cdr %mail-shown))
-          (drawn %mail-drawn))
+  (when (and (option 'mail-inline-images) (frame-draws-images?)
+             (json-ref mail 'account #f))
+    (let ((drawn %mail-drawn))
       (define (place target)
         ;; Where the link with a target starts, or #f.
         (let ((link (find (lambda (link) (equal? (caddr link) target)) %mail-shown-links)))
@@ -1415,9 +1636,9 @@ all words with letters such as å."
                                   '("image/png" "image/jpeg" "image/gif" "image/webp")))
               (%mail-request
                "attachment"
-               (json-object 'account (mail-list-account view)
-                            'mailbox (json-ref (mail-list-mailbox view) 'id)
-                            'uid uid
+               (json-object 'account (json-ref mail 'account)
+                            'mailbox (json-ref mail 'mailbox)
+                            'uid (json-ref mail 'uid)
                             'index index)
                (lambda (result problem)
                  ;; Only into the text that it was fetched for.
@@ -1481,14 +1702,13 @@ all words with letters such as å."
   ;; Has the program write a file of the shown message as a file here,
   ;; and calls `use` with its name: the name that is asked for, or one in
   ;; the place where fetched messages are kept.
-  (let ((view (or (and %mail-shown (hash-table-ref %mail-lists (car %mail-shown) #f))
-                  (error "The list of this message is not there any more."))))
+  (let ((mail (or %mail-shown-message (error "No message is shown."))))
     (%mail-request
      "attachment"
      (apply json-object
-            'account (mail-list-account view)
-            'mailbox (json-ref (mail-list-mailbox view) 'id)
-            'uid (cdr %mail-shown)
+            'account (json-ref mail 'account)
+            'mailbox (json-ref mail 'mailbox)
+            'uid (json-ref mail 'uid)
             'index index
             'replace replace
             (if to (list 'to to) '()))
@@ -1546,7 +1766,7 @@ the directory of the mail-save-directory option."
          (row (%mail-row))
          (messages (%mail-shown-messages view)))
     (unless (< row (length messages)) (error "There is no message on this line."))
-    (%mail-show-message! (buffer-name) (json-ref (list-ref messages row) 'uid))))
+    (%mail-show-message! (buffer-name) (list-ref messages row))))
 
 (define (%mail-step! step)
   ;; Shows the message so many places after the one that is shown, in the
@@ -1555,14 +1775,12 @@ the directory of the mail-save-directory option."
   (let* ((name (car %mail-shown))
          (view (or (hash-table-ref %mail-lists name #f)
                    (error "The list of this message is not there any more.")))
-         (uids (%mail-uids (%mail-shown-messages view)))
-         (at (let loop ((rest uids) (place 0))
-               (cond [(null? rest) #f]
-                     [(equal? (car rest) (cdr %mail-shown)) place]
-                     [else (loop (cdr rest) (+ place 1))])))
+         (messages (%mail-shown-messages view))
+         (at (list-index (lambda (message) (equal? (%mail-key message) (cdr %mail-shown)))
+                         messages))
          (next (and at (+ at step))))
-    (if (and next (>= next 0) (< next (length uids)))
-        (%mail-show-message! name (list-ref uids next))
+    (if (and next (>= next 0) (< next (length messages)))
+        (%mail-show-message! name (list-ref messages next))
         (message (if (> step 0) "This is the last message of the list."
                      "This is the first message of the list.")))))
 
@@ -1644,10 +1862,7 @@ name in the header.")
   ;; The address of the account that the buffer is about, or of the first
   ;; account.
   (cond
-   [(hash-table-ref %mail-lists (buffer-name) #f) => mail-list-account]
-   [(and (equal? (buffer-name) %mail-message-buffer) %mail-shown
-         (hash-table-ref %mail-lists (car %mail-shown) #f))
-    => mail-list-account]
+   [(%mail-account-at-point)]
    [(pair? (option 'mail-accounts)) (%mail-address (car (option 'mail-accounts)))]
    [else (error "Set the mail-accounts option to your mail accounts first.")]))
 
@@ -1902,6 +2117,7 @@ in the place of what is typed of it. In other lines, do what TAB does."
        (when answered
          (%mail-set-in-lists! (json-ref params 'account) (json-ref answered 'mailbox)
                               (list (json-ref answered 'uid)) 'answered #t)))
+     (%mail-load-sent! (json-ref params 'account))
      (let ((note (%mail-get result 'note)))
        (message (if note (string-append "Mail: " note) "The message is sent.")))))
   (message "Sending…"))
@@ -1948,22 +2164,24 @@ in it, that is asked about first."
 (define (%mail-with-message use)
   ;; Calls `use` with the buffer of the list, the list and the whole
   ;; message that a command is for: the shown one, or the one of the line,
-  ;; which is fetched.
+  ;; which is fetched. The message says where it is from.
   (let* ((selected (%mail-selected))
          (name (car selected))
          (view (hash-table-ref %mail-lists name #f)))
     (when (null? (cdr selected)) (error "There is no message on this line."))
-    (let ((uid (json-ref (car (cdr selected)) 'uid)))
+    (let* ((message (car (cdr selected)))
+           (address (json-ref message 'account #f))
+           (id (json-ref message 'mailbox #f)))
       (if (and (equal? (buffer-name) %mail-message-buffer) %mail-shown-message
-               (equal? (json-ref %mail-shown-message 'uid) uid))
+               (equal? (%mail-key %mail-shown-message) (%mail-key message)))
           (use name view %mail-shown-message)
           (%mail-request
            "message"
-           (json-object 'account (mail-list-account view)
-                        'mailbox (json-ref (mail-list-mailbox view) 'id)
-                        'uid uid)
+           (json-object 'account address 'mailbox id 'uid (json-ref message 'uid))
            (lambda (result problem)
-             (if problem (%mail-report problem) (use name view result))))))))
+             (if problem
+                 (%mail-report problem)
+                 (use name view (%mail-tagged result address id #f)))))))))
 
 (define (%mail-prefixed prefix subject)
   ;; The subject with a mark before it, once.
@@ -1987,7 +2205,7 @@ in it, that is asked about first."
   ;; What a request says of the message that is answered.
   (let ((id (%mail-get mail 'message_id)))
     (append
-     (json-object 'answers (json-object 'mailbox (json-ref (mail-list-mailbox view) 'id)
+     (json-object 'answers (json-object 'mailbox (json-ref mail 'mailbox)
                                         'uid (json-ref mail 'uid)))
      (if id
          (json-object 'in_reply_to id
@@ -2000,7 +2218,7 @@ in it, that is asked about first."
 (define (%mail-reply! all?)
   (%mail-with-message
    (lambda (name view mail)
-     (let* ((address (mail-list-account view))
+     (let* ((address (json-ref mail 'account))
             ;; Who an answer goes to: who the message says, or who it is from.
             (target (let ((asked (%mail-list (json-ref mail 'reply_to))))
                       (if (pair? asked) asked (%mail-list (json-ref mail 'from)))))
@@ -2035,7 +2253,7 @@ they are not lost."
    (lambda (name view mail)
      (let ((file (%mail-get mail 'file)))
        (%mail-compose!
-        (mail-list-account view) "" ""
+        (json-ref mail 'account) "" ""
         (%mail-prefixed "Fwd:" (json-ref mail 'subject ""))
         (string-append
          "\n\n---------- Forwarded message ----------\n"
@@ -2049,23 +2267,24 @@ they are not lost."
                     (list file)
                     '()))))))
 
-(define (%mail-fetch-files! view uid count use)
-  ;; Has the program write all the files of a message of a list out, into
-  ;; the place where fetched messages are kept, and calls `use` with their
-  ;; names. A file that cannot be written is left out, and said.
-  (let loop ((index 0) (files '()))
-    (if (>= index count)
-        (use (reverse files))
-        (%mail-request
-         "attachment"
-         (json-object 'account (mail-list-account view)
-                      'mailbox (json-ref (mail-list-mailbox view) 'id)
-                      'uid uid
-                      'index index)
-         (lambda (result problem)
-           (%mail-report problem)
-           (loop (+ index 1)
-                 (if problem files (cons (json-ref result 'file) files))))))))
+(define (%mail-fetch-files! mail use)
+  ;; Has the program write all the files of a message out, into the place
+  ;; where fetched messages are kept, and calls `use` with their names. A
+  ;; file that cannot be written is left out, and said.
+  (let ((count (length (%mail-list (json-ref mail 'attachments)))))
+    (let loop ((index 0) (files '()))
+      (if (>= index count)
+          (use (reverse files))
+          (%mail-request
+           "attachment"
+           (json-object 'account (json-ref mail 'account)
+                        'mailbox (json-ref mail 'mailbox)
+                        'uid (json-ref mail 'uid)
+                        'index index)
+           (lambda (result problem)
+             (%mail-report problem)
+             (loop (+ index 1)
+                   (if problem files (cons (json-ref result 'file) files)))))))))
 
 (define-command (mail-edit-draft)
   "Go on with the draft of the line: write it in a buffer again. When it
@@ -2081,9 +2300,9 @@ is sent, the draft goes to the trash."
    (lambda (name view mail)
      ;; Its files are written out first, to go with it again.
      (%mail-fetch-files!
-      view (json-ref mail 'uid) (length (%mail-list (json-ref mail 'attachments)))
+      mail
       (lambda (files)
-        (%mail-compose! (mail-list-account view)
+        (%mail-compose! (json-ref mail 'account)
                         (%mail-addresses (json-ref mail 'to))
                         (%mail-addresses (json-ref mail 'cc))
                         (json-ref mail 'subject "")
@@ -2092,8 +2311,8 @@ is sent, the draft goes to the trash."
                         (let ((talk (%mail-list (json-ref mail 'references))))
                           (append
                            (json-object 'draft_of
-                                        (json-object 'account (mail-list-account view)
-                                                     'mailbox (json-ref (mail-list-mailbox view) 'id)
+                                        (json-object 'account (json-ref mail 'account)
+                                                     'mailbox (json-ref mail 'mailbox)
                                                      'uid (json-ref mail 'uid)))
                            (if (pair? talk)
                                (json-object 'in_reply_to (car (reverse talk))
@@ -2120,13 +2339,14 @@ is sent, the draft goes to the trash."
 (for-each
  (lambda (binding) (define-key 'mail-mode (car binding) (cadr binding)))
  '(("RET" mail-open-mailbox) ("g" mail-refresh) ("j" mail-jump) ("s" mail-search)
+   ("/" mail-search-all)
    ("C" mail-compose)
    ("n" next-line) ("p" previous-line) ("q" previous-buffer)))
 
 (for-each
  (lambda (binding) (define-key 'mail-list-mode (car binding) (cadr binding)))
  '(("RET" mail-open-message) ("g" mail-list-refresh) (">" mail-list-more)
-   ("j" mail-jump) ("s" mail-search) ("P" mail-toggle-threads)
+   ("j" mail-jump) ("s" mail-search) ("/" mail-search-all) ("P" mail-toggle-threads)
    ("n" next-line) ("p" previous-line) ("q" mail)
    ("!" mail-mark-read) ("u" mail-mark-unread) ("+" mail-star) ("-" mail-unstar)
    ("r" mail-archive) ("d" mail-trash) ("S" mail-junk) ("m" mail-move)
@@ -2136,7 +2356,8 @@ is sent, the draft goes to the trash."
 (for-each
  (lambda (binding) (define-key 'mail-message-mode (car binding) (cadr binding)))
  '(("n" mail-next-message) ("p" mail-previous-message) ("q" mail-back-to-list)
-   ("j" mail-jump) ("s" mail-search) ("SPC" scroll-up-command) ("DEL" scroll-down-command)
+   ("j" mail-jump) ("s" mail-search) ("/" mail-search-all)
+   ("SPC" scroll-up-command) ("DEL" scroll-down-command)
    ("h" mail-toggle-html) ("o" mail-open-file) ("e" mail-save-file)
    ("u" mail-mark-unread) ("+" mail-star) ("-" mail-unstar)
    ("r" mail-archive) ("d" mail-trash) ("S" mail-junk) ("m" mail-move)

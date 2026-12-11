@@ -1,15 +1,34 @@
 //! A mail server for the tests of this program: enough of IMAP for what
 //! the program asks, over plain TCP on a port of this computer, with its
-//! mailboxes in memory. It notes every command that it is given.
+//! mailboxes in memory. It notes every command that it is given. It can
+//! be reached with TLS too, on another port, where it shows a certificate
+//! that nothing vouches for, as a bridge on this computer does.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
-use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
+use base64::Engine as _;
+use tokio::io::{AsyncBufReadExt as _, AsyncRead, AsyncWrite, AsyncWriteExt as _, BufReader};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Notify;
 
 use crate::protocol::{AccountParams, Security};
+
+/// The certificate that the server shows, and its key: made for the tests
+/// and of no other use. Both are DER in base64.
+const CERTIFICATE: &str = "\
+    MIIBrTCCAVKgAwIBAgIUbQCLgXG/h4nMf3KdClJKzIPB6C4wCgYIKoZIzj0EAwIwIjEgMB4GA1UE\
+    AwwXdGhlIHNlcnZlciBvZiB0aGUgdGVzdHMwIBcNMjYxMjExMTUwMzEzWhgPMjEyNjExMTcxNTAz\
+    MTNaMCIxIDAeBgNVBAMMF3RoZSBzZXJ2ZXIgb2YgdGhlIHRlc3RzMFkwEwYHKoZIzj0CAQYIKoZI\
+    zj0DAQcDQgAEV8ZWO53ez7aKAKdAO02cRubF5smcVMaEFpPlscLzh+/TGMkI+jtueqtxiL0t+EPE\
+    V/5196RGacz9qf45o3W9NqNkMGIwHQYDVR0OBBYEFGwQq+yZPz5RgnyEfmpFuULUEvcGMB8GA1Ud\
+    IwQYMBaAFGwQq+yZPz5RgnyEfmpFuULUEvcGMA8GA1UdEwEB/wQFMAMBAf8wDwYDVR0RBAgwBocE\
+    fwAAATAKBggqhkjOPQQDAgNJADBGAiEA/VzJ8s1tCI+uOvb0utwv9unzISl6+Wi6nfQ3TVRdxY0C\
+    IQCq7w0P2MpLz0zIF5t8L7LMVVjDn2H5noJKhsxfoS1n8g==";
+const KEY: &str = "\
+    MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgFOazEex5wNS0bOhTEqbkaEzvGnjN\
+    d+U5GtovxoiWZ/ShRANCAARXxlY7nd7PtooAp0A7TZxG5sXmyZxUxoQWk+WxwvOH79MYyQj6O256\
+    q3GIvS34Q8RX/nX3pEZpzP2p/jmjdb02";
 
 /// A message of the server.
 #[derive(Clone)]
@@ -38,6 +57,8 @@ struct State {
     commands: Vec<String>,
     /// Whether the server says that it can move messages.
     no_move: bool,
+    /// Whether it says that it takes text as bytes without being asked.
+    no_literal: bool,
     /// What was handed over to send.
     sent: Vec<Sent>,
 }
@@ -100,6 +121,54 @@ impl Server {
             certificate: None,
             smtp: None,
             save_sent: true,
+        }
+    }
+
+    /// The certificate that the server shows with TLS, as it is sent.
+    pub fn certificate() -> Vec<u8> {
+        base64::engine::general_purpose::STANDARD
+            .decode(CERTIFICATE)
+            .unwrap()
+    }
+
+    /// The account that reaches this server with TLS from the first byte,
+    /// on another port, and names no certificate to believe.
+    pub async fn account_with_tls(&self) -> AccountParams {
+        use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
+        let key = base64::engine::general_purpose::STANDARD
+            .decode(KEY)
+            .unwrap();
+        let config = rustls::ServerConfig::builder_with_provider(Arc::new(
+            rustls::crypto::ring::default_provider(),
+        ))
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(
+            vec![CertificateDer::from(Self::certificate())],
+            PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(key)),
+        )
+        .unwrap();
+        let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(config));
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = self.clone();
+        tokio::task::spawn_local(async move {
+            while let Ok((stream, _)) = listener.accept().await {
+                let (server, acceptor) = (server.clone(), acceptor.clone());
+                tokio::task::spawn_local(async move {
+                    // A client that does not believe the certificate
+                    // ends the handshake.
+                    if let Ok(stream) = acceptor.accept(stream).await {
+                        server.serve(stream).await;
+                    }
+                });
+            }
+        });
+        AccountParams {
+            port,
+            security: Security::Tls,
+            ..self.account()
         }
     }
 
@@ -214,6 +283,10 @@ impl Server {
 
     pub fn without_move(&self) {
         self.state.lock().unwrap().no_move = true;
+    }
+
+    pub fn without_literal(&self) {
+        self.state.lock().unwrap().no_literal = true;
     }
 
     pub fn messages(&self, mailbox: &str) -> Vec<Stored> {
@@ -343,12 +416,25 @@ impl Server {
         }
     }
 
-    async fn serve(self, stream: TcpStream) {
-        let (read, mut write) = stream.into_split();
+    async fn serve(self, stream: impl AsyncRead + AsyncWrite + Unpin) {
+        let (read, mut write) = tokio::io::split(stream);
         let mut lines = BufReader::new(read).lines();
         let mut selected: Option<String> = None;
         write.write_all(b"* OK ready\r\n").await.unwrap();
-        while let Ok(Some(line)) = lines.next_line().await {
+        while let Ok(Some(mut line)) = lines.next_line().await {
+            // Text that is sent as a count of bytes and then the bytes,
+            // without waiting to be asked (LITERAL+), goes on in the next
+            // line: it is put between quotes, as other text is.
+            while let Some((before, count)) = line
+                .strip_suffix("+}")
+                .and_then(|line| line.rsplit_once('{'))
+            {
+                let count: usize = count.parse().unwrap();
+                let before = before.to_owned();
+                let next = lines.next_line().await.unwrap().unwrap();
+                let (text, after) = next.split_at(count);
+                line = format!("{before}\"{text}\"{after}");
+            }
             let (tag, command) = line.split_once(' ').unwrap_or((&line, ""));
             let command = command.replace('"', "");
             self.state
@@ -375,7 +461,12 @@ impl Server {
                     } else {
                         " MOVE"
                     };
-                    out = format!("* CAPABILITY IMAP4rev1 IDLE UIDPLUS{moves}\r\n");
+                    let literal = if self.state.lock().unwrap().no_literal {
+                        ""
+                    } else {
+                        " LITERAL+"
+                    };
+                    out = format!("* CAPABILITY IMAP4rev1 IDLE UIDPLUS{moves}{literal}\r\n");
                 }
                 ["LIST", ..] => {
                     for name in self.state.lock().unwrap().mailboxes.keys() {

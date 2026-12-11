@@ -1079,3 +1079,58 @@ fn the_people_of_the_messages_are_kept_in_a_file() {
         })
     });
 }
+
+#[test]
+fn what_you_answered_is_in_the_thread_of_what_it_answers() {
+    let mut h = harness(&["me@example.org"]);
+    h.eval("(set-option! 'mail-threads #t)");
+    inbox(&mut h);
+    // The talk about the kettle is the newest but two.
+    h.wait_until(|h| told(h, 0) == "Ada Lovelace          Tea on Thursday");
+    h.keys("M-< R");
+    h.wait_until(|h| h.mode_line().contains("*mail: new message*"));
+    h.type_text("Yes.").keys("C-c C-c");
+    h.wait_until(|h| h.echo() == "The message is sent.");
+    // The answer is in the mailbox of what was sent, and shows here under
+    // what it answers.
+    h.wait_until(|h| told(h, 1) == "me@example.org        └ Re: Tea on Thursday");
+    assert_eq!(told(&h, 0), "Ada Lovelace          Tea on Thursday");
+    // It is a message as the others: shown from here, from its mailbox.
+    h.keys("M-< C-n RET");
+    h.wait_until(|h| h.screen.text().contains("Subject: Re: Tea on Thursday"));
+    assert!(h.screen.text().contains("Yes."), "{}", h.screen.text());
+    h.keys("q");
+    // Without threads the list is of the mailbox only.
+    h.keys("P");
+    assert_eq!(told(&h, 1), "Brook                 Re: The kettle");
+}
+
+#[test]
+fn all_accounts_are_searched_at_once() {
+    let mut h = harness(&["me@example.org", "home@example.org"]);
+    start(&mut h);
+    h.wait_until(|h| h.screen.text().matches("Inbox").count() == 2);
+    h.keys("/");
+    assert_eq!(h.prompt(), "Search all accounts:");
+    h.type_text("kettle").keys("RET");
+    h.wait_until(|h| h.mode_line().contains("*mail: all accounts: kettle*"));
+    // Each account has the two, the newest first.
+    h.wait_until(|h| told(h, 3) == "Ada Lovelace          The kettle");
+    assert_eq!(told(&h, 0), "Brook                 Re: The kettle");
+    assert_eq!(told(&h, 1), "Brook                 Re: The kettle");
+    assert_eq!(h.screen.row(4), "");
+    // A key for a line is for the message of the account of that line.
+    assert!(h.screen.row(0).starts_with('*') && h.screen.row(1).starts_with('*'));
+    h.keys("M-< C-n -");
+    h.wait_until(|h| h.screen.row(1).starts_with(' '));
+    assert!(h.screen.row(0).starts_with('*'));
+    assert_eq!(
+        h.eval(
+            "(map (lambda (message) (json-ref message 'account))
+                  (mail:mail-list-messages (car (hash-table-values %mail-lists))))"
+        ),
+        "(\"me@example.org\" \"home@example.org\" \"me@example.org\" \"home@example.org\")"
+    );
+    h.keys("s");
+    assert_eq!(h.prompt(), "Search Inbox:");
+}

@@ -657,12 +657,21 @@ impl Account {
         count: Option<u32>,
         before: Option<u32>,
     ) -> Result<Listing, String> {
-        let criteria = search::criteria(query)?;
+        // Written in both ways: which one the server takes is known when
+        // it says what it can do.
+        let quoted = search::criteria(query, false)?;
+        let literal = search::criteria(query, true)?;
         let count = count.unwrap_or(PAGE).clamp(1, PAGE_MAX);
         let (opened, total, more, mut fetched) = self
             .with("The search did not work", async |session| {
                 let opened = session.examine(mailbox).await?;
-                let found = session.uid_search(&criteria).await?;
+                let criteria =
+                    if quoted != literal && session.capabilities().await?.has_str("LITERAL+") {
+                        &literal
+                    } else {
+                        &quoted
+                    };
+                let found = session.uid_search(criteria).await?;
                 let total = u32::try_from(found.len()).unwrap_or(u32::MAX);
                 let (uids, more) = newest(found, count, before);
                 Ok((opened, total, more, listed(session, &uids).await?))
@@ -1069,6 +1078,45 @@ mod tests {
     }
 
     #[test]
+    fn the_certificate_that_the_account_names_is_believed_and_no_other() {
+        with_server(async |server, _| {
+            let shown = crate::connect::fingerprint(&crate::testserver::Server::certificate());
+            let secure = server.account_with_tls().await;
+            // Nothing vouches for the certificate: an account that names
+            // none does not get in, and is told what the server shows.
+            let account = Account::new(secure.clone(), None).unwrap();
+            let problem = account.ready().await.unwrap_err();
+            assert!(
+                problem.contains("is not trusted") && problem.contains(&shown),
+                "{problem}"
+            );
+            // Nor does one that names another.
+            let other = AccountParams {
+                certificate: Some("AB".repeat(32)),
+                ..secure.clone()
+            };
+            let problem = Account::new(other, None)
+                .unwrap()
+                .ready()
+                .await
+                .unwrap_err();
+            assert!(
+                problem.contains("shows another certificate") && problem.contains(&shown),
+                "{problem}"
+            );
+            assert!(!server.commands().iter().any(|command| command == "LOGIN"));
+            // The one that names it does, however it writes the name.
+            let named = AccountParams {
+                certificate: Some(shown.replace(':', " ").to_lowercase()),
+                ..secure
+            };
+            let account = Account::new(named, None).unwrap();
+            account.ready().await.unwrap();
+            assert_eq!(account.mailboxes().await.unwrap().len(), 5);
+        });
+    }
+
+    #[test]
     fn a_message_is_fetched_once_and_then_read_from_the_cache() {
         with_server(async |server, _| {
             let dir = tempfile::tempdir().unwrap();
@@ -1116,6 +1164,18 @@ mod tests {
                 ["Re: The kettle"]
             );
             assert_eq!(subjects("\"is broken\"").await, ["The kettle"]);
+            // Other letters go as bytes to a server that takes them so,
+            // and between quotes to one that does not say so.
+            server.commands();
+            assert_eq!(subjects("på").await, ["Re: The kettle"]);
+            assert!(
+                server
+                    .commands()
+                    .iter()
+                    .any(|command| command.contains("UID SEARCH CHARSET UTF-8 OR TEXT på")),
+                "the words were sent"
+            );
+            server.without_literal();
             assert_eq!(subjects("på").await, ["Re: The kettle"]);
             assert!(subjects("coffee").await.is_empty());
             // So many at a time, and then those before the last.

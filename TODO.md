@@ -179,17 +179,8 @@ this order:
 - Of writing: the people to choose an address from are those of the
   messages that were listed, kept in a file. Asking a program for
   contacts is not there.
-- Threads over mailboxes, so that your answers are in them where no
-  mailbox has all the mail. A search of all accounts at once. Both need
-  a list whose lines are of different mailboxes.
 - Signing and decrypting with gpg, as `crypt.scm` does. Gmail, which wants
   OAuth2.
-- Found by the review of 2026-12-11 and left: words with other letters
-  than ASCII go to the server between quotes, where a strict server wants
-  a literal (the bridge takes them).
-- The server of the tests (`crates/amacs-mail/src/testserver.rs`) has no
-  TLS: that a certificate is believed by its SHA-256 and no other is
-  tried by hand only.
 
 ## Mouse
 

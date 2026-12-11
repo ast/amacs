@@ -1242,10 +1242,11 @@ server may show, by its SHA-256, which `M-x mail` tells when it is missing.
 `smtp` is the server that takes mail to send, and `(save-sent #f)` is for a
 server that keeps what was sent itself, as Proton does.
 
-A list shows the answers to a message under it (`P` changes that), and `s`
-lists the messages of a mailbox that have some words: `tea thursday`,
-`from:ada`, `subject:"the kettle"`, `is:unread`. The server does the
-search. A message that is HTML only is laid out as text with its links, as
+A list shows the answers to a message under it, yours from the mailbox of
+sent mail among them (`P` changes that), and `s` lists the messages of a
+mailbox that have some words: `tea thursday`, `from:ada`,
+`subject:"the kettle"`, `is:unread`. `/` searches all accounts at once. The
+server does the search. A message that is HTML only is laid out as text with its links, as
 the entries of feeds are, and `h` changes between the HTML and the plain
 text of one that has both. Pictures that came with a message are shown in
 it, and none is fetched from the net. The files that came with a message are named
