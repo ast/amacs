@@ -877,3 +877,57 @@ fn an_address_is_chosen_from_those_of_the_listed_messages() {
     assert_eq!(h.prompt(), "");
     h.keys("C-c C-k y");
 }
+
+/// Writes a picture of 16 by 32 pixels.
+fn picture(path: &std::path::Path) {
+    let file = std::fs::File::create(path).unwrap();
+    let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), 16, 32);
+    encoder.set_color(png::ColorType::Rgb);
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder
+        .write_header()
+        .and_then(|mut writer| writer.write_image_data(&[90; 16 * 32 * 3]))
+        .unwrap();
+}
+
+#[test]
+fn a_picture_of_a_message_is_shown_where_its_html_has_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("kettle.png");
+    picture(&file);
+    let mut h = harness(&["me@example.org"]);
+    h.session.handle_event(amacs_proto::InputEvent::Resize {
+        cols: 76,
+        rows: 16,
+        cell: Some((8, 16)),
+    });
+    h.eval(&format!(
+        "(set-option! 'mail-program '(\"env\" {:?} {:?}))",
+        format!("FAKE_MAIL_PICTURE={}", file.display()),
+        amacs_testkit::example_path("fake-mail")
+            .display()
+            .to_string()
+    ));
+    inbox(&mut h);
+    h.keys("C-n C-n C-n RET");
+    h.wait_until(|h| h.screen.text().contains("[image: kettle]"));
+    // Two rows of picture under the line of the HTML that has it, not
+    // under the line of its name.
+    let at = (0..12)
+        .find(|row| h.screen.row(*row) == "[image: kettle]")
+        .unwrap();
+    h.wait_until(|h| !h.screen.bands(at + 1).is_empty());
+    assert_eq!(h.screen.bands(at + 1)[0].bands, 2);
+    assert_eq!(h.eval("(length (buffer-images))"), "1");
+    // The link of the picture opens it alone.
+    h.keys("TAB TAB TAB RET");
+    h.wait_until(|h| h.mode_line().contains("kettle.png"));
+    h.keys("q");
+
+    // Without the option there is none.
+    h.eval("(set-option! 'mail-inline-images #f)");
+    h.eval(r#"(switch-to-buffer "*mail: me@example.org / Inbox*")"#);
+    h.keys("RET");
+    h.wait_until(|h| h.screen.text().contains("[image: kettle]"));
+    assert_eq!(h.eval("(length (buffer-images))"), "0");
+}

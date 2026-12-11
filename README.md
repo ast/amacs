@@ -1247,7 +1247,8 @@ lists the messages of a mailbox that have some words: `tea thursday`,
 `from:ada`, `subject:"the kettle"`, `is:unread`. The server does the
 search. A message that is HTML only is laid out as text with its links, as
 the entries of feeds are, and `h` changes between the HTML and the plain
-text of one that has both. The files that came with a message are named
+text of one that has both. Pictures that came with a message are shown in
+it, and none is fetched from the net. The files that came with a message are named
 under its header: `o` or `RET` on a name opens the file, and `e` saves it.
 
 The editor does not speak IMAP or SMTP itself. A program beside it does,

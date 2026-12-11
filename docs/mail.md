@@ -169,7 +169,9 @@ Threads are made here, of what each message says that it answers
 (`References` and `In-Reply-To`), and of the messages that the list has:
 a server need not know of threads, and the bridge of Proton does not. So
 an answer whose message is in another mailbox, as your own answers are,
-or is further back than the list goes, is not under it. Answers to a
+or is further back than the list goes, is not under it. A mailbox that
+has all the mail, as `All Mail` of Proton, has what you sent too, so its
+threads are whole. Answers to a
 message that is not in the list are together, under the oldest of them.
 
 ## Searching
@@ -202,9 +204,13 @@ A message with plain text is shown as that. One that is HTML only is laid
 out as text, as the entries of feeds are: headings, bold and italic, lists,
 and links, which `TAB` goes to and `RET` opens. `h` changes between the two
 for a message that has both, and the `mail-prefer-html` option says which
-is first. A picture is `[image: what it shows]` with a link. Nothing of a
+is first. A picture is `[image: what it shows]` with a link. A picture
+that came with the message itself is shown under that line, in a frame
+that draws pictures, and one that the HTML does not name under the line of
+its name; `mail-inline-images` set to `#f` stops that, and
+`inline-images-max-rows` says how high they are at most. Nothing of a
 message is fetched from the net to show it, so who sent it does not learn
-that it was read. An answer to a message that is HTML only has the text of
+that it was read: a picture that is only named there stays a link. An answer to a message that is HTML only has the text of
 its layout after the marks.
 
 The files that came with a message are lines `File:` under its header, and

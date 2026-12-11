@@ -91,6 +91,13 @@ came, the newest first. P in a list changes it.")
   "Whether a message that has its text both plain and as HTML is shown as
 HTML at first. h in a message changes between the two.")
 
+(define-option 'mail-inline-images #t
+  "Whether the pictures that came with a message are shown in it, in a
+frame that draws pictures: where the HTML of the message has them, or
+under their names. They are as high as the inline-images-max-rows option
+lets them be at most. A picture that a message only names on the net is
+never fetched, so who sent the message does not learn that it was read.")
+
 (define-option 'mail-save-directory "~/Downloads"
   "The directory that e in a message suggests for a file to save.")
 
@@ -138,6 +145,9 @@ HTML at first. h in a message changes between the two.")
 ;; The links of the shown message: lists of where each starts, where it
 ;; ends and its target.
 (define %mail-shown-links '())
+;; How many times a message was drawn: what is fetched for one drawing is
+;; not put into the next.
+(define %mail-drawn 0)
 
 ;; A list of messages: of which mailbox, the messages, the newest first,
 ;; how many the mailbox has, and whether there are earlier ones. A list of
@@ -1197,11 +1207,52 @@ all words with letters such as å."
       (builder 'emit "\n" #f)])
     (set! %mail-shown-html html?)
     (set! %mail-shown-links (reverse links))
+    (set! %mail-drawn (+ %mail-drawn 1))
     (%replace-buffer-text! (builder 'text))
     (clear-faces!)
     (for-each (lambda (face) (add-face! (car face) (cadr face) (caddr face)))
               (builder 'faces))
-    (goto-char 0)))
+    (goto-char 0)
+    (%mail-show-pictures! mail)))
+
+(define (%mail-show-pictures! mail)
+  ;; Shows the pictures that came with the shown message in its buffer:
+  ;; each under the line of the HTML that has it, or else under the line
+  ;; of its name. The program writes each out first, into the place where
+  ;; fetched messages are kept.
+  (when (and (option 'mail-inline-images) (frame-draws-images?) %mail-shown
+             (hash-table-ref %mail-lists (car %mail-shown) #f))
+    (let ((view (hash-table-ref %mail-lists (car %mail-shown) #f))
+          (uid (cdr %mail-shown))
+          (drawn %mail-drawn))
+      (define (place target)
+        ;; Where the link with a target starts, or #f.
+        (let ((link (find (lambda (link) (equal? (caddr link) target)) %mail-shown-links)))
+          (and link (car link))))
+      (let loop ((files (%mail-list (json-ref mail 'attachments))) (index 0))
+        (when (pair? files)
+          (let* ((file (car files))
+                 (id (%mail-get file 'id))
+                 (at (or (and id (place (string-append "cid:" id)))
+                         (place (string-append "mail-file:" (number->string index))))))
+            (when (and at (member (json-ref file 'kind "")
+                                  '("image/png" "image/jpeg" "image/gif" "image/webp")))
+              (%mail-request
+               "attachment"
+               (json-object 'account (mail-list-account view)
+                            'mailbox (json-ref (mail-list-mailbox view) 'id)
+                            'uid uid
+                            'index index)
+               (lambda (result problem)
+                 ;; Only into the text that it was fetched for.
+                 (when (and (not problem) (= drawn %mail-drawn)
+                            (member %mail-message-buffer (buffer-list)))
+                   (with-current-buffer %mail-message-buffer
+                     ;; A file that is no picture after all is left out.
+                     (guard (e (#t #f))
+                       (add-image! at (json-ref result 'file)
+                                   (option 'inline-images-max-rows)))))))))
+          (loop (cdr files) (+ index 1)))))))
 
 (define-command (mail-toggle-html)
   "Show the message as HTML, laid out as text, or show its plain text."

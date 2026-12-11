@@ -169,8 +169,9 @@ the ones that are still not there, the ones that need the core first.
 
 Reading is done, and marking and moving messages, telling of mail that
 comes to the inbox, writing (new messages, answers, messages sent on,
-files and drafts), threads, search, HTML and the files of a message, and
-how many are not read on the mode line.
+files and drafts), threads, search, HTML with the pictures that came with
+a message, the files of a message, and how many are not read on the mode
+line.
 Reading and searching were tried with the Proton bridge by hand; marking,
 moving and sending only with the server of the tests. What follows, in
 this order:
@@ -178,9 +179,9 @@ this order:
 - Of writing: the people to choose an address from are those of the
   messages that were listed since the editor started. Keeping them, or
   asking a program for contacts, is not there.
-- Pictures of a message in its buffer, where the frame draws pictures.
-  Threads over mailboxes, so that your answers are in them. A search of
-  all accounts at once.
+- Threads over mailboxes, so that your answers are in them where no
+  mailbox has all the mail. A search of all accounts at once. Both need
+  a list whose lines are of different mailboxes.
 - Signing and decrypting with gpg, as `crypt.scm` does. Gmail, which wants
   OAuth2.
 - The server of the tests (`crates/amacs-mail/src/testserver.rs`) has no

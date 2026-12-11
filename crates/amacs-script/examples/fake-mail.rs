@@ -21,7 +21,9 @@
 //! "Drafts", where they are listed and shown as they were given, the files
 //! by their names; a message to an address with "refused" in it is not
 //! taken. The message that one answers is marked as answered. A draft
-//! gives who was hidden back, and "attachment" writes its files out.
+//! gives who was hidden back, and "attachment" writes its files out. If
+//! the environment variable `FAKE_MAIL_PICTURE` names a file, the message
+//! with the uid 2 has that as the picture that its HTML names.
 
 use std::collections::HashMap;
 use std::io::{self, BufRead, Write};
@@ -304,6 +306,11 @@ fn main() {
                         .map_err(|error| error.to_string())
                 }
             }
+            "attachment" if params["uid"] == 2 && params["index"] == 0 => {
+                std::env::var("FAKE_MAIL_PICTURE")
+                    .map(|file| json!({"file": file}))
+                    .map_err(|_| "The message has no such file.".to_owned())
+            }
             // A file of a draft is written out with what its name says.
             "attachment" if params["mailbox"] == "Drafts" => changes
                 .drafts
@@ -415,7 +422,13 @@ fn main() {
                     if uid == 3 {
                         message["file"] = json!("/tmp/fake-mail/3.eml");
                     }
-                    message["attachments"] = if uid == 3 {
+                    // With a picture to give, the second has the one that
+                    // its HTML names.
+                    let picture = std::env::var("FAKE_MAIL_PICTURE").is_ok();
+                    message["attachments"] = if uid == 2 && picture {
+                        json!([{"name": "kettle.png", "kind": "image/png", "size": 100,
+                                "id": "pic@example.org"}])
+                    } else if uid == 3 {
                         json!([
                             {"name": "report.pdf", "kind": "application/pdf", "size": 2048},
                             {"name": "notes.txt", "kind": "text/plain", "size": 11,
