@@ -103,6 +103,7 @@ comes to show another buffer, `after-make-frame-hook` when a client has
 opened a window or a terminal on the editor, with that frame the current
 one, `term-directory-hook` when the program in a
 terminal has changed directory, with the buffer's name and the directory,
+`crypt-backend-hook` when a way to encrypt was defined, with its name,
 and a hook named after each mode when the mode is switched.
 
 The functions of `before-save-hook` run in the buffer that is about to be
@@ -748,10 +749,30 @@ handler, whatever its name ends in:
 The first procedure gets the name and returns the text, the second gets the
 name and the text and writes the file, and both may wait for a program.
 Visiting, saving and `revert-buffer` then work as for any file, and the
-mode is the one that the name asks for without the suffix, or the whole
-name for a handler that goes by a type. With a fourth
+mode is the one that the name asks for without the suffix of a handler, if
+it ends in one. With a fourth
 argument that is not `#f` the text is a secret. `(file-handler name)`
 gives the handler of a file, or `#f`.
+
+What a handler finds out when it reads a file and needs when it writes it
+is kept with the buffer, as a note: the first procedure then returns a pair
+of the text and the note, which is any value, and a second procedure that
+takes three arguments gets the note as the third and returns the note from
+then on. A new file has `#f` for its note, and so has a buffer that is
+written to a file that it did not visit. `(file-handler-note)` reads the
+note of the current buffer. It is gone with the buffer, where a table by
+the names of files would not be:
+
+```scheme
+(define-file-handler ".gz"
+  (lambda (path)
+    (cons (cadr (run-process "gzip" (list "-dc" path)))
+          (file-size path)))
+  (lambda (path text was)
+    (run-process "sh" (list "-c" "gzip -c > \"$1\"" "sh" path) text)
+    (message "It was " (number->string (or was 0)) " bytes")
+    (file-size path)))
+```
 
 ## Secrets
 
@@ -796,24 +817,69 @@ question, `confirm`, `none` or else `secret`, and the words of the
 question are not read for more. Files on other hosts use this for `ssh`.
 `(askpass-served?)` says whether anybody answers: not in a batch run.
 
-A file whose name ends in `.gpg`, `.asc` or `.age` is an encrypted one:
-visiting it shows its plain text in a secret buffer, in the mode that the
-name asks for without that suffix, and saving encrypts the text again;
-`runtime/lib/crypt-file.scm` is the code. It is written for those whom a
-`.gpg-id` file (`.age-recipients` for age) in its directory or one above
-names, a line each, as in the password store; without one, for those it was
-for when it was read; and a new file with neither is asked about. gpg's
-agent asks for a passphrase or a PIN with its own pinentry program, or the
-editor asks in the minibuffer if the `crypt-pinentry` option is `loopback`.
+A file whose name ends in `.gpg`, `.asc` or `.age` is an encrypted one,
+and so is a file of any name that starts as what age writes, or as what gpg
+writes as text: visiting it shows its plain text in a secret buffer, in the
+mode that the name asks for without that suffix, and saving encrypts the
+text again; `runtime/lib/crypt-file.scm` is the code. A file that was
+written as text is written as text again. gpg's agent asks for a
+passphrase or a PIN with its own pinentry program, or the editor asks in
+the minibuffer if the `crypt-pinentry` option is `loopback`.
+
+Who a file is written for is found out by finders, which are asked in turn
+until one answers. The first is the convention of the password store: a
+`.gpg-id` file (`.age-recipients` for age) in the directory or one above
+names them, a line each. The second is that of agenix
+(`runtime/lib/agenix.scm`): a `secrets.nix` in the directory or one above
+has a rule for the file with its `publicKeys`, which `nix-instantiate`
+evaluates, so that `C-x C-f` on a secret and `C-x C-s` do what `agenix -e`
+does, without the plain text in a file. `(define-crypt-recipient-finder
+name procedure)` adds a finder: the procedure gets the file's name and the
+backend's, and returns the recipients or `#f`. When no finder answers, a
+file is for those it was for when it was read, and a new file is asked
+about: for gpg with the keys there are, and with a passphrase as one of the
+choices. A file that a passphrase opens is written for a passphrase again,
+which is asked for each time; with age that takes `rage`, since `age` wants
+a terminal for it.
+
+A file with the name of an encrypted one that holds plain text is shown
+and saved as it is, still in a secret buffer: `agenix -e` and its like
+decrypt a file themselves and run the editor on the plain text under the
+same name. For a file that is not there yet nothing tells the two apart,
+so a new file in one of the directories of the `crypt-plain-directories`
+option, `/tmp` and its like, is asked about before it is saved the first
+time, unless a finder says who it is for.
 
 Under it is `runtime/lib/crypt.scm`, for code that has something to
 encrypt: `(crypt-decrypt file)` gives the plain text of a file,
-`(crypt-encrypt text recipients file)` writes one, `(crypt-recipients
-file)` says who a file is for and `(crypt-keys 'gpg)` whom there is. The
-backend is chosen by the end of the name, and `define-crypt-backend` adds
-one. The plain text goes to and from the programs through pipes and is
-never in a file, and a file is replaced only when all of it is written
-(`(replace-file from to)`).
+`(crypt-encrypt text recipients file)` writes one, for a list of
+recipients or for the symbol `passphrase`, `(crypt-recipients file)` says
+who a file is for, `(crypt-keys 'gpg)` whom there is and
+`(crypt-encrypted? file)` whether what a file holds is encrypted. The
+backend is chosen by what the file holds, where its start says so, and
+else by the end of the name. The plain text goes to and from the programs
+through pipes and is never in a file, and a file is replaced only when all
+of it is written, with the permissions that it had (`(replace-file from
+to)`).
+
+`define-crypt-backend` adds a backend: a name, and what it can do under
+keywords, of which only `#:decrypt` and `#:encrypt` have to be there. Its
+files are then visited and saved as the others are:
+
+```scheme
+(define-crypt-backend 'rot
+  #:suffixes '(".rot")
+  #:decrypt (lambda (file) (string-upcase (read-file file)))
+  #:encrypt (lambda (text recipients file)
+              (write-file file (string-downcase text))))
+```
+
+`#:types` names the media types of its files, `#:recipients` and `#:keys`
+say who a file is for and whom there is, `#:encrypted?` tells plain text
+under the name from what is encrypted, `#:recipients-file` and
+`#:read-recipients` name and read the file that lists the recipients of a
+directory, and `#:ask` asks the user about a new file.
+`(crypt-backend-ref 'age #:suffixes)` reads what a backend was given.
 
 ## The password store
 

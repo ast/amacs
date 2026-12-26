@@ -112,7 +112,9 @@ Files:
 
 - Safe saving, with a warning if the file changed on disk
 - Auto-save, and recovery after a crash
-- Encrypted files (`.gpg`, `.asc`, `.age`), read and saved as any file
+- Encrypted files (`.gpg`, `.asc`, `.age`, or anything that holds what
+  `age` or `gpg` wrote), read and saved as any file, for keys or for a
+  passphrase; the secrets of agenix are saved for whom `secrets.nix` says
 - The password store of `pass` (`M-x pass`): find an entry, copy its
   password, read or change it, add and generate entries
 - A file manager (`C-x d`) and a buffer list grouped by project (`C-x C-b`)
@@ -211,6 +213,7 @@ them:
 | `xdg-open`                                           | Opening what is not text from the file manager                 |
 | `tar`, `zstd`, `gzip`, `xz`, `bzip2`, `zip`, `unzip` | Compressed files and archives in the file manager              |
 | `gpg`, `age` or `rage`                               | Encrypted files                                                |
+| `nix-instantiate`                                    | Who a secret of agenix is for                                  |
 
 ### Installing with Nix
 

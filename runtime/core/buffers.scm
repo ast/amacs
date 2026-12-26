@@ -219,7 +219,14 @@ and `save` is called with the name and the text and writes the file; both
 may wait for a program. Such a file is visited, saved and read again as
 any other. With a fourth argument that is not #f, the text is a secret:
 the buffer has the buffer-secret option set from the start. A file on
-another host is not handled."
+another host is not handled.
+
+A handler can keep a note with the buffer, of what it found out when it
+read the file and needs when it writes it: `visit` then returns a pair of
+the text and the note, which is any value, and a `save` that takes a third
+argument gets the note there and returns the note from then on. The note
+is #f for a new file and for a buffer that is written to a file that it
+did not visit. It is gone with the buffer; `file-handler-note` reads it."
   (set! %file-handlers
         (cons (list key visit save (and secret? #t))
               (filter (lambda (handler) (not (equal? (car handler) key)))
@@ -266,10 +273,46 @@ before its name does. #f for a file that the editor reads itself."
   (and (not (file-remote? name))
        (%file-entry %file-handlers name)))
 
+;; The note of a handler is kept in the buffer with the name of the file
+;; that it is about: a buffer that is given another file has none for it.
+(define-option 'file-handler-note #f
+  "What the handler of the buffer's file keeps with the buffer: a list of
+the name of the file and the note. Read with `file-handler-note`, and set
+by what the procedures of `define-file-handler` return.")
+
+(define (file-handler-note)
+  "The note that the handler of the current buffer's file keeps with the
+buffer, or #f if it keeps none: see `define-file-handler`."
+  (let ((kept (option 'file-handler-note)))
+    (and (pair? kept)
+         (equal? (car kept) (buffer-file-name))
+         (cadr kept))))
+
+;; What the visit of a handler returned: the text, and the note.
+(define (%handled-text read) (if (pair? read) (car read) read))
+(define (%handled-note read) (and (pair? read) (cdr read)))
+
+;; Whether the save of a handler is one that takes the note.
+(define (%save-takes-note? save)
+  (let ((arity (procedure-arity save)))
+    (and (<= (car arity) 3)
+         (or (not (cdr arity)) (>= (cdr arity) 3)))))
+
+;; A name without the suffix that a handler goes by, if it ends in one:
+;; the mode of notes.md.gpg is that of notes.md.
+(define (%name-without-handler-suffix path)
+  (let ((entry (find (lambda (entry)
+                       (and (not (%media-type-key? (car entry)))
+                            (string-suffix? (car entry) path)))
+                     %file-handlers)))
+    (if entry
+        (substring path 0 (- (string-length path) (string-length (car entry))))
+        path)))
+
 ;; The editor comes here to visit a file that has a handler or a viewer.
 ;; A file that is not there yet gives an empty buffer, as any new file
 ;; does. The mode is the one that the name asks for, without the suffix
-;; if that is what the handler goes by.
+;; of a handler if it ends in one.
 (define (%visit-handled path)
   (let ((visiting (%buffer-visiting path))
         (handler (file-handler path)))
@@ -277,16 +320,13 @@ before its name does. #f for a file that the editor reads itself."
      [visiting (switch-to-buffer visiting)]
      [handler
       (let* ((new? (not (file-exists? path)))
-             (text (if new? "" ((cadr handler) path)))
-             (buffer (%adopt-text! path text (list-ref handler 3))))
+             (read (if new? "" ((cadr handler) path)))
+             (buffer (%adopt-text! path (%handled-text read) (list-ref handler 3))))
         (switch-to-buffer buffer)
+        (set-local! 'file-handler-note (list path (%handled-note read)))
         (when (eq? (major-mode) 'fundamental-mode)
-          (let ((mode (auto-mode
-                       (if (%media-type-key? (car handler))
-                           path
-                           (substring path 0 (- (string-length path)
-                                                (string-length (car handler)))))
-                       (%buffer-first-line))))
+          (let ((mode (auto-mode (%name-without-handler-suffix path)
+                                 (%buffer-first-line))))
             (when mode (call-command mode))))
         (when new? (message "(New file)")))]
      [(file-viewer path) => (lambda (viewer) ((cadr viewer) path))]
@@ -318,11 +358,25 @@ before its name does. #f for a file that the editor reads itself."
                                            (write->string e))))
                            (run-hooks 'before-save-hook)
                            #f))
-                   (cons (buffer-tick) (buffer-string))))))
-    ((caddr handler) path (cdr taken))
+                   ;; The note is about the file that the buffer was read
+                   ;; from, and not about another that it is written to.
+                   (let ((kept (option 'file-handler-note)))
+                     (list (buffer-tick)
+                           (buffer-string)
+                           (and (pair? kept) (equal? (car kept) path) (cadr kept)))))))
+         (save (caddr handler))
+         (notes? (%save-takes-note? save))
+         (note (if notes?
+                   (save path (cadr taken) (caddr taken))
+                   (save path (cadr taken)))))
     (let ((buffer (if (member buffer (buffer-list)) buffer (%buffer-visiting path))))
       (when buffer
-        (%call-in-buffer buffer (lambda () (%mark-written! path (car taken))))
+        (%call-in-buffer
+         buffer
+         (lambda ()
+           (%mark-written! path (car taken))
+           (when (and notes? (equal? (buffer-file-name) path))
+             (set-local! 'file-handler-note (list path note)))))
         (when kill? (kill-buffer buffer))))
     (when problem
       (message "Saved, but before-save-hook failed: " problem))))
@@ -332,7 +386,13 @@ before its name does. #f for a file that the editor reads itself."
   (let* ((path (%call-in-buffer buffer buffer-file-name))
          (handler (and path (file-handler path))))
     (when handler
-      (%adopt-text! path ((cadr handler) path) (list-ref handler 3)))))
+      (let ((read ((cadr handler) path)))
+        (%adopt-text! path (%handled-text read) (list-ref handler 3))
+        (when (member buffer (buffer-list))
+          (%call-in-buffer
+           buffer
+           (lambda ()
+             (set-local! 'file-handler-note (list path (%handled-note read))))))))))
 
 ;; Does work on files in the background and waits for it: see
 ;; %start-file-job. Returns what the work gives, or nothing.

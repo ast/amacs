@@ -396,6 +396,55 @@ fn a_file_whose_bytes_are_not_its_text_is_read_and_written_by_a_handler() {
 }
 
 #[test]
+fn a_handler_keeps_a_note_with_the_buffer() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("count.cnt");
+    std::fs::write(&path, "a").unwrap();
+    let mut h = Harness::new(70, 8);
+    // The note counts how often the file was read or written, and the
+    // file is written with what the note was.
+    h.eval(
+        "(define-file-handler \".cnt\"
+           (lambda (path) (cons (read-file path) 1))
+           (lambda (path text note)
+             (write-file path (string-append text (if note (number->string note) \"new\")))
+             (+ (or note 0) 1)))",
+    );
+    h.eval(&format!("(find-file {:?})", path.display().to_string()));
+    h.wait_until(|h| h.mode_line().contains("count.cnt"));
+    assert_eq!(h.text(), "a");
+    assert_eq!(h.eval("(file-handler-note)"), "1");
+    h.keys("M->").type_text("b").keys("C-x C-s");
+    h.wait_until(|h| h.echo().starts_with("Wrote "));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "ab1");
+    assert_eq!(h.eval("(file-handler-note)"), "2");
+    h.type_text("c").keys("C-x C-s");
+    h.wait_until(|h| h.eval("(buffer-modified?)") == "#f");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "abc2");
+
+    // Read again, the note is what reading gives.
+    h.keys("M-x").type_text("revert-buffer").keys("RET");
+    h.wait_until(|h| h.text() == "abc2");
+    assert_eq!(h.eval("(file-handler-note)"), "1");
+
+    // A new file has no note until it is written.
+    let new = dir.path().join("other.cnt");
+    h.eval(&format!("(find-file {:?})", new.display().to_string()));
+    h.wait_until(|h| h.mode_line().contains("other.cnt"));
+    assert_eq!(h.eval("(file-handler-note)"), "#f");
+    h.type_text("x").keys("C-x C-s");
+    h.wait_until(|h| h.echo().starts_with("Wrote "));
+    assert_eq!(std::fs::read_to_string(&new).unwrap(), "xnew");
+    assert_eq!(h.eval("(file-handler-note)"), "1");
+
+    // The note is of the buffer: it is gone with it.
+    h.eval("(kill-buffer \"count.cnt\")");
+    h.eval(&format!("(find-file {:?})", path.display().to_string()));
+    h.wait_until(|h| h.mode_line().contains("count.cnt"));
+    assert_eq!(h.eval("(file-handler-note)"), "1");
+}
+
+#[test]
 fn a_handler_takes_files_by_what_they_hold() {
     // The key is a media type: the name of the file says nothing.
     let dir = tempfile::tempdir().unwrap();
@@ -1086,7 +1135,7 @@ fn the_editor_can_be_asked_about_itself() {
     );
     assert_eq!(
         h.eval("(procedure-location add-hook!)"),
-        "\"runtime/core/hooks.scm:41:1\""
+        "\"runtime/core/hooks.scm:43:1\""
     );
     assert_eq!(
         h.eval("(describe 'read-string)"),

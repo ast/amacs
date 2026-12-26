@@ -26,6 +26,8 @@
 ;;;                      window of the system with no button held;
 ;;;                      (mouse-position) says where, and
 ;;;                      (set-pointer-shape! 'hand) what it looks like there
+;;;   crypt-backend-hook  after a way to encrypt was defined, with its
+;;;                      name
 ;;; Every mode also has a hook named after it, such as `rust-mode-hook`.
 
 (define %hooks (make-hash-table))

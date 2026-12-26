@@ -60,6 +60,11 @@ const SIGNATURES: &[Signature] = &[
     Signature { parts: &[(0, b"\x7fELF")], mime: "application/x-executable", text: false },
     Signature { parts: &[(0, b"SQLite format 3\x00")], mime: "application/vnd.sqlite3", text: false },
     Signature { parts: &[(0, b"%!PS")], mime: "application/postscript", text: true },
+    // What is encrypted says so, where it can: an OpenPGP file that is not
+    // written as text has no signature.
+    Signature { parts: &[(0, b"age-encryption.org/v1\n")], mime: "application/age", text: false },
+    Signature { parts: &[(0, b"-----BEGIN AGE ENCRYPTED FILE-----")], mime: "application/age", text: true },
+    Signature { parts: &[(0, b"-----BEGIN PGP MESSAGE-----")], mime: "application/pgp-encrypted", text: true },
     Signature { parts: &[(0, b"<?xml")], mime: "application/xml", text: true },
     Signature { parts: &[(0, b"{\\rtf")], mime: "application/rtf", text: true },
 ];
@@ -121,6 +126,7 @@ mod tests {
             (&tar, "application/x-tar"),
             (b"\x7fELF\x02\x01\x01", "application/x-executable"),
             (b"SQLite format 3\0\x10\0", "application/vnd.sqlite3"),
+            (b"age-encryption.org/v1\n-> X25519 abc\n", "application/age"),
         ];
         for (start, wanted) in cases {
             let found = sniff(start);
@@ -138,6 +144,14 @@ mod tests {
             ),
             (b"<?xml version=\"1.0\"?>\n<svg/>\n", "application/xml"),
             (b"{\\rtf1\\ansi Hello}\n", "application/rtf"),
+            (
+                b"-----BEGIN AGE ENCRYPTED FILE-----\nYWdl\n",
+                "application/age",
+            ),
+            (
+                b"-----BEGIN PGP MESSAGE-----\n\nhQEM\n",
+                "application/pgp-encrypted",
+            ),
         ] {
             assert_eq!(
                 sniff(start),
