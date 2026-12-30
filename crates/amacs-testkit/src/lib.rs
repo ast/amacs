@@ -19,23 +19,26 @@ pub fn fake_lsp_path() -> std::path::PathBuf {
 }
 
 /// A program for tests that is an example of a crate of the workspace, as
-/// `fake-lsp` is of this one: it is found beside the test program that is
-/// running. `cargo test` builds the examples of the crate under test.
+/// `fake-lsp` is of this one: it is found in the `examples` directory of
+/// the build that the running test program is of. `cargo test` builds the
+/// examples of the crate under test.
 ///
 /// # Panics
 /// If it has not been built.
 #[must_use]
 pub fn example_path(name: &str) -> std::path::PathBuf {
     let test_program = std::env::current_exe().expect("the test program has a path");
-    // target/debug/deps/test-xyz -> target/debug/examples/fake-lsp
-    let path = test_program
-        .parent()
-        .and_then(std::path::Path::parent)
-        .expect("test programs are two levels down")
-        .join("examples")
-        .join(name);
-    assert!(path.exists(), "{} is not built", path.display());
-    path
+    // Where a test program is under target/debug is cargo's to say, and it
+    // has said two things: deps/test-xyz until 1.99, and
+    // build/crate/xyz/out/test-xyz since. The examples are in
+    // target/debug/examples with both, so the nearest directory above the
+    // test program that has the example is taken.
+    test_program
+        .ancestors()
+        .skip(1)
+        .map(|above| above.join("examples").join(name))
+        .find(|path| path.exists())
+        .unwrap_or_else(|| panic!("{name} is not built for {}", test_program.display()))
 }
 
 /// An editor attached to a [`Screen`].
