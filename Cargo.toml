@@ -66,16 +66,16 @@ num-integer = "0.1"
 num-rational = "0.4"
 num-traits = "0.2"
 insta = "1"
-jiff = "0.2"
+jiff = "1.1"
 listenfd = "1"
 nucleo = "0.5"
 png = "0.18"
 # Pictures in buffers are decoded by these and by `png`: each reads one
 # format, in Rust alone.
-zune-jpeg = "0.4"
+zune-jpeg = "0.5"
 image-webp = "0.2"
 gif = "0.14"
-postcard = { version = "1.1", default-features = false, features = ["use-std"] }
+postcard = { version = "1.2", default-features = false, features = ["use-std"] }
 proptest = "1"
 regex = "1"
 # Line breaks are LF only, as in Emacs: no default `unicode_lines`/`cr_lines`.
@@ -101,8 +101,8 @@ url = "2"
 wayland-backend = { version = "0.3", features = ["client_system"] }
 wayland-client = "0.31"
 # Vulkan only: the window is a Wayland one.
-wgpu = { version = "30", default-features = false, features = ["std", "parking_lot", "vulkan", "wgsl"] }
-pollster = "0.4"
+wgpu = { version = "31", default-features = false, features = ["std", "vulkan", "wgsl"] }
+pollster = "1.0"
 # Pseudo-terminals, with the controlling terminal set in the child.
 portable-pty = "0.9"
 raw-window-handle = "0.6"

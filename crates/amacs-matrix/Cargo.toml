@@ -7,12 +7,12 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
-matrix-sdk = { version = "0.20", default-features = false, features = ["e2e-encryption", "automatic-room-key-forwarding", "bundled-sqlite", "rustls-aws-lc-rs", "local-server"] }
-matrix-sdk-ui = { version = "0.20", default-features = false, features = ["rustls-aws-lc-rs"] }
+matrix-sdk = { version = "0.21", default-features = false, features = ["e2e-encryption", "automatic-room-key-forwarding", "bundled-sqlite", "rustls-aws-lc-rs", "local-server"] }
+matrix-sdk-ui = { version = "0.21", default-features = false, features = ["rustls-aws-lc-rs"] }
 # The stream adaptors that the SDK's lists of rooms and of messages need.
 futures-util = { version = "0.3", default-features = false }
 # The cipher of the SDK's own stores, for the file that holds the session.
-matrix-sdk-store-encryption = "0.20"
+matrix-sdk-store-encryption = "0.21"
 # The type of a file that is sent, as the SDK takes it.
 mime = "0.3"
 serde.workspace = true

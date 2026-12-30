@@ -214,6 +214,10 @@ impl Tls {
             })?),
             None => None,
         };
+        // rustls 0.23.48 marks ring as deprecated for having no post-quantum
+        // key exchange. It stays until the choice of AWS-LC, which takes
+        // long to build, is made for this program.
+        #[allow(deprecated)]
         let provider = Arc::new(rustls::crypto::ring::default_provider());
         let shown = Arc::new(Mutex::new(None));
         let verifier = Verifier {

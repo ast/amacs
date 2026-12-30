@@ -10,7 +10,7 @@ publish.workspace = true
 # IMAP over any stream: the connection is made and secured here.
 async-imap = { version = "0.12", default-features = false, features = ["runtime-tokio"] }
 # The login of SMTP is in base64.
-base64 = "0.22"
+base64 = "0.23"
 futures-util = { version = "0.3", default-features = false }
 # Messages to send, written as the rules of mail say: headers, parts, files.
 mail-builder = { version = "2", default-features = false }
@@ -23,7 +23,7 @@ rustls-native-certs = "0.8"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 serde.workspace = true
 # The fingerprint that a certificate is named by.
-sha2 = "0.10"
+sha2 = "0.11"
 serde_json.workspace = true
 tokio = { version = "1", features = ["rt", "macros", "io-std", "io-util", "net", "sync", "time"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }

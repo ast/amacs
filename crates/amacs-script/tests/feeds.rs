@@ -41,7 +41,7 @@ fn write_feeds(dir: &Path) {
 </item></channel></rss>"#,
             jiff::fmt::rfc2822::to_string(
                 &(jiff::Timestamp::now() - jiff::SignedDuration::from_hours(72))
-                    .to_zoned(jiff::tz::TimeZone::UTC)
+                    .to_zoned_datetime(jiff::tz::TimeZone::UTC)
             )
             .unwrap()
         ),

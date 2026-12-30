@@ -252,7 +252,7 @@ impl SchemeHost {
                 let Some(format) = core.as_str(args[0]) else {
                     return Err(Error::new("format-current-time: expected a string"));
                 };
-                let formatted = jiff::fmt::strtime::format(format, &jiff::Zoned::now())
+                let formatted = jiff::fmt::strtime::format(format, &jiff::ZonedDateTime::now())
                     .map_err(|error| Error::new(format!("format-current-time: {error}")))?;
                 Ok(core.string(formatted))
             },
@@ -268,7 +268,7 @@ impl SchemeHost {
                 };
                 let time = jiff::Timestamp::from_second(seconds)
                     .map_err(|error| Error::new(format!("format-time: {error}")))?
-                    .to_zoned(jiff::tz::TimeZone::system());
+                    .to_zoned_datetime(jiff::tz::TimeZone::system());
                 let formatted = jiff::fmt::strtime::format(format, &time)
                     .map_err(|error| Error::new(format!("format-time: {error}")))?;
                 Ok(core.string(formatted))
@@ -670,7 +670,7 @@ fn define_dates(core: &mut Core) {
         Some(0),
         "(current-date) The local date and time now: a list of the year, the month, the day, the hour, the minute, and the day counted from 1970-01-01 as date->day counts it.",
         |core, _| {
-            let now = jiff::Zoned::now();
+            let now = jiff::ZonedDateTime::now();
             let day = days_from_civil(
                 i64::from(now.year()),
                 i64::from(now.month()),

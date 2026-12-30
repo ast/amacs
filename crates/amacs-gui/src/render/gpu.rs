@@ -193,6 +193,7 @@ impl Atlas {
             format: wgpu::TextureFormat::Rgba8Unorm,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         Self {
             texture,
@@ -365,6 +366,7 @@ impl Pictures {
             format: wgpu::TextureFormat::Rgba8Unorm,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         Self {
             texture,
@@ -439,7 +441,8 @@ impl Pictures {
 enum Target {
     Window {
         surface: WindowSurface,
-        config: wgpu::SurfaceConfiguration,
+        /// In a box: it is far larger than the other kind of target.
+        config: Box<wgpu::SurfaceConfiguration>,
         /// Whether the canvas can be copied to the window. Without, the
         /// frame is drawn whole into the window.
         copies: bool,
@@ -512,7 +515,7 @@ impl Gpu {
             .formats
             .iter()
             .copied()
-            .find(|format| !format.is_srgb())
+            .find(|format| !format.has_srgb_suffix())
             .or_else(|| capabilities.formats.first().map(|f| f.remove_srgb_suffix()))
             .context("the GPU offers no format for this window")?;
         // The window paces its own drawing by the compositor's word, so
@@ -554,7 +557,7 @@ impl Gpu {
             &adapter,
             Target::Window {
                 surface,
-                config,
+                config: Box::new(config),
                 copies,
             },
             format,
@@ -1200,6 +1203,7 @@ impl Gpu {
                 | wgpu::TextureUsages::COPY_SRC
                 | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         })
     }
 }
